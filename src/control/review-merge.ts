@@ -13,9 +13,10 @@ import { prWatchMs, reviewedPr, watchedPrs, watchStopped } from "./pr-watch-mode
 import { isOpenStatus } from "./reconcile.ts";
 import type { Registry } from "./registry.ts";
 import {
-  changedPaths, changeOf, heldForGate, landable, personPhase, pushedHead, reviewerApproved, roundsSpent, seatsOf,
+  changedPaths, heldForGate, landable, personPhase, pushedHead, reviewerApproved, roundsSpent, seatsOf,
   verdictsFor, type EndedKind,
 } from "./review-model.ts";
+import { changeAt } from "./review-holds.ts";
 import { checkedAt, throttle, toBuilder, withRound } from "./review-talk.ts";
 import type { Thread } from "./thread-store.ts";
 
@@ -57,9 +58,6 @@ export function reviewMerge({
     return reviewedPr(r, watchedPrs(watch), watchStopped(watch));
   };
 
-  /** The PR's change at commit `head`, as GitHub shows it against `base`. */
-  const changeAt = async (r: Review, base: string, head: string) => changeOf(base, await github.change(r.pr.repo, base, head));
-
   /**
    * The builder rebases a branch that conflicts with its base, even after the last round: a rebase that keeps the
    * approved change needs no round, and one that changes it runs out of rounds when the builder pushes it.
@@ -73,7 +71,7 @@ export function reviewMerge({
   async function carryRound(r: Review, head: string, base: string, held?: true): Promise<Review | null> {
     const round = r.rounds.at(-1)!;
     if (round.base !== base) return null;
-    const [before, after] = [await changeAt(r, base, round.head), await changeAt(r, base, head)];
+    const [before, after] = [await changeAt(github, r, base, round.head), await changeAt(github, r, base, head)];
     if (before.kind !== "known" || after.kind !== "known" || changedPaths(before, after).length) return null;
     return { ...r, rounds: [...r.rounds, { head, base, ...verdictsFor(seatsOf(round), round), check: checkedAt(r, head), answers: null, carried: { from: round.head, ...held && { held } } }] };
   }
@@ -127,7 +125,7 @@ export function reviewMerge({
     const snapshot = await readPr(r);
     if (snapshot.pr.state === "closed") return end(r, { kind: "closed" });
     // The change the person pressed Land for is read at once, so a rebase after it can still be compared with it.
-    if (r.waiver !== null && r.waiver.change === null && r.waiver.head === head) return { ...r, waiver: { ...r.waiver, change: await changeAt(r, snapshot.detail.base, head) } };
+    if (r.waiver !== null && r.waiver.change === null && r.waiver.head === head) return { ...r, waiver: { ...r.waiver, change: await changeAt(github, r, snapshot.detail.base, head) } };
     // A landing that has authorized its merge holds the turn, which every other waits for, and the release it
     // took the turn at, which a failed deploy of its merge rolls back to.
     let previous = phase.previous;
@@ -149,7 +147,7 @@ export function reviewMerge({
       if (held === null) throw new Error("the pull request's head moved while its files were read");
       const all = [...landings.unauthorized(held, builder), ...holdsAt(held, { pr: snapshot })];
       const left = unwaived(held, all);
-      const { review, why } = left.length && held.waiver !== null && held.waiver.head !== head ? carryWaiver(held, await changeAt(held, snapshot.detail.base, head), all) : { review: held, why: null };
+      const { review, why } = left.length && held.waiver !== null && held.waiver.head !== head ? carryWaiver(held, await changeAt(github, held, snapshot.detail.base, head), all) : { review: held, why: null };
       return { all, left: unwaived(review, all), review, why: why === null ? [] : [why] };
     };
     let commit: string;
@@ -225,11 +223,18 @@ export function reviewMerge({
    * pushed head, or unrecorded head holds). Returns the updated review or null when nothing changed.
    */
   async function stepWaitingPr(r: Review): Promise<Review | null> {
+    // A review held for the person ends once its PR closes or merges or its builder is archived, before it is labelled, and
+    // never deploys a merge it did not make. A landing's hold over that very merge, which it would not deploy, stays the
+    // person's, and so does a hold saved before Nexus recorded its cause. One stopped at approval ends as a running one
+    // does. One held after its own merge waits on its deploy, which none of these ends.
     const held = r.phase.kind === "needs-person" && r.merged === null;
     const heldOverMerge = r.phase.kind === "needs-person" && (r.phase.cause === "outside" || r.phase.cause === "unrecorded");
     if (!held && r.phase.kind !== "approved") return null;
     const status = registry.threads.thread(r.builder)?.status;
     if (status !== undefined && !isOpenStatus(status)) return end(r, { kind: "cancelled", who: "builder", status });
+    // A watch stopped by its comment cap reads GitHub no more, so the loop asks GitHub itself whether the PR is still
+    // open, as often as the watch would, and about a held review's head. One that stopped at approval leaves its head
+    // to the landing, which reads GitHub before it merges.
     const capped = watchStopped(registry.prWatches.prWatch(r.builder));
     const fresh = capped && cappedReads.due(r.id) ? await readPr(r) : null;
     if (fresh !== null) cappedReads.mark(r.id);
@@ -238,8 +243,11 @@ export function reviewMerge({
     const gone = r.phase.kind === "approved" ? outside(r, state) : state === "closed" || (state === "merged" && !heldOverMerge) ? end(r, { kind: state }) : null;
     if (gone !== null) return gone;
     const pr = fresh !== null && held ? { ...fresh.pr, head: fresh.detail.head } : watched;
+    // The PR watch reads GitHub only every two minutes, so the loop acts on what GitHub says now.
     const moved = pushedHead(r, pr) === null ? null : await pushedAfter(r, fresh ?? await readPr(r));
     if (moved !== null) return moved;
+    // A review approved before Nexus recorded what holds its head reads them, as its checks passing would. A head
+    // GitHub shows moved meanwhile is a push after the approval, whatever the PR watch read.
     if (r.phase.kind === "approved" && r.rounds.at(-1)!.heldAt === undefined && holdReads.due(r.id)) {
       holdReads.mark(r.id);
       const recorded = await recordHolds(r);
@@ -251,7 +259,13 @@ export function reviewMerge({
     return null;
   }
 
-  /** Whether a builder whose review landed still has another open PR linked that GitHub says is open now. */
+  /**
+   * Whether a builder whose review landed still has work open: another pull request the PR watch linked that GitHub says
+   * is open now, whose review runs after this one or waits on its builder, and whose landing archives the builder in
+   * turn. GitHub is asked, since the watch may not have read a merge yet, and the links are read again after each
+   * answer, since the watch may link another meanwhile. A read that fails throws, so the pass tries the step again.
+   * Its turn is `finished`'s to judge.
+   */
   async function keepsWork(r: Review): Promise<boolean> {
     const asked = new Set([prKey(r)]);
     for (;;) {

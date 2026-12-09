@@ -4,8 +4,13 @@
  * rounds run out. The control plane runs the repository's checks at each round's head while the reviewer reads it, and
  * once both the approval and the checks are in, its live check when the head has a `.nexus/verify`, and, when the person
  * asked for it, lands the PR under the merge policy (policy.ts): merge, then deploy and roll back if the fleet is not
- * healthy (landing.ts, wired through review-merge.ts). On a shared install the reviewer is one Claude worker on the
- * asker's login, and nothing lands.
+ * healthy (landing.ts). On a shared install the reviewer is one Claude worker on the asker's login, and nothing lands.
+ *
+ * The loop runs on the control plane, one pass every few seconds, from the record the registry keeps per builder. Each
+ * phase's step reads what the world says now (the agents' replies, the PR, the release) and moves on only from that,
+ * so a pass after a crash or a restart, including the one the landing's own deploy causes, picks up where it was.
+ * Every message goes out through the inbox under a request ID made from the review and a count of its messages, and it
+ * is saved before it is sent, so a retried pass sends it again under the same ID, which the inbox never delivers twice.
  *
  * Seat resolution lives in `review-seats.ts`, conversation plumbing in `review-talk.ts`, holds questions and Land
  * presses in `review-holds.ts`, and merge preflight / landing integration in `review-merge.ts`.
@@ -128,8 +133,9 @@ export function reviewLoop(deps: ReviewDeps) {
 
   /**
    * What holds a start of `r`'s new reviewer, second reviewer or gate pylon: another review's gate pylon that waits for
-   * room and began before any wait of `r`'s own, so the room that frees goes to the oldest wait. A shared install holds
-   * no start behind another: the planner's fair-share line orders every start there.
+   * room and began before any wait of `r`'s own, so the room that frees goes to the oldest wait. Read before each start,
+   * since a step earlier in the pass may have saved a wait or ended one. A shared install holds no start behind another:
+   * a start there no node has room for is made, and the planner's line for memory orders it with every other.
    */
   const heldBehind = (r: Review): Behind | null => {
     if (policy.fairShare) return null;
@@ -145,6 +151,7 @@ export function reviewLoop(deps: ReviewDeps) {
     return reads.get(prKey(r))!;
   };
   const invalidatePr = (r: { pr: Pick<Review["pr"], "repo" | "number"> }) => { reads.delete(prKey(r)); };
+  /** When the loop last tried each owed review's start, by PR, so one that waits reads GitHub as often as the PR watch. */
   const owedTries = throttle(prWatchMs, now);
 
   /** The check thread or verify pylon `phase` holds, and the runs it is one of. */
@@ -160,11 +167,16 @@ export function reviewLoop(deps: ReviewDeps) {
     return { ...r, phase, outbox: null, ...r.second?.kind === "worker" && { second: { ...r.second, outbox: null } } };
   };
   const toPerson = (r: Review, cause: HoldCause, ...items: (Hold | string)[]): Review => end(r, personPhase(cause, ...items));
+  /** Refuses a request to land on a shared install, whoever made it. */
   const refuseLanding = () => { if (lands === null) throw landingOff(); };
+  /** Whether a project's setting lands what its reviews approve, which no setting does on a shared install. */
   const projectLands = (setting: Project["autoReview"]) => lands !== null && landsOnItsOwn(setting);
+  /** A review that lands still decides whether a merge made outside it deploys. */
   const outside = (r: Review, state: PullRequest["state"] | undefined): Review | null =>
     state === "closed" || (state === "merged" && r.land === null) ? end(r, { kind: state }) : null;
+  /** The PR watch reads GitHub only every two minutes, so the loop asks GitHub itself before it acts on an open PR. */
   const endedOnGitHub = async (r: Review) => outside(r, (await read(r)).pr.state);
+  /** The rounds ran out without an approval the checks passed, so the PR gets the label that asks for the person. */
   const ranOut = (r: Review, ...items: (Hold | string)[]): Review => end(r, { ...personPhase("rounds", ...items), label: { state: "adding" } });
   const checking = (): Phase => ({ kind: "checking", startedAt: now(), thread: null });
 
@@ -183,6 +195,7 @@ export function reviewLoop(deps: ReviewDeps) {
     secondRuleFor(project, policy, registry.roles, () => github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
   const secondFor = (rule: string, models: Review["models"], project: Project): SecondReviewer =>
     secondSeatFor(rule, models, project, registry.roles, definitions, now());
+  /** A second reviewer the round's start may need: the project's rule's first at the round's head, or the review's again. */
   const joinSecond = async (r: Review): Promise<Review> => {
     const { second } = r;
     if (second?.kind === "none" || second?.kind === "starting") return r;
@@ -209,10 +222,15 @@ export function reviewLoop(deps: ReviewDeps) {
     if (verifies) return { ...r, phase: { kind: "verifying", startedAt: now(), thread: null } };
     const next = r.rounds.at(-1)!.live === undefined ? withRound(r, { live: { kind: "absent" } }) : r;
     const round = next.rounds.at(-1)!;
+    // No live check ran, and the description says nothing of what could not be checked live, which holds every
+    // landing. The builder can still add it, so it is asked once a round, before the person is.
     if (unstated(round) && round.unstated === undefined) return toBuilder(withRound(await holds.recordHolds(next) ?? next, { unstated: "asked" }));
     return await checked(next);
   };
-  /** The failed check or live check of `next`'s round goes back to the builder as a P0 finding, unless no round is left or it failed at that head before. */
+  /**
+   * The failed check or live check of `next`'s round goes back to the builder as a P0 finding, unless no round is left,
+   * or it failed at a head where it had failed before, which a fix the reviewer approved did not change.
+   */
   const gateFailed = (r: Review, next: Review): Review => {
     const head = r.rounds.at(-1)!.head;
     const gate = gateFailure(next.rounds.at(-1)!)!;
@@ -222,7 +240,11 @@ export function reviewLoop(deps: ReviewDeps) {
     if (again.length) return toPerson(next, "gate", ...again, ...output);
     return toBuilder(next);
   };
-  /** The check or live check could not run at the round's head; a PR at another head by then gets a round of its own instead. */
+  /**
+   * The check or live check could not run at the round's head, which a fresh pylon would not change, so the person gets
+   * its output. A PR at another head by then, such as after a force-push that took the round's commit off the remote,
+   * gets a round of its own instead.
+   */
   const unrunnable = async (r: Review, hold: Hold, output: string): Promise<Review> => {
     const { pr, detail } = await read(r);
     if (pr.state !== "open" || detail.head === r.rounds.at(-1)!.head) return outside(r, pr.state) ?? toPerson(r, "no-verdict", hold, output);
@@ -234,7 +256,11 @@ export function reviewLoop(deps: ReviewDeps) {
   const checkUnrunnable = (r: Review, output: string) =>
     unrunnable(r, { code: "check-failed", text: `.nexus/check could not run at ${r.rounds.at(-1)!.head}.` }, checkOutput(output));
 
-  /** The round's check beside its reviewer, started at the round's head unless the round has its result. */
+  /**
+   * The round's check beside its reviewer, started at the round's head unless the round has its result, which is
+   * recorded once the run gives one. A run that cannot give one starts again in a fresh thread, and one the pylon
+   * cannot run is left for `checking` to report once the reviewer approves.
+   */
   const checkWhileReading = async (r: Review, phase: Extract<Phase, { kind: "reviewing" }>, builder: Thread): Promise<Review> => {
     const check = phase.check ?? { startedAt: now(), thread: null };
     if (r.rounds.at(-1)!.check !== null || check.unrunnable !== undefined || (check.refused !== undefined && check.room === undefined)) return r;
@@ -246,28 +272,44 @@ export function reviewLoop(deps: ReviewDeps) {
     const { check: _, ...reading } = phase;
     return withRound({ ...r, phase: reading }, { check: { passed: step.passed, output: step.output } });
   };
-  /** One step of a gate run at the latest round's head: the run beside the reviewer, the check, or the live check. */
+  /**
+   * One step of a gate run at the latest round's head: the run beside the reviewer, the check, or the live check. A run
+   * that can give no verdict is thrown away, and the next step starts a fresh one. A run that ended is the caller's to
+   * discard. The check beside the reviewer never overcommits a node. One no node has room for starts once room frees,
+   * and one no node could take for another reason waits for the verdict. A live check refused waits for a node that
+   * nests KVM with room. Only those two wait, so a refused check fails the step, which the next pass tries again. A
+   * wait for room alone has no deadline, so the gate's deadline counts from the start that ends it, or on a shared
+   * install from when the pylon that start made leaves its node's line. Nor has a start another review's wait holds
+   * (`heldBehind`), whose deadline counts from when the hold ends.
+   */
   const stepGate = async <Run extends GateRun & Refused>(r: Review, kind: "beside" | "check" | "live", run: Run, builder: Thread): Promise<
     { kind: "ended"; review: Review } | { kind: "run"; run: Run | GateRun } | { kind: "unrunnable"; thread: ThreadId; output: string } | { kind: "done"; thread: ThreadId; passed: boolean; output: string }
   > => {
     const runs = kind === "live" ? live : checks;
     const { head } = r.rounds.at(-1)!;
     if (run.thread === null) {
+      // A held run keeps its `startedAt`, and with it its place in the line `gateAhead` reads, until the start it waits
+      // for, which a refusal for room alone leaves in line.
       const behind = heldBehind(r);
       if (behind !== null) return { kind: "run", run: sameBehind(run.behind, behind) ? run : { ...run, behind } };
       const gone = await endedOnGitHub(r);
       if (gone !== null) return { kind: "ended", review: gone };
+      // A run in line, held or waiting for room, has no deadline until a start ends that.
       const held = run.behind !== undefined || run.room === true;
       let started: Awaited<ReturnType<CheckRuns["start"]>>;
       try {
         started = await runs.start(builder, r.pr.branch, head, kind === "beside" || undefined);
       } catch (err) {
+        // A held run's failed start takes it out of line, or it would hold every other start with no deadline of its
+        // own. A wait for room keeps its place, held or not, as its next start may still be refused for room alone.
         if (run.behind === undefined || run.room === true) throw err;
         log(`review ${r.id} of ${r.builder}: a ${kind === "live" ? "live check" : "check"} that waited in line did not start and will be tried again (${(err as Error).name})`);
         return { kind: "run", run: { startedAt: now(), thread: null } };
       }
       const startedAt = held && !("room" in started && started.room) ? now() : run.startedAt;
       if ("thread" in started) return { kind: "run", run: { startedAt, thread: started.thread } };
+      // Saved rather than thrown once, so the check's deadline counts from when it left the line.
+      // A check refused for room alone waits for it, as the check beside the reviewer and the live check do.
       if (kind === "check" && !started.room) {
         if (held) return { kind: "run", run: { startedAt, thread: null } };
         throw new Error(started.refused);
@@ -282,6 +324,8 @@ export function reviewLoop(deps: ReviewDeps) {
       return { kind: "run", run: { startedAt: run.room === true ? now() : run.startedAt, thread: null } };
     }
     if (state.kind === "unrunnable" || state.kind === "done") return { ...state, thread: run.thread };
+    // A pylon its node's line holds waits for room with no deadline, saying why in the line's words, and its deadline
+    // counts from when it leaves the line.
     if (state.kind === "waiting" && state.inLine !== undefined) {
       return { kind: "run", run: run.room === true && run.refused === state.inLine ? run : { ...run, refused: state.inLine, room: true as const } };
     }
@@ -295,6 +339,7 @@ export function reviewLoop(deps: ReviewDeps) {
       const round = next.rounds.at(-1)!;
       if (seatsOf(round).some((seat) => verdictAt(round, seat) === null)) {
         if (next !== r) return next;
+        // A check that cannot start yet must not keep the reviewer's reminders, retries and deadline from running.
         const checked = await orRetry(r, `${r.id} check`, "the check beside the reviewer did not start", checkWhileReading(r, phase, builder));
         if (checked !== r) return checked;
         return talk.waitReviewers(r, phase, heard);
@@ -302,6 +347,7 @@ export function reviewLoop(deps: ReviewDeps) {
       const n = roundsSpent(next);
       if (reviewerApproved(round)) {
         if (phase.check?.unrunnable !== undefined) return await checkUnrunnable(next, phase.check.unrunnable);
+        // A held check, or one that waited for room, keeps its place in line.
         const { check } = phase;
         const after: Phase = check === undefined || (check.refused !== undefined && check.room === undefined) ? checking()
           : { kind: "checking", startedAt: check.startedAt, thread: check.thread, ...check.behind && { behind: check.behind }, ...check.room && { room: true, refused: check.refused! } };
@@ -310,6 +356,8 @@ export function reviewLoop(deps: ReviewDeps) {
       const asks = seatsOf(round).filter((seat) => verdictAt(round, seat)!.verdict === "changes");
       const asking = asks.length === 2 ? "Both reviewers still request" : asks[0] === "second" ? "The second reviewer still requests" : "The reviewer still requests";
       if (n >= r.maxRounds) return ranOut(next, `${asking} changes after ${n} rounds, the most this review allows.`);
+      // A fix round almost always moves the head, so the check stops rather than hold a pylon through it. A result it
+      // gave meanwhile is kept for a round at the same head.
       const check = checkThread(phase);
       const run = check === null ? null : checks.result(check);
       if (check !== null) checks.discard(check);
@@ -318,12 +366,15 @@ export function reviewLoop(deps: ReviewDeps) {
     ...talk.steps,
     async checking(r, phase, builder) {
       const round = r.rounds.at(-1)!;
+      // The check clones the head commit alone, so a result there, such as one from beside the reviewer, is kept, as the live check is.
       if (phase.thread === null && round.check !== null) return round.check.passed ? await checkPassed(r, round.live === undefined && await github.has(r.pr.repo, round.head, ".nexus/verify")) : gateFailed(r, r);
       if (phase.room === undefined && phase.behind === undefined && now() - phase.startedAt > checkMs) return toPerson(r, "no-verdict", { code: "check-failed", text: `.nexus/check gave no verdict within ${checkMs / 60_000} minutes at ${round.head}.` });
       const step = await stepGate(r, "check", phase, builder);
       if (step.kind === "ended") return step.review;
       if (step.kind === "run") return step.run === phase ? r : { ...r, phase: { kind: "checking", ...step.run } };
       if (step.kind === "unrunnable") return await checkUnrunnable(r, step.output);
+      // Read while the check thread is held, so a read that fails is retried with the check's result. A landing tried
+      // again keeps the round's live check, which ran at the same head.
       const verifies = step.passed && round.live === undefined && await github.has(r.pr.repo, round.head, ".nexus/verify");
       const next = withRound({ ...r, phase: { ...phase, thread: null } }, { check: { passed: step.passed, output: step.output } });
       const after = step.passed ? await checkPassed(next, verifies) : gateFailed(r, next);
@@ -339,6 +390,7 @@ export function reviewLoop(deps: ReviewDeps) {
       if (step.kind === "run") return step.run === phase ? r : { ...r, phase: { kind: "verifying", ...step.run } };
       if (step.kind === "unrunnable") return await unrunnable(r, { code: "live-failed", text: `The live check could not run at ${round.head}.` }, liveOutput(step.output));
       const next = withRound({ ...r, phase: { kind: "verifying", startedAt: phase.startedAt, thread: null } }, { live: { kind: "ran", thread: step.thread, passed: step.passed, output: step.output } });
+      // Read while the verify pylon is held, as the check's result is.
       const after = step.passed ? await checked(next) : gateFailed(r, next);
       live.discard(step.thread);
       return after;
@@ -350,13 +402,16 @@ export function reviewLoop(deps: ReviewDeps) {
     // Saved before the step awaits anything, so a pylon that leaves the line meanwhile counts from then.
     const seen = talk.marked(r);
     if (seen !== r) return seen;
+    // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
     const ready = await orRetry(r, `${r.id} holds`, "its holds were not asked about", holds.askHolds(r));
     if (ready !== r) return ready;
+    // An approval saved before the install became shared waits for an engineer's merge on GitHub, as one made since does.
     if (lands === null && r.phase.kind === "approved" && r.phase.onGitHub !== true) return { ...r, land: null, phase: { kind: "approved", onGitHub: true } };
     if ((r.phase.kind === "needs-person" && r.merged === null) || r.phase.kind === "approved") {
       const waitingPr = await merges.stepWaitingPr(r);
       if (waitingPr !== null) return waitingPr;
     }
+    // A failed call throws, so the pass retries it. GitHub adds a label the PR has already as a no-op.
     if (r.phase.kind === "needs-person" && r.phase.label?.state === "adding") {
       const result = await github.label(r.pr.repo, r.pr.number, humanLabel);
       if (result.kind === "labelled") return { ...r, phase: { ...r.phase, label: { state: "added" } } };
@@ -366,6 +421,7 @@ export function reviewLoop(deps: ReviewDeps) {
     if (ended(r) && r.outbox === null) return r;
     const builder = registry.threads.thread(r.builder);
     const reviewer = registry.threads.thread(r.reviewer);
+    // Once merging, the landing must see its deploy through, rollback included, whatever happens to the threads.
     const landing = inLanding(r);
     const livePhase = !landing && !ended(r);
     if (livePhase) {
@@ -374,16 +430,20 @@ export function reviewLoop(deps: ReviewDeps) {
     }
     for (const [who, t] of [["builder", builder], ...r.reviewerStarted ? [["reviewer", reviewer] as const] : []] as const) {
       if (landing || t?.status === "active") continue;
+      // The loop archives a review's threads only once it can no longer use them, so here the person did.
       if (t !== undefined && !isOpenStatus(t.status)) return end(r, { kind: "cancelled", who, status: t.status });
       return toPerson(r, "thread", `The ${who} thread ${t?.id ?? ""} is ${t?.status ?? "gone"}, so the review stopped.`);
     }
     if (!r.reviewerStarted) return await startFirst(r, builder!);
+    // A second reviewer gone is no approval, so the review waits on the person, who can start it again.
     const second = r.second?.kind === "worker" ? r.second : null;
     const secondThread = second === null ? undefined : registry.threads.thread(second.thread);
+    // The loop archives a second reviewer once a round of both approved, and a new round starts it again.
     if (second !== null && r.phase.kind === "reviewing" && secondThread?.status !== "active") {
       return toPerson(r, "thread", `The second reviewer thread ${second.thread} is ${secondThread?.status ?? "gone"}, so the review stopped.`);
     }
     if (r.second?.kind === "starting" && r.phase.kind === "reviewing") {
+      // A held start leaves the rest of the step to run, and its deadline counts from when the hold ends.
       const startingSecondState = r.second;
       const behind = heldBehind(r);
       if (behind !== null) {
@@ -403,8 +463,17 @@ export function reviewLoop(deps: ReviewDeps) {
     return livePhase && ended(next) ? await endedOnGitHub(next) ?? next : next;
   }
 
+  /**
+   * A landed PR leaves its builder and reviewer nothing to do, and a cancelled review its reviewer, so they are
+   * archived in the transaction that saves it. A thread in a turn, such as a builder answering the approval's notes,
+   * stays open for a later pass.
+   */
   const finished = (...ids: ThreadId[]): Thread[] => ids.map((id) => registry.threads.thread(id))
     .filter((t): t is Thread => t !== undefined && !t.working && isOpenStatus(t.status));
+  /**
+   * Whether `r` may still use its reviewer: while it runs, or while it waits at approval or for the person, unmerged, in
+   * a way a land or a new head takes back to its rounds. Every step from there needs the reviewer open.
+   */
   const usesReviewer = (r: Review) => !ended(r) || (r.merged === null && (landable(r) || heldForGate(r)));
   const reviewersOf = (r: Review): ThreadId[] => [r.reviewer, ...r.second?.kind === "worker" ? [r.second.thread] : []];
 
@@ -413,26 +482,38 @@ export function reviewLoop(deps: ReviewDeps) {
     reads = new Map();
     const reviews = registry.reviews.reviewsToStep();
     if (only !== null) return await stepEach(reviews.filter((r) => [r.builder, ...reviewersOf(r), gateThread(r.phase)?.thread].some((id) => id !== undefined && only.has(id))));
+    // A check thread no review holds, such as one started just before a crash, has nothing left to give. So has such a
+    // verify pylon, unless the person has been to it since it started, as by unarchiving it to look at what it left.
     const held = new Set(reviews.flatMap((r) => gateThread(r.phase)?.thread ?? []));
     for (const t of registry.threads.storedThreads({ status: ["active", "idle", "archived"], startedBy: checkCaller })) if (!held.has(t.id)) checks.discard(t.id);
     for (const t of registry.threads.storedThreads({ status: ["active"], startedBy: verifyCaller })) if (t.lastHumanActivityAt === t.createdAt && !held.has(t.id)) live.discard(t.id);
+    // So has a reviewer its builder's current review can no longer use, as one whose review ended other than by landing
+    // or was replaced, one in a turn as its review landed, or one a crash left before its review saved. A reviewer the
+    // person has been to since it started is theirs. Reviewers start only in a pass, and passes run one at a time.
+    // A second reviewer is never asked to quote, so a review that waits at an approval does not use it.
     const using = new Set(reviews.filter(usesReviewer).flatMap((r) => ended(r) ? [r.reviewer] : reviewersOf(r)));
     const left = registry.threads.storedThreads({ status: openStatuses, startedBy: reviewerCaller }).filter((t) => !using.has(t.id) && t.lastHumanActivityAt === t.createdAt);
     for (const t of finished(...left.map((t) => t.id))) {
       registry.threads.setThreadStatus(t.id, "archived");
       deps.wake(t);
     }
+    // So has a builder whose turn ran on past its review's landing, once the turn ends, unless the person wrote to it
+    // since the landing, which makes it theirs, or another of its pull requests is open, whose own landing archives it.
     for (const r of registry.reviews.landedInTurn()) {
       try {
         if (r.phase.kind !== "landed" || r.phase.inTurn === undefined) continue;
         const builder = registry.threads.thread(r.builder);
         if (builder?.working === true && isOpenStatus(builder.status)) continue;
         const { inTurn, ...phase } = r.phase;
+        // A Claude worker's transcript is read apart from its turn's end, so it holds what the person wrote in that turn
+        // only once a read since then ended, and since the landing for a turn whose end was never reported.
         const transcript = registry.threads.claudeWorker(r.builder) === undefined ? null : registry.threads.claudeTranscript(r.builder);
         if (builder !== undefined && isOpenStatus(builder.status) && transcript !== null && (transcript?.readAt ?? -Infinity) < Math.max(inTurn, builder.lastReplyAt ?? -Infinity)) continue;
         const theirs = builder === undefined || !isOpenStatus(builder.status) || await deps.personWrote(builder, inTurn);
+        // The read yields, so a turn, an archive or a delete meanwhile decides instead.
         const fresh = registry.threads.thread(r.builder);
         if (fresh?.working === true && isOpenStatus(fresh.status)) continue;
+        // A pull request the builder opened in its turn keeps it for that pull request's own landing. The read yields too.
         const kept = !theirs && fresh !== undefined && isOpenStatus(fresh.status) && await merges.keepsWork(r);
         const latest = registry.threads.thread(r.builder);
         if (latest?.working === true && isOpenStatus(latest.status)) continue;
@@ -445,6 +526,7 @@ export function reviewLoop(deps: ReviewDeps) {
     }
     await stepEach(reviews);
     await startOwed();
+    // A review no pass steps any more, such as one saved settled outside the loop's steps, asks nothing.
     const stepped = new Set(reviews.map((r) => r.builder));
     try {
       holds.dropUnstepped(stepped);
@@ -454,7 +536,12 @@ export function reviewLoop(deps: ReviewDeps) {
     }
   }
 
-  /** Starts each builder's owed review that is due (owed-review.ts), or asks GitHub about waiting ones. */
+  /**
+   * Starts each builder's owed review that is due (owed-review.ts), as its project's setting asks, or else asks GitHub
+   * whether one that waits only on a clean merge now has it, since the PR watch may no longer read it. A start refused
+   * for a conflict GitHub reports, or has not judged yet, is tried again a PR watch interval later, by when the watch
+   * has told the builder of the conflict.
+   */
   async function startOwed() {
     if (policy.shared) return;
     let threads: ThreadId[];
@@ -474,6 +561,8 @@ export function reviewLoop(deps: ReviewDeps) {
         retried.failed(`${id} owed`, `${id}: its owed reviews were not read and will be tried again (${(err as Error).name})`);
         continue;
       }
+      // The due one first, then each other one no running review holds back, since one the watch no longer reads may
+      // have closed, and another behind it merge cleanly. The first that starts is the builder's one review.
       const candidates = [...owed.filter((o) => o.kind === "due"), ...owed.filter((o) => o.kind === "waiting" && o.asks === true)];
       for (const { pr } of candidates) {
         const key = `${pr.repo}:${pr.number} owed`;
@@ -508,6 +597,8 @@ export function reviewLoop(deps: ReviewDeps) {
             const builder = registry.threads.thread(next.builder);
             if (!kept && builder?.working === true && isOpenStatus(builder.status)) next = { ...next, phase: { ...next.phase, inTurn: now() } };
           }
+          // A save made while this step ran, such as the person's land or cancel, wins, and the next pass steps from it.
+          // A gate thread the step started is then no review's, so it goes now rather than at the next pass's sweep.
           if (!registry.reviews.saveReview(next, archive.map((t) => t.id), r)) {
             const started = gateThread(next.phase);
             if (started !== null && started.thread !== gateThread(r.phase)?.thread) started.runs.discard(started.thread);
@@ -528,16 +619,26 @@ export function reviewLoop(deps: ReviewDeps) {
     const existing = registry.reviews.review(builder);
     if (existing !== null && !ended(existing)) throw new Refusal("conflict", `review ${existing.id} of ${builder} is ${existing.phase.kind}${cancellable(existing) ? `. Cancel it with nexus review --cancel ${builder} to start another` : ""}`);
   }
+  /**
+   * A builder has one review, so a review of another of its pull requests takes the place of the one it has. One that
+   * waits on the person for a pull request still open would be lost with what it approved, since nothing lands a
+   * review that is no longer its builder's, so the person says so first.
+   */
   function refuseIfReplaces(builder: ThreadId, pr: Pick<PullRequest, "repo" | "number">): void {
     const current = registry.reviews.review(builder);
     if (current === null || !waitsOnPerson(current) || current.merged !== null || (current.pr.repo === pr.repo && current.pr.number === pr.number)) return;
     const open = (registry.prWatches.prWatch(builder)?.links ?? []).some((l) => l.pr.state === "open" && l.pr.repo === current.pr.repo && l.pr.number === current.pr.number);
     if (!open) return;
     const how = current.phase.kind !== "approved" ? "is held for you" : lands === null ? "is approved for an engineer to merge on GitHub" : "is approved and lands once you land it";
+    // Only what the review takes is offered: a Land where it would land, a cancel where it can be cancelled.
     const ways = [...lands !== null && landable(current) ? [`land it first with nexus land ${builder}`] : [], ...cancellable(current) ? [`end it with nexus review --cancel ${builder}`] : [], "start this one with --replace to give it up"];
     const advice = `${ways.slice(0, -1).join(", ")}, or ${ways.at(-1)}`;
     throw new Refusal("conflict", `review ${current.id} of pull request #${current.pr.number} ${how}, and a review of #${pr.number} would take its place as ${builder}'s one review, so #${current.pr.number}'s ${landable(current) ? "approval" : "review"} would be given up. ${advice[0]!.toUpperCase()}${advice.slice(1)}`);
   }
+  /**
+   * One review of a PR at a time, so the rounds its reviews spend stay within the one budget each later review reads.
+   * Another builder's review that ended may still take a new head back to its rounds, unless it settled.
+   */
   function refuseIfReviewed(builder: ThreadId, repo: string, number: number): void {
     const other = registry.reviews.reviews().find((r) => r.builder !== builder && r.pr.repo === repo && r.pr.number === number && !settled(r));
     if (other === undefined) return;
@@ -547,9 +648,13 @@ export function reviewLoop(deps: ReviewDeps) {
     throw new Refusal("conflict", `pull request #${number} is under review ${other.id} of ${other.builder}, which is ${other.phase.kind}${next}`);
   }
 
-  /** Records a review of `pr`, a PR of the builder's, with its first request; the next pass starts its reviewer threads. */
+  /**
+   * Records a review of `pr`, a PR of the builder's, with its first request. The loop's next pass starts its reviewer
+   * threads, whose starts read the remote and may take longer than the person's request waits.
+   */
   async function begin(builder: Thread, { repo, number }: Pick<PullRequest, "repo" | "number">, request: { rounds?: number | undefined; land: Review["land"]; auto: boolean; mergeable?: true; replace?: boolean | undefined }): Promise<Review> {
     refuseIfReviewed(builder.id, repo, number);
+    // A later review of a PR spends what the earlier ones left, unless the person grants rounds.
     const earlierRounds = registry.reviews.roundsSpentOn(repo, number);
     const rounds = request.rounds ?? maxRounds - earlierRounds;
     if (rounds < 1) throw new Refusal("conflict", `pull request #${number} has had ${earlierRounds} rounds over its reviews, and Nexus gives one ${maxRounds} without the person's word. Run nexus review ${builder.id} --rounds N to grant it N more`);
@@ -561,6 +666,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const kind = reviewerFor(seat, project.secrets, deps.harnessModel, policy, [registry.roles, project.roles], definitions);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: seat.model, reviewer: kind.model };
+    // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
     const rule = await secondRule(project, repo, number);
     const brief = await deps.brief(builder).then((text) => text?.slice(0, 8_000) ?? null, (err: unknown) => {
       log(`${builder.id}: the review of pull request #${number} starts without the builder's brief, which could not be read (${(err as Error).name})`);
@@ -579,9 +685,13 @@ export function reviewLoop(deps: ReviewDeps) {
       rounds: [{ head: snapshot.detail.head, base: snapshot.detail.base, describedFrom: descriptionDigest(snapshot.detail.body), ...verdictsFor(seatsFor(second)), check: null, answers: null }], merged: null, waiver: null, phase: { kind: "reviewing" }, outbox: null,
       since: at, nudges: 0, startedAt: at, asked,
     };
+    // A worker reviewer's first request is its first prompt, which still takes the first message's number.
     const review = kind.agent === "nexus" ? resend(started, "reviewer") : { ...started, sent: 1 };
+    // Again, since another start of the PR may have recorded its review while this one read GitHub. An automatic start
+    // also gives way to any review of the PR since, and to the builder's review that has not settled, which it would replace.
     refuseIfReviewed(builder.id, repo, number);
     refuseIfRunning(builder.id);
+    // And again for the person's start, since another start may have left a review waiting on them while this one read GitHub.
     if (!request.auto && request.replace !== true) refuseIfReplaces(builder.id, { repo, number });
     if (request.auto) {
       if (registry.reviews.prReviewed(repo, number)) throw new Refusal("conflict", `pull request #${number} got a review while this start read GitHub`);
@@ -598,10 +708,20 @@ export function reviewLoop(deps: ReviewDeps) {
   const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, agent: Agent, request: string, id?: ThreadId, resources?: StartRequest["resources"]) =>
     deps.startThread(reviewerStart(builder, registry.threads.pylon(builder.pylonId)!.node, title, branch, model, effort, agent, request, id, resources));
 
+  /**
+   * The first reviewer's thread, under the ID its review was recorded with, unless a start that went through before a
+   * crash made it. A refused start, such as of a branch the remote no longer has, holds the review for the person, and
+   * one that fails otherwise, as while the harness is down, is tried each pass until `secondStartMs` after its request,
+   * `since`. On a shared install a start no node has room for is made, and the planner holds its boot in line, so the
+   * 30 minutes never run while it waits there. A review that started on its own waits on an install without people
+   * while another review's gate pylon waits for room, and its request dates from when that ends. One the person started
+   * never waits.
+   */
   async function startFirst(r: Review, builder: Thread): Promise<Review> {
     if (registry.threads.thread(r.reviewer) === undefined) {
       const behind = r.auto ? heldBehind(r) : null;
       if (behind !== null) return sameBehind(r.behind, behind) ? r : { ...r, behind };
+      // The second reviewer's 30 minutes, which start with the review, count from the end of the hold too.
       if (r.behind !== undefined) {
         const { behind: _, ...freed } = r;
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
@@ -610,6 +730,7 @@ export function reviewLoop(deps: ReviewDeps) {
         const memoryGiB = Math.min(firstReviewerMemoryGiB, registry.projects.project(builder.project)!.resources.memoryGiB);
         await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, effortsFor(builder).reviewer, r.reviewerKind === "worker" ? resolveWorkerHarness(r.reviewerHarness) : "nexus", r.asked, r.reviewer, { memoryGiB });
       } catch (err) {
+        // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
         if (now() - r.since < secondStartMs) throw err;
         return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start within ${secondStartMs / 60_000} minutes: ${(err as Error).message}.`);
@@ -619,6 +740,11 @@ export function reviewLoop(deps: ReviewDeps) {
     return { ...started, reviewerStarted: true };
   }
 
+  /**
+   * The starting second reviewer's thread, with the first request at the round's head. A start refused, as when no
+   * node has room, or that failed otherwise, is tried again a minute later, and one that has not started within `secondStartMs` gives up, so
+   * the round goes on with the first reviewer alone and the landing holds for the person.
+   */
   async function startSecond(r: Review, detail: Pick<PrSnapshot["detail"], "head" | "base" | "body">): Promise<Review> {
     const second = r.second as Extract<SecondReviewer, { kind: "starting" }>;
     const round = r.rounds.at(-1)!;
@@ -629,7 +755,9 @@ export function reviewLoop(deps: ReviewDeps) {
       const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, effortsFor(builder).second, claudeReviewHarness, asked);
       return { ...r, second: { kind: "worker", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
+      // A start fails before it records the thread, so trying again later starts none twice.
       const why = (err as Error).message;
+      // One that no wait can change, as a probe too old for its first prompt, goes to the person at once.
       const final = err instanceof Refusal && err.code === "probe-too-old";
       if (!final && now() - second.since < secondStartMs) return { ...r, second: { ...second, tried: now(), why } };
       const { secondVerdict: _, ...alone } = round;
@@ -639,6 +767,7 @@ export function reviewLoop(deps: ReviewDeps) {
 
   return {
     poll,
+    /** Steps the reviews thread `id` takes part in now rather than at the next poll, as after its turn or its check ended. */
     wake,
     deploys,
     async close() {
@@ -660,9 +789,17 @@ export function reviewLoop(deps: ReviewDeps) {
       return await begin(builder, open[0]!.pr, { rounds: request.rounds, land: request.land === null ? null : { requestedBy: request.land }, auto: false, replace: request.replace });
     },
 
+    /**
+     * Starts a review of a PR the PR watch has just linked, when the builder's project asks for it, and lands it when
+     * the project says so. It never starts for a thread the loop started, nor twice for one PR, so a review that ended
+     * stays ended until the person starts one. Behind the builder's review that has not settled, the PR waits as an
+     * owed review, which a pass starts once that review settles. A refusal is logged, and one that lasts, such as no
+     * reviewer on another model, is the thread's attention, as owed-review.ts says.
+     */
     async auto(t: Thread, pr: Pick<PullRequest, "repo" | "number">): Promise<void> {
       const setting = registry.projects.project(t.project)?.autoReview;
       if (setting == null || policy.shared || servesReview(threadRole(registry, t))) return;
+      // Another thread on the same branch links the same PR, which has had its review, even one its builder's next replaced.
       if (registry.reviews.prReviewed(pr.repo, pr.number)) return;
       const current = registry.reviews.review(t.id);
       if (current !== null && !settled(current)) {
@@ -680,6 +817,10 @@ export function reviewLoop(deps: ReviewDeps) {
     land: holds.land,
     answerHolds: holds.answerHolds,
 
+    /**
+     * Ends a running review, or one that waits on the person, for the person, and archives its reviewer. The builder is
+     * the person's, and stays as it is.
+     */
     cancel(builderId: ThreadId, by: string): Review {
       const r = registry.reviews.review(builderId);
       if (r === null) throw new Refusal("conflict", `thread ${builderId} has no review`);

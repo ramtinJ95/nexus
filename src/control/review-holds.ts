@@ -4,7 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Hold } from "../contract/reserved.ts";
-import { holdOptions, landOption, type HeldQuestion, type HoldsQuestion, type Phase, type Review, type Round, type Unanswered, type Waiver } from "../contract/reviews.ts";
+import { holdOptions, landOption, type HeldQuestion, type HoldsQuestion, type Phase, type Review, type Unanswered, type Waiver } from "../contract/reviews.ts";
 import type { PullRequest } from "../contract/threads.ts";
 import type { ProjectId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { compare } from "../util/compare.ts";
@@ -16,12 +16,15 @@ import { askingHolds, isOpen } from "./questions.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import { cannotLand, changeOf, ended, landable, landingVerb } from "./review-model.ts";
+import { withRound } from "./review-talk.ts";
 
 /** Every question about a review's holds has an ID that starts so, and a builder has at most one open. */
 export const holdsPrefix = "holds-";
 const listed = (names: readonly string[]) => names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-const withRound = (r: Review, round: Partial<Round>): Review =>
-  ({ ...r, rounds: [...r.rounds.slice(0, -1), { ...r.rounds.at(-1)!, ...round }] });
+
+/** The PR's change at commit `head`, as GitHub shows it against `base`. */
+export const changeAt = async (github: Pick<GitHub, "change">, r: Review, base: string, head: string) =>
+  changeOf(base, await github.change(r.pr.repo, base, head));
 
 /**
  * The question that asks the person to waive `holds` at the review's latest head, with `why` an earlier waiver did not
@@ -71,9 +74,6 @@ export function reviewHolds({
     questions.replaceQuestions(builder, holdsPrefix, question);
     asked.set(builder, question?.id ?? null);
   };
-
-  /** The PR's change at commit `head`, as GitHub shows it against `base`. */
-  const changeAt = async (r: Review, base: string, head: string) => changeOf(base, await github.change(r.pr.repo, base, head));
 
   /**
    * `r` with the holds its latest round's head decides against the PR's base recorded, or null when the PR is at
@@ -126,14 +126,14 @@ export function reviewHolds({
     const holds = press.kind === "lands" ? press.waives : [];
     const base = async () => round.base ?? (await readPr(r)).detail.base;
     // As the landing does, the change a waiver is for is read once the person gave it, so a rebase can be compared with it.
-    if (r.waiver !== null && r.waiver.change === null && r.waiver.head === round.head) return { ...r, waiver: { ...r.waiver, change: await changeAt(r, await base(), round.head) } };
+    if (r.waiver !== null && r.waiver.change === null && r.waiver.head === round.head) return { ...r, waiver: { ...r.waiver, change: await changeAt(github, r, await base(), round.head) } };
     if (holds.length === 0 || unwaived(r, holds).length === 0) {
       askFor(null);
       return r;
     }
     let question = holdsQuestion(r, holds, null, deploys(r), now());
     if (questions.question(question.id) === null && r.waiver !== null && r.waiver.head !== round.head) {
-      const { review, why } = carryWaiver(r, await changeAt(r, await base(), round.head), holds);
+      const { review, why } = carryWaiver(r, await changeAt(github, r, await base(), round.head), holds);
       if (review !== r) return review;
       question = holdsQuestion(r, holds, why, deploys(r), now());
     }
@@ -247,7 +247,12 @@ export function reviewHolds({
 
   /**
    * Lands an approved review, or tries again one the policy held, such as after the PR's description changed or the
-   * person granted the merge token.
+   * person granted the merge token. A check that passed at the head is kept, and one that did not runs again first.
+   * A PR that already merged is held by the policy, so a land never deploys twice. `head`, when given, is the commit
+   * the person confirmed, so a review that moved on meanwhile is not landed in its place. The holds the person
+   * `waive`s, each one the review has now and the policy lets them waive, no longer hold the landing at that head, and
+   * the event log records the waiver. A press the policy's rule says no landing takes is refused, and one that needs
+   * the reviewer's quote of what could not be checked live asks the reviewer for it first, at the same head.
    */
   function land(builderId: ThreadId, requestedBy: string, head?: string, waive?: readonly string[]): Review {
     refuseLanding();

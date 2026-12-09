@@ -2,6 +2,12 @@
  * The review loop's conversation plumbing: per-party conversation slots, fenced-JSON request/answer handling
  * (reviewing verdicts, fixing answers, live-check quotes), outbox delivery, reminders, model-failure retry backoffs,
  * fair-share line marks, and pass throttle maps.
+ *
+ * The agents answer in fenced JSON blocks that echo the token of the request they answer, which this module parses
+ * from their replies. Each request gets a fresh random token that only its recipient is told, so an old answer, or
+ * the other agent, cannot answer it.
+ * A reply that lacks the block gets a reminder, at most twice in a row, before the loop asks the person. A turn that
+ * ended because the agent's model failed gets the same request again, after a wait that grows with each failure in a row.
  */
 import type { Hold } from "../contract/reserved.ts";
 import type { HoldCause, ModelFailure, Phase, Review, Round, Talk } from "../contract/reviews.ts";
@@ -23,7 +29,7 @@ import type { Thread } from "./thread-store.ts";
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
-/** How long an agent may take to answer before the loop asks the person. */
+/** How long an agent may take to answer, or the builder to push what it says it fixed, before the loop asks the person. */
 const answerMs = 3 * 60 * 60_000;
 const pushGraceMs = 10 * 60_000;
 /** How long GitHub may show a turn's description edit before the push that turn made, so the edit alone is not yet taken for the fix. */
@@ -107,6 +113,7 @@ export const remind = (r: Review, party: Party, text: (token: string) => string)
 /** The round's findings go to the builder, who owes an answer to each. */
 export const toBuilder = (r: Review): Review => send({ ...r, phase: { kind: "fixing" } }, "builder", (token) => builderFindings(r, token));
 
+// The builder's or the first reviewer's message goes before the second reviewer's.
 /** The next party with a queued outbox message (builder or first reviewer before second reviewer), or undefined. */
 export const outboxParty = (r: Review): Party | undefined =>
   (["builder", "reviewer", "second"] as const).find((party) => talking(r, party) && conversation(r, party).talk.outbox != null);
@@ -229,6 +236,7 @@ export function reviewTalk({
   /** Collects any new verdicts from active reviewer seats for the latest round, recording each as it arrives. */
   async function hearReviewers(r: Review): Promise<{ next: Review; heard: { seat: Seat; state: AgentState }[] }> {
     const reading = r.rounds.at(-1)!;
+    // Each reviewer's verdict is recorded as it comes, and the round goes on once both are in.
     const heard: { seat: Seat; state: AgentState }[] = [];
     let next = r;
     for (const seat of seatsOf(reading).filter((seat) => verdictAt(reading, seat) === null && talking(r, partyAt[seat]))) {

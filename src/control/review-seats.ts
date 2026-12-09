@@ -134,7 +134,7 @@ export function reviewerEfforts(
   };
 }
 
-/** Whether the install and project seats allow a second reviewer, and which project rule (if any) triggers one for `files`. */
+/** The project's rule that names the PR's change for a second reviewer, which a shared install and seats that name none never start. */
 export function secondRuleFor(
   project: Project,
   policy: InstallPolicy,
@@ -163,7 +163,10 @@ export function secondSeatFor(
   return "why" in model ? { kind: "none", rule, why: model.why } : startingSecond(rule, model.model, at);
 }
 
-/** Builds the `Start` payload for a reviewer thread near its builder. */
+/**
+ * A reviewer's thread on `model`, started near the builder with its first request: a worker's first prompt, or else
+ * the harness reviewer's first message, which its review sends. `resources` overrides the project's size.
+ */
 export function reviewerStart(
   builder: Thread,
   node: NodeName,
