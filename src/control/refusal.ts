@@ -6,6 +6,7 @@ export type RefusalKind = "invalid" | "forbidden" | "missing" | "method" | "conf
 const retryableCodes: Readonly<Record<RefusalCode, boolean>> = {
   "not-running": true, "not-ready": true, moved: true, draining: true,
   blocked: false, queued: false, "landing-off": false, "pylon-agents-only": false, "no-route": false, "no-branch": false, "too-long": false, "probe-too-old": false, "probe-unreachable": false, "probe-forbidden": false, "no-login": false, "solo-install": false, "no-github-app": false,
+  "send-uncertain": false, "question-closed": false, "upgrade-required": false,
 };
 
 export class Refusal extends Error {

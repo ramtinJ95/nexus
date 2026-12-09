@@ -209,7 +209,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     // does not upgrade. It answers what the upgrade would get, or 426 when the upgrade would be taken.
     ["GET", attachRoute, attachPolicy, (m, r) => {
       upgrades.attachable(m[1]!, r.query, r.caller);
-      return { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: null, retryable: false } };
+      return { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: "upgrade-required", retryable: false } };
     }],
     ...featureRoutes(kit, options, nodeHealth),
   ];

@@ -261,7 +261,9 @@ test("a Claude worker's message whose probe wait ran out is typed once, and a re
     answer = async () => { throw Object.assign(new Error(`${node}: no answer within 90000 ms`), { code: "unreachable" }); };
     assert.equal((await send(requestId)).status, 503);
     answer = earlier;
-    assert.equal((await send(requestId)).status, 422, `${requestId}: a probe that cannot say what became of it, restarted or older, leaves it uncertain`);
+    const uncertain = await send(requestId);
+    assert.equal(uncertain.status, 422, `${requestId}: a probe that cannot say what became of it, restarted or older, leaves it uncertain`);
+    assert.equal(uncertain.body.code, "send-uncertain");
   }
 });
 

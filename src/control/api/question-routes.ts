@@ -10,7 +10,7 @@ import { landOption, questionRoutes as routes } from "../../contract/reviews.ts"
 import { answerSchema } from "../../contract/reviews-parse.ts";
 import type { z } from "zod";
 
-const answeredConflict = (q: Question) => new Refusal("conflict", `question ${q.id} was answered ${JSON.stringify(q.answer!.option)} by ${q.answer!.by}`);
+const answeredConflict = (q: Question) => new Refusal("conflict", `question ${q.id} was answered ${JSON.stringify(q.answer!.option)} by ${q.answer!.by}`, "question-closed");
 const answerRefusals: Record<AnswerRefusal, (owner: string | undefined) => string> = {
   "not a person": () => "only a person's device may, never infrastructure nodes or pylons",
   "not a deployer": () => "its answer may deploy, so only deployers may",
@@ -52,11 +52,11 @@ export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "c
     void claude.refresh(t);
     if (exitCode === answerExits.nobodyWaits) {
       registry.questions.withdrawAsk(question.id);
-      throw new Refusal("conflict", "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead");
+      throw new Refusal("conflict", "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead", "question-closed");
     }
     if (exitCode === answerExits.answeredOtherwise) {
       const now = registry.questions.question(question.id);
-      throw now?.answer != null ? answeredConflict(now) : new Refusal("conflict", `another answer to question ${question.id} reached Claude first`);
+      throw now?.answer != null ? answeredConflict(now) : new Refusal("conflict", `another answer to question ${question.id} reached Claude first`, "question-closed");
     }
     if (exitCode === 127 || (exitCode === answerExits.delivered && !new RegExp(`^${answerDelivered}$`, "m").test(output))) {
       throw new Refusal("conflict", `pylon ${t.pylonId} runs an image from before AskUserQuestion could be answered from the dashboard, so answer it in the pylon's terminal (\`nexus attach ${t.id}\`)`);
@@ -103,7 +103,7 @@ export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "c
       const body = parse(answerSchema, await r.body());
       const question = registry.questions.question(id);
       if (question === null) throw new Refusal("missing", `no question ${id}`);
-      if (question.withdrawn !== undefined) throw new Refusal("conflict", `question ${question.id} was withdrawn when its thread was archived`);
+      if (question.withdrawn !== undefined) throw new Refusal("conflict", `question ${question.id} was withdrawn when its thread was archived`, "question-closed");
       if (question.kind === "holds" && "option" in body && body.option === landOption) refuseLanding();
       const refused = answerRefusalOf(r, question);
       if (refused !== null) throw new Refusal("forbidden", `caller may not answer this question: ${answerRefusals[refused](registry.threads.thread(question.thread)?.owner)}`);

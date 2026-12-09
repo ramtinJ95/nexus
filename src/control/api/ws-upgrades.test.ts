@@ -256,7 +256,7 @@ test("an upgrade the API serves no WebSocket for is handled as an ordinary reque
   const upgrade = { connection: "upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
   assert.equal((await s.call("GET", "/v1/projects", undefined, upgrade)).status, 200);
   const other = await s.call("GET", attachPathOf(s.thread.id), undefined, { connection: "upgrade", upgrade: "h2c" });
-  assert.deepEqual(other, { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: null, retryable: false } });
+  assert.deepEqual(other, { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: "upgrade-required", retryable: false } });
 });
 
 test("a terminal takes a place among the streams and among its caller's share of them, and a GET of the attach route that does not upgrade answers the refusal the upgrade gets, which a browser's WebSocket cannot read", async (t) => {

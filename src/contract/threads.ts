@@ -26,7 +26,8 @@ import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 export type RefusalCode =
   | "not-running" | "not-ready" | "moved" | "draining"
   | "blocked" | "queued" | "landing-off" | "pylon-agents-only" | "no-route" | "no-branch" | "too-long"
-  | "probe-too-old" | "probe-unreachable" | "probe-forbidden" | "no-login" | "solo-install" | "no-github-app";
+  | "probe-too-old" | "probe-unreachable" | "probe-forbidden" | "no-login" | "solo-install" | "no-github-app"
+  | "send-uncertain" | "question-closed" | "upgrade-required";
 
 /** The state of the thread an earlier start with the same `requestId` made, or `"starting"` while still in flight. */
 export type RequestIdConflictStatus = "starting" | "queued" | "active" | "idle" | "archived" | "deleted" | "cancelled" | "purged";
