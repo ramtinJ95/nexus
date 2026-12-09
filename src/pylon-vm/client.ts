@@ -37,6 +37,7 @@ import {
 } from "./storage.ts";
 import { killGraceMs, reapGroup, signalGroup } from "../process-group.ts";
 import { boundedMap } from "../util/bounded-map.ts";
+import { pollUntil } from "../util/poll-until.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
@@ -443,37 +444,54 @@ async function launch(
 		});
 		child.unref();
 		const waitControllerExit = async () => {
-			const retireDeadline = Date.now() + 10_000;
-			while (Date.now() < retireDeadline && (await controllerAlive(dir))) {
-				await delay(25, undefined, { signal });
-			}
-		};
-		const launchDeadline = Date.now() + 1_500_000;
-		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
-			await delay(pollMs, undefined, { signal });
-			if (failure) {
-				await waitControllerExit();
-				throw failure;
-			}
-			const status = statusSchema.parse(
-				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
+			await pollUntil(
+				async () => ((await controllerAlive(dir)) ? null : true),
+				{ timeoutMs: 10_000, intervalMs: 25, ...(signal === undefined ? {} : { signal }) },
 			);
-			if (status.state === "prepared") {
-				await waitControllerExit();
-				return offline(dir);
-			}
-			if (status.state === "failed" || failure) {
-				await waitControllerExit();
-				throw (
-					failure ??
-					new Error(
-						"Sandbox start failed. Read controller logs before retrying start",
-					)
+		};
+		let pollMs = 10;
+		let first = true;
+		const launched = await pollUntil(
+			async () => {
+				if (first) {
+					first = false;
+					return null;
+				}
+				if (failure) {
+					await waitControllerExit();
+					throw failure;
+				}
+				const status = statusSchema.parse(
+					JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 				);
-			}
-			const inspection = await liveness(dir, name, signal);
-			if (inspection !== absent) return inspection;
-		}
+				if (status.state === "prepared") {
+					await waitControllerExit();
+					return { value: await offline(dir) };
+				}
+				if (status.state === "failed" || failure) {
+					await waitControllerExit();
+					throw (
+						failure ??
+						new Error(
+							"Sandbox start failed. Read controller logs before retrying start",
+						)
+					);
+				}
+				const inspection = await liveness(dir, name, signal);
+				return inspection !== absent ? { value: inspection } : null;
+			},
+			{
+				timeoutMs: 1_500_000,
+				intervalMs: 25,
+				...(signal === undefined ? {} : { signal }),
+				sleep: (ms, sig) => {
+					const wait = Math.min(pollMs, ms);
+					pollMs = Math.min(25, pollMs + 5);
+					return delay(wait, undefined, { signal: sig });
+				},
+			},
+		);
+		if (launched !== null) return launched.value;
 		throw new Error(
 			"Sandbox start has not completed. Use inspect or logs before retrying",
 		);

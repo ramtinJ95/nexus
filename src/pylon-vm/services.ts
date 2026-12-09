@@ -12,7 +12,7 @@ import { readJson, saveJson } from "../node-base/json-file.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { parse } from "../foundation/parse.ts";
 import { serialQueue } from "../util/single-flight.ts";
-import { setTimeout as delay } from "node:timers/promises";
+import { pollUntil } from "../util/poll-until.ts";
 import type { ServiceFact } from "../protocol/observations.ts";
 
 type Entry = {
@@ -301,14 +301,22 @@ export class GuestServices {
 	 */
 	private async confirm(): Promise<void> {
 		if (this.relayStatus.generation >= this.generation) return;
-		const deadline = Date.now() + 5000;
 		let pollMs = 25;
-		for (;;) {
-			this.relayStatus = await readRelayStatus(this.guest);
-			if (this.relayStatus.generation >= this.generation || Date.now() >= deadline) return;
-			await new Promise((accept) => setTimeout(accept, pollMs));
-			pollMs = Math.min(100, pollMs * 2);
-		}
+		await pollUntil(
+			async () => {
+				this.relayStatus = await readRelayStatus(this.guest);
+				return this.relayStatus.generation >= this.generation ? true : null;
+			},
+			{
+				timeoutMs: 5000,
+				intervalMs: 100,
+				sleep: (ms) => {
+					const wait = Math.min(pollMs, ms);
+					pollMs = Math.min(100, pollMs * 2);
+					return new Promise((accept) => setTimeout(accept, wait));
+				},
+			},
+		);
 	}
 	/**
 	 * Routes each preview whose relay port the relay's status shows carrying to its app. A status from before the last
@@ -449,13 +457,14 @@ export class GuestServices {
 	private async watch(name: string, entry: Entry, watch: object, deadline: number): Promise<void> {
 		const current = () => this.watches.get(name) === watch;
 		try {
-			while (current() && !(await this.healthy(name, entry))) {
-				if (Date.now() >= deadline)
-					throw new Error(
-						`Service ${name} started but is not responding. Read logs, then restart or stop it`,
-					);
-				await new Promise((accept) => setTimeout(accept, 200));
-			}
+			const ready = await pollUntil(
+				async () => (!current() || (await this.healthy(name, entry)) ? true : null),
+				{ timeoutMs: Math.max(0, deadline - Date.now()), intervalMs: 200 },
+			);
+			if (ready === null && current())
+				throw new Error(
+					`Service ${name} started but is not responding. Read logs, then restart or stop it`,
+				);
 		} catch (error) {
 			if (current()) this.failed(name, error);
 		} finally {
@@ -677,11 +686,19 @@ const readyPollMs = 250;
 export async function settled(facts: readonly ServiceFact[], status: () => Promise<readonly ServiceFact[]>): Promise<ServiceFact[]> {
 	const started = new Set(facts.map((fact) => fact.name));
 	let current = [...facts];
-	const deadline = Date.now() + readyWaitMs;
-	while (current.some((fact) => fact.state === "starting") && Date.now() < deadline) {
-		await delay(readyPollMs);
-		current = (await status()).filter((fact) => started.has(fact.name));
-	}
+	if (!current.some((fact) => fact.state === "starting")) return current;
+	let first = true;
+	await pollUntil(
+		async () => {
+			if (first) {
+				first = false;
+				return null;
+			}
+			current = (await status()).filter((fact) => started.has(fact.name));
+			return current.some((fact) => fact.state === "starting") ? null : true;
+		},
+		{ timeoutMs: readyWaitMs, intervalMs: readyPollMs },
+	);
 	return current;
 }
 

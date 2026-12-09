@@ -4,8 +4,8 @@
  * Generic Herdr Core session create/read/close/relaunch lives in sessions.ts.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import type { Guest } from "../../backends/backend.ts";
+import { pollUntil } from "../../util/poll-until.ts";
 import type { CommandResult, InterruptWorkerOutcome } from "../../protocol/commands.ts";
 import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../../protocol/commands.ts";
 import type { TerminalStatus } from "../../protocol/observations.ts";
@@ -249,30 +249,36 @@ export function createClaudeTerminalDriver(ops: ClaudeSessionOps) {
     const terminal = found?.terminal ?? await resumeClaude(guest, await resumeOf(guest, message.session, message.model));
     const closed = () => new Error(`Claude's terminal ${terminal} closed before it could take the message, so nothing was sent`);
     const deadline = Date.now() + readyWithinMs;
-    let live = await ops.liveTerminalAt(guest, terminal, closed);
-    while (live.status === "unknown" && Date.now() < deadline) {
-      await delay(claudeReadyPollMs);
-      live = await ops.liveTerminalAt(guest, terminal, closed);
-    }
+    let live!: LiveTerminal;
+    await pollUntil(
+      async () => {
+        live = await ops.liveTerminalAt(guest, terminal, closed);
+        return live.status !== "unknown" ? live : null;
+      },
+      { timeoutMs: readyWithinMs, intervalMs: claudeReadyPollMs },
+    );
     if (live.status === "unknown") return { outcome: await atDialog(guest, terminal) ? "blocked" : "starting", terminal, resumed };
     if (live.status === "blocked") return { outcome: "blocked", terminal, resumed };
     if (!ops.runsSession(live, "claude-code", message.session)) return { outcome: "moved", terminal, resumed };
     const text = await typedText(guest, message.session, message.text);
-    for (;;) {
-      try {
-        const sent = await core(guest, "terminal.send", { terminal, text }, sendTimeoutMs);
-        return { outcome: sent.status === "working" ? "queued" : "sent", terminal, resumed };
-      } catch (err) {
-        // Core refuses before it pastes anything a blocked program, and as `unavailable` one whose output has not
-        // settled, saying nothing was typed (spikes/herdr-core/README.md, send-starting), so that send can be tried again.
-        if (err instanceof CoreError && err.kind === "blocked") return { outcome: "blocked", terminal, resumed };
-        if (!(err instanceof CoreError && err.kind === "unavailable")) {
-          throw new Error(`sending to Claude's terminal ${terminal} failed, so whether the message went in is unknown: ${(err as Error).message}`, { cause: err });
+    const outcome = await pollUntil<Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">>(
+      async () => {
+        try {
+          const sent = await core(guest, "terminal.send", { terminal, text }, sendTimeoutMs);
+          return { outcome: sent.status === "working" ? "queued" : "sent", terminal, resumed };
+        } catch (err) {
+          // Core refuses before it pastes anything a blocked program, and as `unavailable` one whose output has not
+          // settled, saying nothing was typed (spikes/herdr-core/README.md, send-starting), so that send can be tried again.
+          if (err instanceof CoreError && err.kind === "blocked") return { outcome: "blocked", terminal, resumed };
+          if (!(err instanceof CoreError && err.kind === "unavailable")) {
+            throw new Error(`sending to Claude's terminal ${terminal} failed, so whether the message went in is unknown: ${(err as Error).message}`, { cause: err });
+          }
+          return null;
         }
-        if (Date.now() >= deadline) return { outcome: "starting", terminal, resumed };
-        await delay(claudeReadyPollMs);
-      }
-    }
+      },
+      { timeoutMs: Math.max(0, deadline - Date.now()), intervalMs: claudeReadyPollMs },
+    );
+    return outcome ?? { outcome: "starting", terminal, resumed };
   }
 
   /**

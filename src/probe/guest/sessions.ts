@@ -14,13 +14,13 @@
  * as one `exec` line, so every viewer of the terminal keeps the session (resumeInPlace). A shell that is not plainly
  * that, idle at the session's cwd, is left: the agent resumes in a new terminal, and the wake removes the shell.
  */
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
 import type { TerminalStatus, PausedSession, SessionFact, SessionIdentity } from "../../protocol/observations.ts";
 import { nonEmpty, parseJson } from "../../foundation/parse.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { boundedMap } from "../../util/bounded-map.ts";
+import { pollUntil } from "../../util/poll-until.ts";
 import { launcherIn, type Launcher } from "./launchers.ts";
 import { harnessIdSchema } from "../../protocol/agent-kinds.ts";
 import { withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
@@ -190,22 +190,33 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   const refused = await read();
   if (refused !== null) return { refused };
   const line = `exec ${launchArgv(agent, args).map(shellQuote).join(" ")}`;
-  for (const deadline = Date.now() + claudeReadyMs; ;) {
-    try {
-      await core(guest, "terminal.send", { terminal: address, text: line }, sendTimeoutMs);
-      break;
-    } catch (err) {
-      // Core refuses a shell it is still giving the terminal, or whose output has not settled, as `unavailable`, and types nothing.
-      if (!(err instanceof CoreError && err.kind === "unavailable") || Date.now() >= deadline) throw err;
-      await delay(claudeReadyPollMs);
-    }
-  }
+  let lastUnavailable: unknown;
+  const sent = await pollUntil(
+    async () => {
+      try {
+        await core(guest, "terminal.send", { terminal: address, text: line }, sendTimeoutMs);
+        return true;
+      } catch (err) {
+        // Core refuses a shell it is still giving the terminal, or whose output has not settled, as `unavailable`, and types nothing.
+        if (!(err instanceof CoreError && err.kind === "unavailable")) throw err;
+        lastUnavailable = err;
+        return null;
+      }
+    },
+    { timeoutMs: claudeReadyMs, intervalMs: claudeReadyPollMs },
+  );
+  if (sent === null) throw lastUnavailable;
   // Core answers once the line is typed, before the shell runs it, and its wait does not wait on a shell that is not
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
-  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
-    const t = await core(guest, "terminal.get", { terminal: address });
-    if (t.state !== "live" || liveTerminal(t, known) !== null) break;
-    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${labelOf(known, session.harness)} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
+  const leftShell = await pollUntil(
+    async () => {
+      const t = await core(guest, "terminal.get", { terminal: address });
+      return t.state !== "live" || liveTerminal(t, known) !== null ? true : null;
+    },
+    { timeoutMs: agentStartTimeoutMs, intervalMs: 25 },
+  );
+  if (leftShell === null) {
+    throw new Error(`the shell at ${address} did not run the ${labelOf(known, session.harness)} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
   }
   await awaitReady(guest, agent, session.harness, address, known);
   return { terminal: address };
@@ -530,10 +541,16 @@ const relaunchConcurrency = 4;
  * and the lost program's argv, then with its shell and no foreground yet for half a second.
  */
 async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, withinMs: number): Promise<readonly Terminal[]> {
-  for (const deadline = Date.now() + withinMs; ; await delay(25)) {
-    const { terminals } = await core(guest, "terminal.list", {});
-    if (!terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) || Date.now() >= deadline) return terminals;
-  }
+  let last: readonly Terminal[] = [];
+  await pollUntil(
+    async () => {
+      const { terminals } = await core(guest, "terminal.list", {});
+      last = terminals;
+      return !terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) ? true : null;
+    },
+    { timeoutMs: withinMs, intervalMs: 25 },
+  );
+  return last;
 }
 
 /**

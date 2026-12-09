@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { z } from "zod";
 import { execOutputMaxBytes, type GuestStep } from "../guest-contract.ts";
+import { pollUntil } from "../util/poll-until.ts";
 import { direct, directChecked, readGuestFile } from "./guest.ts";
 
 /** Every boot makes it empty and private (runtime.ts), so a handle's directory and the worker never outlive the boot. */
@@ -197,32 +198,40 @@ export class GuestProcesses {
 		const path = `${commandsRoot}/${handle}`;
 		await this.installWorker();
 		const started = await directChecked(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, script, execCwd, path, String(cleanup), String(deadlineSeconds), user], 30000);
-		const deadline = Date.now() + 5000;
-		let pid: Buffer | null;
 		const pollSchedule = [5, 5, 10, 10, 15, 25, 50];
-		for (let poll = 0; ; poll++) {
-			this.stopping.throwIfAborted();
-			pid = await this.read(`${path}/pid`);
-			if (pid !== null) break;
-			const done = await this.read(`${path}/done`);
-			if (done !== null) {
-				// The worker writes pid before done, so recheck pid once in case both landed between reads.
-				pid = await this.read(`${path}/pid`);
-				if (pid !== null) break;
-				const { exitCode } = outcome.parse(JSON.parse(done.toString("utf8")));
-				const output = (await this.read(`${path}/output`))?.toString("utf8");
-				await this.remove(path);
-				throw new Error(
-					`Guest command could not start: its worker wrote done but never pid, so spawning it failed (exit ${exitCode}): ${output || "(no output)"}`,
-				);
-			}
-			if (Date.now() >= deadline)
-				throw new Error(
-					"Guest command did not start: neither its pid nor its done file appeared within 5 s. Check its working directory and image Python installation",
-				);
-			const waitMs = pollSchedule[Math.min(poll, pollSchedule.length - 1)]!;
-			await delay(waitMs, undefined, { signal: this.stopping }).catch(() => {});
-		}
+		let poll = 0;
+		const pid = await pollUntil<Buffer>(
+			async () => {
+				const found = await this.read(`${path}/pid`);
+				if (found !== null) return found;
+				const done = await this.read(`${path}/done`);
+				if (done !== null) {
+					// The worker writes pid before done, so recheck pid once in case both landed between reads.
+					const retry = await this.read(`${path}/pid`);
+					if (retry !== null) return retry;
+					const { exitCode } = outcome.parse(JSON.parse(done.toString("utf8")));
+					const output = (await this.read(`${path}/output`))?.toString("utf8");
+					await this.remove(path);
+					throw new Error(
+						`Guest command could not start: its worker wrote done but never pid, so spawning it failed (exit ${exitCode}): ${output || "(no output)"}`,
+					);
+				}
+				return null;
+			},
+			{
+				timeoutMs: 5000,
+				intervalMs: pollSchedule.at(-1)!,
+				signal: this.stopping,
+				sleep: (ms, sig) => delay(Math.min(pollSchedule[Math.min(poll++, pollSchedule.length - 1)]!, ms), undefined, { signal: sig }).catch((err: unknown) => {
+					if (sig?.aborted) throw sig.reason;
+					throw err;
+				}),
+			},
+		);
+		if (pid === null)
+			throw new Error(
+				"Guest command did not start: neither its pid nor its done file appeared within 5 s. Check its working directory and image Python installation",
+			);
 		z.number().int().positive().parse(Number(pid.toString("utf8")));
 		const supervisor = Number(started.stdout.trim());
 		this.commands.set(handle, {
@@ -267,21 +276,27 @@ export class GuestProcesses {
 		// Only short reads and output consumption share the cursor, never waits.
 		if (command.final)
 			return { pid, running: false, output: "", ...command.final };
-		const deadline = Date.now() + timeoutMs;
-		let done: Buffer | null;
 		const statusSchedule = [5, 5, 10, 15, 25, 50, 100];
-		for (let poll = 0; ; poll++) {
-			this.stopping.throwIfAborted();
-			if (this.commands.get(pid) !== command) throw new Error(expired);
-			const probe = command.cursor.catch(() => {}).then(() => (command.final ? null : this.read(`${command.path}/done`)));
-			command.cursor = probe;
-			done = await probe;
-			if (done !== null || command.final || Date.now() >= deadline) break;
-			const left = Math.max(0, deadline - Date.now());
-			if (left === 0) break;
-			const waitMs = statusSchedule[Math.min(poll, statusSchedule.length - 1)]!;
-			await delay(Math.min(waitMs, left), undefined, { signal: this.stopping }).catch(() => {});
-		}
+		let poll = 0;
+		const polled = await pollUntil<{ done: Buffer | null }>(
+			async () => {
+				if (this.commands.get(pid) !== command) throw new Error(expired);
+				const probe = command.cursor.catch(() => {}).then(() => (command.final ? null : this.read(`${command.path}/done`)));
+				command.cursor = probe;
+				const found = await probe;
+				return found !== null || command.final ? { done: found } : null;
+			},
+			{
+				timeoutMs,
+				intervalMs: statusSchedule.at(-1)!,
+				signal: this.stopping,
+				sleep: (ms, sig) => delay(Math.min(statusSchedule[Math.min(poll++, statusSchedule.length - 1)]!, ms), undefined, { signal: sig }).catch((err: unknown) => {
+					if (sig?.aborted) throw sig.reason;
+					throw err;
+				}),
+			},
+		);
+		let done: Buffer | null = polled?.done ?? null;
 		// Only the supervisor writes done, so one that died, as on a full disk, leaves its command running for good.
 		if (done === null && !command.final && !(await this.supervised(command))) {
 			// On the cursor, so no other status consumes the end, and removes the directory with it, while this one reads.

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { maxServiceLogLines } from "../guest-contract.ts";
 import type { ServiceFact } from "../protocol/observations.ts";
 import { previewText, serviceDecl, serviceName } from "../services-file.ts";
+import { pollUntil } from "../util/poll-until.ts";
 import { kinds } from "./instance-layout.ts";
 
 const nameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
@@ -380,10 +381,18 @@ export async function settled(
 	signal: AbortSignal,
 	sleep: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => delay(ms, undefined, { signal }),
 ): Promise<Inspection | null> {
-	for (let poll = 0; ; poll++) {
-		signal.throwIfAborted();
-		const found = await read();
-		if (found === null || !states.includes(found.status.state)) return found;
-		await sleep(settlePollMs[Math.min(poll, settlePollMs.length - 1)]!, signal);
-	}
+	let poll = 0;
+	const result = await pollUntil<{ found: Inspection | null }>(
+		async () => {
+			const found = await read();
+			return found === null || !states.includes(found.status.state) ? { found } : null;
+		},
+		{
+			timeoutMs: Number.POSITIVE_INFINITY,
+			intervalMs: settlePollMs.at(-1)!,
+			signal,
+			sleep: (_ms, sig) => sleep(settlePollMs[Math.min(poll++, settlePollMs.length - 1)]!, sig!),
+		},
+	);
+	return result?.found ?? null;
 }
