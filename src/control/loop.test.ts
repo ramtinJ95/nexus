@@ -3148,6 +3148,7 @@ test("a fresh spawn on a probe with initialLaunch fences the Claude session ID a
   assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
 });
 
+// Exercises loop.ts's WorkerDriver dispatch with a synthetic terminal harness; production initialSessionSchema still restricts probes to built-in terminal harnesses.
 test("a fresh spawn's initialSession uses the thread worker's harness rather than hardcoding claude-code", async (t) => {
   const registry = openRegistry(tempDb());
   seedRegistry(registry, { nodes: [node] });

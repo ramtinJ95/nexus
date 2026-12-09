@@ -213,7 +213,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked),
         onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
         // A shared install's harness runs failure judgments alone, on the install's one model login.
-        judgmentsOnly: people.shared,
+        refuseUnfinishedThreadWork: people.shared,
         senderName: (sender) => senders[sender as Sender].name,
         onActivity(threadId, facts) {
           const t = registry.threads.thread(threadId as ThreadId)!;

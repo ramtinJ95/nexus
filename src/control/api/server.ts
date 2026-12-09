@@ -411,7 +411,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   }
 
   /**
-   * GET /v1/threads/<thread>/exec?line=L as a WebSocket, which control/exec.ts serves. It never wakes the pylon, so a
+   * GET /v1/threads/<thread>/exec?line=L as a WebSocket, which control/api/exec.ts serves. It never wakes the pylon, so a
    * pylon that does not run is refused before the 101.
    */
   function execable(id: string, query: URLSearchParams, caller: TailnetNodeId) {
@@ -531,7 +531,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     }
   }
 
-  /** Serves the pipe `opened` gives over the request's WebSocket, as control/exec.ts does, in one of the execs' places. */
+  /** Serves the pipe `opened` gives over the request's WebSocket, as control/api/exec.ts does, in one of the execs' places. */
   async function servePipe(req: IncomingMessage, socket: Duplex, head: Buffer, thread: ThreadId, caller: TailnetNodeId, opened: () => Promise<ByteStream>) {
     const stop = new AbortController();
     const handle = { thread, caller, end: () => stop.abort("deleted" satisfies Ending) };

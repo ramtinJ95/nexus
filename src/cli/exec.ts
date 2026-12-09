@@ -1,7 +1,7 @@
 /**
  * `nexus exec <thread> <line>`: runs a shell line in a running pylon with this process's stdin and stdout piped to it
  * untouched, as `ssh host <line>` does, so `hc machine add --via 'nexus exec <thread>' --name <thread>` reaches the
- * pylon's Herdr Core. control/exec.ts is the protocol, which a handoff's seed speaks too. Exits with the line's exit code.
+ * pylon's Herdr Core. control/api/exec.ts is the protocol, which a handoff's seed speaks too. Exits with the line's exit code.
  */
 import type { Readable, Writable } from "node:stream";
 import type { WebSocket } from "ws";

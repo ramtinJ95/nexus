@@ -66,7 +66,7 @@ async function recordedHarness(t: Parameters<typeof testApi>[0] & { after(fn: ()
   const moved = (list: readonly unknown[]) => list.map((m) => ({ ...(m as object), baseUrl }));
   models.setProvider({ ...real, baseUrl, getModels: () => moved(real.getModels()) as never, ...(real.getAllModels ? { getAllModels: () => moved(real.getAllModels!()) as never } : {}) });
   const modelId = (await models.getAvailable("openai"))[0]!.id;
-  const open = async (more: Partial<Pick<HarnessHostOptions, "threads" | "judgmentsOnly" | "storagePath">> = {}) => {
+  const open = async (more: Partial<Pick<HarnessHostOptions, "threads" | "refuseUnfinishedThreadWork" | "storagePath">> = {}) => {
     const opened = await openHarnessHost({
       storagePath: join(scratch, "harness.sqlite"), models, model: { provider: "openai", modelId }, tailscaled: join(scratch, "none.sock"),
       locator: { awaitRunning: () => Promise.reject(new Error("no pylon in this test")) },
@@ -164,7 +164,7 @@ test("a shared install's harness does not open while a thread's turn from before
   await host.close();
   control.hold = false;
   const threads = [{ threadId: "th-alice", conversationId, agentTurnRunning: true }];
-  await assert.rejects(open({ threads, judgmentsOnly: true }), { message: /^the harness holds unfinished work of th-alice, which a shared install would resume on its one model login\. Start the control plane once without people/ });
+  await assert.rejects(open({ threads, refuseUnfinishedThreadWork: true }), { message: /^the harness holds unfinished work of th-alice, which a shared install would resume on its one model login\. Start the control plane once without people/ });
   await flush();
   assert.deepEqual(arrived.filter((who) => who !== "flush"), ["alice"], "the shared open resumed nothing");
   const solo = await open({ threads });
@@ -181,7 +181,7 @@ test("a shared install's harness opens over an unfinished failure judgment and r
   await until(() => arrived.includes("judge"));
   await host.close();
   control.hold = false;
-  await open({ judgmentsOnly: true });
+  await open({ refuseUnfinishedThreadWork: true });
   await until(() => arrived.length > 1);
   assert.deepEqual(arrived, ["judge", "judge"], "the judgment's turn resumed");
 });

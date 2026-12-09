@@ -58,11 +58,11 @@ export interface HarnessHostOptions {
   onActivity(threadId: string, facts: AgentFacts): void;
   log(message: string): void;
   /**
-   * A shared install's: refuses to open while a thread's conversation, a deleted thread's among them, holds unfinished
-   * work, since opening would resume it on the install's one model login. Nothing runs before that check. Callers that
-   * set this also wrap the returned host with `judgmentsOnly` (harness-policy.ts).
+   * Refuses to open while a thread's conversation, a deleted thread's among them, holds unfinished work, since opening
+   * would resume it on the install's one model login. Nothing runs before that check. On a shared install, also wrap
+   * the returned host with `judgmentsOnly` (harness-policy.ts) so no new thread turn starts.
    */
-  judgmentsOnly?: boolean;
+  refuseUnfinishedThreadWork?: boolean;
   /** Human-readable name recorded in `nexus.<sender>` entries when `send` is given a `sender` tag. */
   senderName?: (sender: string) => string;
 }
@@ -144,7 +144,7 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
   for (const { record, state } of inspected.tasks) {
     if (state.kind === "blocked" && state.reason === "restart_limit") activity.park(record.conversationId, record.id);
   }
-  if (options.judgmentsOnly === true) {
+  if (options.refuseUnfinishedThreadWork === true) {
     const threadOf = new Map<ConversationId, string>([...options.deleted.map((id) => [id, `a deleted thread's conversation ${id}`] as const), ...options.threads.map((t) => [t.conversationId, t.threadId] as const)]);
     // A task parked by the restart limit runs again only on a retry, which the host refuses.
     const unfinished = new Set([...inspected.tasks.filter((t) => t.state.kind !== "blocked").map((t) => t.record.conversationId), ...inspected.submissions.map((s) => s.conversationId)].flatMap((id) => threadOf.has(id) ? [threadOf.get(id)!] : []));
