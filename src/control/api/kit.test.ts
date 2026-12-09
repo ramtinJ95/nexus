@@ -3,7 +3,7 @@ import { threadRoutes, type ShownThread, type ThreadDetail } from "../../contrac
 import { noContent, ok, on } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 
-test("a handler answers its route's reply", () => {
+test("a handler answers its route's reply (type-only: checked by tsc, not node --test)", () => {
   // @ts-expect-error show answers a thread's detail, not 204
   on(threadRoutes.show, anyAllowed, () => noContent);
   // @ts-expect-error show answers a thread's detail, which a 200 must carry

@@ -111,7 +111,20 @@ test("an attach to a pylon running on the boot a settle sealed waits, opening no
 });
 
 test("an attach wakes the pylon, waits for it, and carries keys, resizes and output until Herdr exits", async (t) => {
-  const s = await withThread(t, { attachTiming: fastAttach });
+  let now = 1_000;
+  let polls = 0;
+  const sleepers: (() => void)[] = [];
+  const fakeSleep = (_ms: number, waitSignal?: AbortSignal) => new Promise<void>((resolve) => {
+    polls++;
+    if (waitSignal?.aborted) return resolve();
+    sleepers.push(resolve);
+    waitSignal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+  const advance = () => {
+    now += fastAttach.pollMs;
+    for (const wake of sleepers.splice(0)) wake();
+  };
+  const s = await withThread(t, { attachTiming: { ...fastAttach, now: () => now, sleep: fakeSleep } });
   const pipe = fakePipe();
   let running = false;
   s.probePipes(async () => {
@@ -121,13 +134,15 @@ test("an attach wakes the pylon, waits for it, and carries keys, resizes and out
   const before = Date.now();
   const a = await attachTo(s.port, attachPathOf(s.thread.id, "cols=100&rows=30&term=xterm-ghostty"));
   assert.ok("ws" in a);
-  await until("a waiting message", () => a.received.length === 1);
+  await until("a waiting message", () => a.received.length >= 1);
+  await until("the attach polled", () => polls >= 1);
   assert.deepEqual(a.received, [{ type: "waiting", pylon: "unknown" }]);
   assert.ok(s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt >= before, "attaching is human activity");
   assert.ok(s.woken.includes(node), "and wakes the node");
   observeRunning(s, {});
   running = true;
-  await until("the attached message", () => a.received.length === 2);
+  advance();
+  await until("the attached message", () => a.received.length >= 2);
   assert.deepEqual(a.received[1], { type: "attached" });
 
   const [pylonId, argv] = s.streams.at(-1)!;
@@ -144,7 +159,7 @@ test("an attach wakes the pylon, waits for it, and carries keys, resizes and out
   assert.deepEqual(pipe.stdin().subarray(relayBytes), frames);
 
   pipe.print("herdr screen");
-  await until("the output", () => a.received.length === 3);
+  await until("the output", () => a.received.length >= 3);
   pipe.exit(0);
   assert.equal(await a.closed, 1000);
   assert.deepEqual(a.received.slice(2), ["herdr screen", { type: "exit", code: 0 }]);
