@@ -3,6 +3,7 @@
  * queue, the pipeline, the PR watch, the nudger, the resumer, the review loop, the inbox and the dashboard read it here.
  */
 import type { ThreadId } from "../foundation/ids.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import { roleOf, servesReview, type Role } from "./agent-protocol.ts";
 import type { Attention, Need } from "./attention.ts";
 import { owedReviews, type Owed } from "./owed-review.ts";
@@ -22,10 +23,14 @@ export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: 
 export { servesReview } from "./agent-protocol.ts";
 
 /** The reviews thread `t` is owed (owed-review.ts), as the registry says now. */
-export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles">, t: Thread): Owed[] => owedReviews({
-  status: t.status, serves: servesReview(threadRole(registry, t)), claude: registry.threads.agent(t).kind === "claude", roles: registry.roles,
-  project: registry.projects.project(t.project), prs: watchedPrs(registry.prWatches.prWatch(t.id)), review: registry.reviews.review(t.id), reviewed: registry.reviews.prReviewed,
-});
+export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles">, t: Thread, definitions?: HarnessDefinitions): Owed[] => {
+  const agent = registry.threads.agent(t);
+  return owedReviews({
+    status: t.status, serves: servesReview(threadRole(registry, t)), agent: agent.kind === "claude" ? agent.worker.harness : "nexus", roles: registry.roles,
+    project: registry.projects.project(t.project), prs: watchedPrs(registry.prWatches.prWatch(t.id)), review: registry.reviews.review(t.id), reviewed: registry.reviews.prReviewed,
+    ...definitions === undefined ? {} : { harnesses: definitions },
+  });
+};
 
 export const prLocationOf = (registry: Pick<Registry, "reviews" | "prWatches">, id: ThreadId): PrLocation => prLocation(registry.reviews.review(id), watchedPrs(registry.prWatches.prWatch(id)));
 /**

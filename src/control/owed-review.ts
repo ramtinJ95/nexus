@@ -4,28 +4,27 @@
  * settled, and the thread's attention, `nexus doctor`, `nexus items` and the dashboard name the rest by what they wait
  * for, or by why nothing will move them. Pure, over facts its callers read, so the registry's attention reads it too.
  */
-import { harnesses } from "../protocol/harnesses.ts";
-import { defaultClaudeModel } from "../protocol/models.ts";
-import { layered, resolveRoles, soloRoles, type RolesLayer } from "../protocol/roles.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
+import type { Agent, RolesLayer } from "../protocol/roles.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { AutoReview } from "../contract/projects.ts";
 import { wasRead } from "./pr-watch-store.ts";
 import type { ThreadStatus, WatchedPr } from "../contract/threads.ts";
+import { soloPolicy } from "./install-policy.ts";
 import { settled, waitsOnPerson } from "./review-model.ts";
+import { reviewerFor } from "./review-seats.ts";
 import type { Review } from "../contract/reviews.ts";
-
-// A Claude worker logs in from a granted token. Interactive /login needs a person, so it cannot serve a reviewer.
-export const grantsClaude = (secrets: readonly SecretGrant[]) =>
-  harnesses["claude-code"].signIn.grants.some((grant) => secrets.some((s) => s.name === grant.name && grant.hosts.every((host) => s.hosts.includes(host))));
 
 export interface OwedFacts {
   status: ThreadStatus;
   /** Whether the thread serves another builder's review, as a reviewer, check or verify thread does. */
   serves: boolean;
-  /** Whether the builder is a Claude worker, the builder's seat that the reviewer seat's other-family rule reads. */
-  claude: boolean;
+  /** The builder's agent (a harness id or `"nexus"`), which the reviewer seat's other-family rule reads. */
+  agent: Agent;
   /** The install's reviewer seats from control.json, under the project's. */
   roles: RolesLayer | undefined;
+  /** Harness definitions for worker seat resolution (defaults to the built-in harnesses). */
+  harnesses?: HarnessDefinitions | undefined;
   project: { autoReview?: AutoReview | null | undefined; secrets: readonly SecretGrant[]; roles?: RolesLayer | undefined } | undefined;
   prs: readonly WatchedPr[];
   /** The builder's review, the latest one started, or null. */
@@ -54,10 +53,13 @@ export function owedReviews(f: OwedFacts): Owed[] {
   const unmoved = (why: string): Owed[] => prs.map((pr) => ({ kind: "unmoved", pr, why }));
   if (f.status !== "active") return unmoved(`its thread is ${f.status}, so no review of it starts${f.status === "archived" ? ". Unarchive the thread, and its review starts on its own" : " until it is active"}`);
   const layers = [f.roles, f.project.roles];
-  const noClaude = "rule" in layered(soloRoles, layers).reviewer
-    ? "no review of it can start: its builder runs in the harness, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)"
-    : "no review of it can start: its reviewer seat names Claude Code, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)";
-  const reviewer = resolveRoles(soloRoles, { nexus: { model: "harness" }, "claude-code": grantsClaude(f.project.secrets) ? { model: defaultClaudeModel } : { why: noClaude } }, { agent: f.claude ? "claude-code" : "nexus" }, layers).reviewer;
+  const noClaude = {
+    otherFamily: f.agent === "nexus"
+      ? "no review of it can start: its builder runs in the harness, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)"
+      : `no review of it can start: its builder runs ${f.agent}, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)`,
+    named: "no review of it can start: its reviewer seat names Claude Code, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)",
+  };
+  const reviewer = reviewerFor({ agent: f.agent, model: "harness" }, f.project.secrets, "harness", soloPolicy, layers, f.harnesses, noClaude);
   if ("why" in reviewer) return unmoved(reviewer.why);
   const r = f.review;
   if (r !== null && !settled(r)) {

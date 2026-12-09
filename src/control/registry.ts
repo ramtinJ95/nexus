@@ -65,7 +65,7 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
         const role = roleOf(t.startedBy);
         if (!project.has(t.project)) project.set(t.project, projects.project(t.project));
         const owed = owedReviews({
-          status: t.status, serves: servesReview(role) || reviewers.has(id), claude: workers.has(id), roles,
+          status: t.status, serves: servesReview(role) || reviewers.has(id), agent: workers.get(id)?.harness ?? "nexus", roles,
           project: project.get(t.project)!, prs: watches.get(id)!.links.map((l) => l.pr), review: reviewOf.get(id) ?? null, reviewed: reviews.prReviewed,
         });
         const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
