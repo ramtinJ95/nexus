@@ -111,7 +111,7 @@ export const startFields = z.strictObject({
   /** A Nexus agent thread that plans: its proposals become questions for the person. */
   planning: z.literal(true).optional(),
   /**
-   * Continues work begun elsewhere: the thread's Claude worker launches only once the seed route has given the pylon
+   * Continues work begun elsewhere: the thread's worker launches only once the seed route has given the pylon
    * the checkout's state and the conversation's transcript, and `claude` is the message it then gets first.
    */
   handoff: handoffSchema.optional(),
