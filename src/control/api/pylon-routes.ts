@@ -8,9 +8,10 @@ import { ok, created, noContent, parse, on, type Reply, type RouteEntry, type Ap
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
+import { allowedAgents } from "../people.ts";
 import type { LoginStore } from "../logins.ts";
 import { chatgptTokenGrant, ownerGrants } from "../../protocol/secret-grants.ts";
-import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessId } from "../../protocol/harnesses.ts";
+import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession, type Preview } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -108,8 +109,8 @@ export function pylonRoutes(
    * install lacks. pi is off on a shared install. A one-person install with no model login has no ChatGPT token to hand
    * pi or Codex. Only the owner opens a session, so the refusal speaks to them.
    */
-  async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition): Promise<void> {
-    if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
+  async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition, known: HarnessDefinitions): Promise<void> {
+    if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a ${allowedAgents(policy, known).text} session instead`, "pylon-agents-only");
     if (!policy.personScopedLogins && nexusAgentOff !== undefined && definition.signIn?.grants.some((grant) => grant.name === chatgptTokenGrant.name) === true) {
       throw new Refusal("conflict", `${definition.label} signs in with the control plane's ChatGPT token, so no ${harness} session opens. ${nexusAgentOff}`, "no-login");
     }
@@ -136,7 +137,7 @@ export function pylonRoutes(
     const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);
     const definition = known[harness];
     if (definition === undefined) throw new Refusal("invalid", unknownHarness(harness, known));
-    await refuseUnsigned(t, harness, definition);
+    await refuseUnsigned(t, harness, definition, known);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
   }

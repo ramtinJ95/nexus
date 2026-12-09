@@ -23,7 +23,7 @@ import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
-import { pylonAgentsOnly } from "./people.ts";
+import { allowedAgents, pylonAgentsOnly } from "./people.ts";
 import type { InstallPolicy } from "./install-policy.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
@@ -66,7 +66,7 @@ export function checkAgent(agent: string | undefined, known: HarnessDefinitions,
   if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
   // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
   const definition = known[agent]!;
-  if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+  if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a ${allowedAgents(policy, known).text} worker instead`, "pylon-agents-only");
 }
 
 /** The owner's first-prompt prefix for the harness of a start's worker, or null when the start has no worker prompt or the owner set none for it. */
@@ -164,7 +164,7 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
 export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, policy: InstallPolicy, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
   const { request } = start;
   if (request.claude === undefined && hasConversation(start.role)) {
-    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role]);
+    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role], policy, withBuiltIns(harnesses));
     if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
   }
   const driver = workerDriverFor(request.agent, harnesses);

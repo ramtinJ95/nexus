@@ -29,7 +29,7 @@ off() {
   echo "alice nexus $*: exit $code $said"
   [ "$code" = 3 ] || fail "alice's nexus $* exited $code, not 3"
   jq -e '.status == 403 and .code == "pylon-agents-only"' <<< "$said" >/dev/null || fail "alice's nexus $* was not a 403 with code pylon-agents-only"
-  grep -q "The one agent a thread can run there is Claude Code" <<< "$said" || fail "alice's nexus $* refusal does not name Claude Code"
+  grep -q "A thread can run Claude Code or Codex there" <<< "$said" || fail "alice's nexus $* refusal does not name Claude Code or Codex"
 }
 off pa-start-none start --project spoon --title "pylon agents: no agent"
 off pa-start-message start --project spoon --message "pylon agents: a message brief"

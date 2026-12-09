@@ -44,7 +44,7 @@ test("on a shared install a Codex session runs only on its owner's ChatGPT login
   assert.match(codex.body.error, /runs on your own ChatGPT login, and you have none\. Run nexus login chatgpt first/);
   const pi = await s.open("pi");
   assert.equal(pi.status, 403);
-  assert.match(pi.body.error, /^pi is off on a shared install/);
+  assert.match(pi.body.error, /^pi is off on a shared install, so no pi session opens there\. Open a Claude Code or Codex session instead$/);
   assert.equal((await s.open("claude-code")).status, 201, "a person without a ChatGPT login opens Claude as before");
   assert.equal(s.commands.filter(([, c]) => c.kind === "open-session" && c.harness !== "claude-code").length, 0, "no refused session reached the probe");
 

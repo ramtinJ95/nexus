@@ -6,6 +6,7 @@
 import { readFile } from "node:fs/promises";
 import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./access.ts";
 import { peopleOf } from "./people.ts";
@@ -225,7 +226,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         },
         log,
       }));
-      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness) : rawHarness;
+      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness, policy, withBuiltIns(config.harnesses)) : rawHarness;
       return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
     },
   });
