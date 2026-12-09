@@ -717,8 +717,11 @@ test("ProbeClient.submit honors AbortSignal during unreachable polling and close
     whois: async () => "nPROBE" as TailnetNodeId,
     retryDelay(_ms, signal) {
       retryWaits++;
-      controller.abort(reason);
-      return Promise.reject(signal?.reason ?? reason);
+      assert.equal(signal, controller.signal, "retry wait receives the caller's AbortSignal");
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        controller.abort(reason);
+      });
     },
   });
   t.after(() => client.close());

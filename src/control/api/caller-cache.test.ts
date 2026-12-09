@@ -37,7 +37,7 @@ test("the requests of one connection share a whois, and a new connection asks ag
 
 test("a connection's whois is asked again once its answer is older than callerTtlMs", async (t) => {
   let now = 1_000;
-  const s = await testApi(t, { callerTtlMs: 100, clock: () => now });
+  const s = await testApi(t, { callerTtlMs: 100, callerClock: () => now });
   s.callAs(alice);
   const agent = keptAlive(t);
   const before = s.requests();

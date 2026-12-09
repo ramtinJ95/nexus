@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { gunzipSync, gzip as gzipCallback } from "node:zlib";
+import { performance } from "node:perf_hooks";
+import { gunzipSync } from "node:zlib";
 import { bundleIdOf } from "../setup-bundle.ts";
 import type { Person } from "../foundation/ids.ts";
 import type { SetupBundle } from "../contract/setup.ts";
@@ -50,32 +50,13 @@ const bigBundle = (mib: number): SetupBundle => ({
 });
 
 test("a put of a bundle of several MiB is compressed off the event loop, and its archive reads back", async () => {
-  const realGzip = promisify(gzipCallback);
-  const events: string[] = [];
-  let ticksDuringCompress = 0;
-  const store = setupStore(join(dir, randomUUID()), {
-    async gzip(data) {
-      events.push("compress-start");
-      let compressing = true;
-      const tick = () => {
-        if (!compressing) return;
-        ticksDuringCompress++;
-        setImmediate(tick);
-      };
-      setImmediate(tick);
-      try {
-        return await realGzip(data);
-      } finally {
-        compressing = false;
-        events.push("compress-end");
-      }
-    },
-  });
+  const store = setupStore(join(dir, randomUUID()));
   const bundle = bigBundle(6);
   const id = bundleIdOf(bundle);
+  const before = performance.eventLoopUtilization();
   await store.putBundle(alice, bundle, id);
-  assert.deepEqual(events, ["compress-start", "compress-end"]);
-  assert.ok(ticksDuringCompress >= 1, `expected event loop turns while compressing asynchronously, got ${ticksDuringCompress}`);
+  const elu = performance.eventLoopUtilization(before);
+  assert.ok(elu.utilization < 0.6, `the event loop was busy ${(elu.utilization * 100).toFixed(1)}% of putBundle (active ${elu.active.toFixed(1)} ms, idle ${elu.idle.toFixed(1)} ms)`);
   await store.sync(alice, { files: [], leftOut: [], bundle: { id, plugins: [], skills: { "claude-code": ["big"] }, leftOut: [], bytes: 0, sha256: "0".repeat(64) } }, 0);
   const frozen = await store.frozen(alice);
   assert.deepEqual(frozen.bundle, { id, sha256: "0".repeat(64) }, "a start's read holds the bundle's ID and sha256, not its archive");

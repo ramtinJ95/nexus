@@ -102,7 +102,7 @@ const claudeRecords = {
 const jsonl = (...records: object[]) => records.map((r) => `${JSON.stringify(r)}\n`).join("");
 
 /** Runs `args` with its output in a file under a shell, kills the shell once the output has `ready`, and answers how long the orphan outlived it. */
-async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], ready: string): Promise<{ requestsAfterKill: number }> {
+async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], ready: string): Promise<{ elapsedMs: number; requestsAfterKill: number }> {
   const out = join(await tempDir("nexus-orphan-", t), "out");
   const sh = spawn("sh", ["-c", `"$0" "$@" > "${out}" 2>&1 & echo $!; wait`, process.execPath, cli, ...args], { env: s.env() });
   t.after(() => { sh.kill("SIGKILL"); });
@@ -113,6 +113,7 @@ async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   const requestsAtKill = s.requests();
   sh.kill("SIGKILL");
   await within(once(sh, "exit"), (waited) => `the killed shell did not exit ${waited}`);
+  const killed = Date.now();
   await until(`the orphaned ${args[0]} exited`, async () => {
     try {
       process.kill(pid, 0);
@@ -120,7 +121,7 @@ async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
       return /\) Z /.test(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""));
     } catch { return true; }
   });
-  return { requestsAfterKill: s.requests() - requestsAtKill };
+  return { elapsedMs: Date.now() - killed, requestsAfterKill: s.requests() - requestsAtKill };
 }
 
 test("watch prints the backlog, then each new entry and state change, and ends when the thread is deleted", async (t) => {
@@ -408,10 +409,13 @@ test("a bare thread has no conversation to print, send to or watch", async (t) =
 test("a watch or events --follow whose parent is killed exits within about a second, however long the watch's interval", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "idle"]);
-  const watchExit = await orphanLife(t, s, ["watch", thread.id, "--json", "--interval", "60000"], '"type":"state"');
-  assert.equal(watchExit.requestsAfterKill, 0, "the watch exited before its next 60 s poll interval");
+  // Loose real-time bounds for a real child process checking process.ppid every 1 s, with an interval far above the hang guard.
+  const watchExit = await orphanLife(t, s, ["watch", thread.id, "--json", "--interval", "3600000"], '"type":"state"');
+  assert.ok(watchExit.elapsedMs < 10_000, `the orphaned watch took ${watchExit.elapsedMs} ms to exit`);
+  assert.equal(watchExit.requestsAfterKill, 0, "the watch exited without waiting out its interval");
   s.registry.threads.appendEvent("release.changed", null, { state: "pending" });
-  await orphanLife(t, s, ["events", "--follow"], "release.changed");
+  const eventsExit = await orphanLife(t, s, ["events", "--follow"], "release.changed");
+  assert.ok(eventsExit.elapsedMs < 10_000, `the orphaned events --follow took ${eventsExit.elapsedMs} ms to exit`);
 });
 
 test("a watch whose reader closed the pipe exits 0 when the thread's deletion ends it", async (t) => {

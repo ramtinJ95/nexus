@@ -35,7 +35,10 @@ export const imageEnv = "/etc/profile.d/gondolin-image-env.sh";
  * it: without NODE_EXTRA_CA_CERTS, npm in a stream, as in the review loop's check, refuses Gondolin's TLS proxy. The
  * process then replaces the shell, so the stream's exit status is its own.
  */
-export const remoteCommand = (argv: readonly string[], envFile = imageEnv) => `[ ! -r ${q(envFile)} ] || . ${q(envFile)}; exec ${argv.map(q).join(" ")}`;
+export const remoteCommand = (argv: readonly string[], envFile = imageEnv) => {
+	const path = envFile === imageEnv ? envFile : q(envFile);
+	return `[ ! -r ${path} ] || . ${path}; exec ${argv.map(q).join(" ")}`;
+};
 
 /** `run` in the fork's client.ts, for one state root. */
 export type Sandbox = <I extends ActionInput>(action: I, signal?: AbortSignal) => Promise<Reply<I["action"]>>;

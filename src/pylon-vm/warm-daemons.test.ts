@@ -17,7 +17,7 @@ function pidAlive(pid: number): boolean {
 	}
 }
 
-test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped controller.log, replenishes, and cleans up on close", async (t) => {
+test("warm daemon pool pre-warms daemon.ts, adopts a ready daemon with stamped controller.log, replenishes, and cleans up on close", async (t) => {
 	const root = await tempDir("nxw-", t);
 	await mkdir(stateFiles(root).kind("instances"), { recursive: true });
 
