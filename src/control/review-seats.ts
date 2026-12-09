@@ -146,7 +146,6 @@ export function secondRuleFor(
   return files().then((changed) => secondReviewRule(project.secondReview!, changed, deploys));
 }
 
-/** An initial `starting` state for a second reviewer thread. */
 export const startingSecond = (rule: string, model: string, at: number): SecondReviewer =>
   ({ kind: "starting", rule, model, since: at, tried: null, why: null });
 

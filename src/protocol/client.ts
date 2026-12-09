@@ -120,10 +120,11 @@ const maxKeepAliveRetries = 3;
 const isReset = (err: NodeJS.ErrnoException) => err.code === "ECONNRESET" || err.code === "EPIPE";
 
 /** `whois` is the local tailscaled's, or a test's fake. `port` exists so tests can run a probe on a free loopback port. */
-export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number; probeKey?: string | undefined }): ProbeClient & { contractState(): ProbeContractState; close(): void } {
+export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number; probeKey?: string | undefined; retryDelay?: (ms: number, signal?: AbortSignal) => Promise<void> }): ProbeClient & { contractState(): ProbeContractState; close(): void } {
   // Plain HTTP, because WireGuard already encrypts the link. The identity check is whois on the socket we got, plus the shared probeKey when configured.
   const port = options.port ?? probePort;
   const { whois, probeKey } = options;
+  const retryDelay = options.retryDelay ?? ((ms: number, signal?: AbortSignal) => delay(ms, undefined, signal === undefined ? undefined : { signal }));
   // The calls share kept-alive connections, so a pass's calls to a node open one or two rather than one each. The agent
   // unrefs an idle one, so a process with nothing else to do still exits. observe and stream hold theirs open for
   // good, so each opens its own.
@@ -211,7 +212,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
           return parseSubmitReply(res.status, res.body);
         } catch (err) {
           if (signal?.aborted || !isProbeError(err) || err.code !== "unreachable" || Date.now() >= Date.parse(env.notAfter)) throw err;
-          await delay(500, undefined, signal === undefined ? undefined : { signal });
+          await retryDelay(500, signal);
         }
       }
     },

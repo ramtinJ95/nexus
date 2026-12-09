@@ -113,7 +113,6 @@ export const remind = (r: Review, party: Party, text: (token: string) => string)
 /** The round's findings go to the builder, who owes an answer to each. */
 export const toBuilder = (r: Review): Review => send({ ...r, phase: { kind: "fixing" } }, "builder", (token) => builderFindings(r, token));
 
-// The builder's or the first reviewer's message goes before the second reviewer's.
 /** The next party with a queued outbox message (builder or first reviewer before second reviewer), or undefined. */
 export const outboxParty = (r: Review): Party | undefined =>
   (["builder", "reviewer", "second"] as const).find((party) => talking(r, party) && conversation(r, party).talk.outbox != null);

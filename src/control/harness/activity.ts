@@ -20,7 +20,6 @@ interface ThreadActivity {
   running: boolean;
   /** 0 until the first change this process sees. */
   lastActivityAt: number;
-  /** Tasks of the current run that hit the restart limit. They stay parked until retried or the run ends. */
   parked: Set<TaskId>;
   /** What the registry holds for agentTurnRunning, from the caller or the last onChange. */
   reported: boolean;

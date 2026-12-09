@@ -15,7 +15,7 @@ import type { Busy, ViewFrame } from "../contract/streams.ts";
 const partHashes = new WeakMap<ImageContent, string>();
 export const partHash = (part: ImageContent) => partHashes.get(part) ?? partHashes.set(part, createHash("sha256").update(part.data).digest("hex")).get(part)!;
 
-/** What a stream follows: a harness conversation's watch, or a Claude worker's. */
+/** What a stream follows: a harness conversation's watch, or a worker's. */
 export interface Watch<V> {
   readonly value: V;
   start(listener: (view: V) => void | Promise<void>): void;

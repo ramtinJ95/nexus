@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
 import { unusedGuest } from "../../test-support/fake-guest.ts";
@@ -487,8 +486,7 @@ test("a cancelled command that finishes during the next turn writes nothing into
   assert.deepEqual(p.kinds(), ["prompt", "tool", "usage", "notice", "turn", "prompt", "reply", "usage", "turn"], "the late update of the cancelled command writes no result");
   const reply = p.entries()[6]!;
   assert.equal(reply.kind === "reply" && reply.text, "ok", "and splits no reply");
-  await until("the turn events reach the host", () => p.events.length === 4);
-  await sleep(200);
+  await until("the second turn's end reaches the host", () => p.events.filter((e) => e.kind === "session.turn-ended").length === 2);
   assert.deepEqual(p.events.map((e) => e.kind), ["session.turn-started", "session.turn-ended", "session.turn-started", "session.turn-ended"]);
 });
 

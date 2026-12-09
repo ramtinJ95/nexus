@@ -44,12 +44,13 @@ export interface AdmissionOptions {
   joinWhois?: WhoisNode | undefined;
   hostnames: Pick<ReadonlySet<string>, "has">;
   callerTtlMs: number;
+  clock?: () => number;
   access: Pick<Access, "roleOf" | "refusedAs" | "enforce">;
   log: Log;
 }
 
 export function apiAdmission(options: AdmissionOptions) {
-  const { whois, joinWhois, hostnames, callerTtlMs, access: { roleOf, refusedAs, enforce }, log } = options;
+  const { whois, joinWhois, hostnames, callerTtlMs, clock = Date.now, access: { roleOf, refusedAs, enforce }, log } = options;
 
   const callerOf = <T>(req: IncomingMessage, who: (address: string, port: number) => Promise<T | null>) => {
     const { remoteAddress, remotePort } = req.socket;
@@ -62,7 +63,7 @@ export function apiAdmission(options: AdmissionOptions) {
    * are worked out again for each request, so a change to the allowlist, people or keys counts at once. A join's
    * whois is asked each time.
    */
-  const knownCaller = perSocket<TailnetCaller | null>(callerTtlMs);
+  const knownCaller = perSocket<TailnetCaller | null>(callerTtlMs, clock);
   const callerOfSocket = (req: IncomingMessage) => knownCaller(req.socket, () => callerOf(req, whois));
 
   /**

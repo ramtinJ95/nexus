@@ -1,5 +1,5 @@
 /**
- * The launch of a Claude worker thread's session, moved along before each tick of its pylon through the worker's
+ * The launch of a worker thread's session, moved along before each tick of its pylon through the worker's
  * states (claude-worker.ts).
  *
  * A launch waits up to 40 seconds on the probe, and longer across a probe restart, so it runs beside the node's pass,
@@ -33,11 +33,10 @@ export interface LaunchLink {
 
 export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (message: string) => void; retryMs: number; shutdown: AbortSignal }): {
   /**
-   * Moves the thread's Claude launch along before its pylon's tick, and starts it beside the pass when it is due.
+   * Moves the thread's worker launch along before its pylon's tick, and starts it beside the pass when it is due.
    * "skip" means this pass does not tick the pylon, because its launch runs.
    */
   step(thread: Thread, pylonId: PylonId, observation: NodeObservation | null, link: LaunchLink): "tick" | "skip";
-  /** Settles once no launch runs. */
   settled(): Promise<void>;
 } {
   const { registry, log, retryMs: claudeLaunchRetryMs, shutdown } = options;

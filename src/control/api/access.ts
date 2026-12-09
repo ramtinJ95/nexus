@@ -186,7 +186,6 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
     return { caller: r.caller, owner: requirePerson(r, "start a thread") };
   }
 
-  /** Whose thread or queued thread `id` is, or undefined when neither exists. */
   function threadOwner(id: string): Person | undefined {
     const found = registry.threads.thread(id as ThreadId) ?? registry.queue.queuedThread(id as ThreadId);
     return found === undefined ? undefined : found.owner ?? operator;

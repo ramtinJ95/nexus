@@ -327,7 +327,7 @@ export function dashboardRoutes(
         if (queued !== undefined && queued.status !== "started") return ok(queuedPage((await threadContext(r)).c, queuedView(registry, queued)));
         return { ...ok(notFound(await shellContext(r), `No thread ${m[1]!}.`)), status: 404 };
       }
-      // The reply known before this read is a safe watermark even if another turn ends during it. A Claude worker's
+      // The reply known before this read is a safe watermark even if another turn ends during it. A worker's
       // transcript is as of its last read that reached its end, which holds the reply only if it started after the
       // reply was recorded.
       const view = await transcript(thread);

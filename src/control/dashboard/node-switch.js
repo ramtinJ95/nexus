@@ -14,7 +14,6 @@ let shown = location.pathname;
 let asked = 0;
 const nodeListeners = new Set();
 
-/** Registers `listener(node)` to run whenever the Cluster page switches to another node. */
 export function onNodeSwitch(listener) {
   nodeListeners.add(listener);
   return () => nodeListeners.delete(listener);

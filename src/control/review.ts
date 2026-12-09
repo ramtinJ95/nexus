@@ -505,7 +505,7 @@ export function reviewLoop(deps: ReviewDeps) {
         const builder = registry.threads.thread(r.builder);
         if (builder?.working === true && isOpenStatus(builder.status)) continue;
         const { inTurn, ...phase } = r.phase;
-        // A Claude worker's transcript is read apart from its turn's end, so it holds what the person wrote in that turn
+        // A worker's transcript is read apart from its turn's end, so it holds what the person wrote in that turn
         // only once a read since then ended, and since the landing for a turn whose end was never reported.
         const transcript = registry.threads.claudeWorker(r.builder) === undefined ? null : registry.threads.claudeTranscript(r.builder);
         if (builder !== undefined && isOpenStatus(builder.status) && transcript !== null && (transcript?.readAt ?? -Infinity) < Math.max(inTurn, builder.lastReplyAt ?? -Infinity)) continue;

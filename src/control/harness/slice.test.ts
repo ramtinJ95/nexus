@@ -25,6 +25,7 @@ import { nodeSecrets } from "../../probe/config.ts";
 import { startProbe, type Probe } from "../../probe/server.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { localApiWhois } from "../../node-base/tailscaled.ts";
+import { until as waitUntil } from "../../test-support/kit.ts";
 import type { ImageId, NodeName, PylonId, TailnetNodeId } from "../../foundation/ids.ts";
 import { openHarnessHost, type HarnessHost } from "./host.ts";
 import { pylonEnvs, type PylonLocator } from "./pylon-env.ts";
@@ -140,11 +141,9 @@ const toolResults = (entries: readonly EntryRecord[]) => entries.filter((e) => e
 const inPylon = (script: string) => backend.guest(pylonId).exec(["sh", "-c", script], { cwd: "/", timeoutMs: 10_000 });
 
 async function until(what: string, check: () => Promise<boolean> | boolean, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!await check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting until ${what}. Logs:\n${logs.join("\n")}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  await waitUntil(what, check, timeoutMs).catch((err: Error) => {
+    throw new Error(`${err.message}. Logs:\n${logs.join("\n")}`);
+  });
 }
 
 test("a thread runs bash in its pylon, and a harness killed mid-tool reports the call as interrupted", async () => {

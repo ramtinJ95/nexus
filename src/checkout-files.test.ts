@@ -16,7 +16,7 @@ import { localPipes } from "./test-support/fake-guest.ts";
 import { claudeTurn } from "../images/pylon/nexus-contract.ts";
 import { snapshotTurn } from "../images/pylon/nexus-turn.ts";
 import type { ByteStream, StreamEnd } from "./protocol/streams.ts";
-import { tempDir } from "./test-support/kit.ts";
+import { tempDir, until } from "./test-support/kit.ts";
 
 const run = promisify(execFile);
 
@@ -226,8 +226,22 @@ test("a read the pylon does not finish within its deadline is refused as slow", 
 });
 
 test("a read abandoned at its deadline keeps nothing it reads after, and its pipe counts against its shared limiter across readers until it ends", async () => {
-  // Prints far more than any reply after the deadline, then exits.
-  const late = printing("sleep 0.3; head -c 20000000 /dev/zero");
+  // Releases far more than any reply after the deadline, then exits.
+  const release = Promise.withResolvers<void>();
+  const late: OpenPipe = async () => {
+    const end = Promise.withResolvers<StreamEnd>();
+    return {
+      async *[Symbol.asyncIterator]() {
+        await release.promise;
+        for (let i = 0; i < 20; i++) yield new Uint8Array(1 << 20);
+        end.resolve({ kind: "exited", code: 0 });
+      },
+      write: async () => {},
+      close: async () => {},
+      abort: () => {},
+      done: end.promise,
+    };
+  };
   const fast = printing(`printf '{"path": "", "entries": [], "truncated": false}'`);
   const limiter = checkoutLimiter();
   // Separate checkoutReader instances sharing one limiter enforce the cap across requests, as pylonRoutes does.
@@ -237,16 +251,12 @@ test("a read abandoned at its deadline keeps nothing it reads after, and its pip
   await assert.rejects(checkoutReader(fast, "/repo", undefined, undefined, limiter).changes("head"), refused("busy", /checkout reads are still open/));
   // An unrelated limiter has its own budget (no module-global state).
   assert.deepEqual(await checkoutReader(fast, "/repo", undefined, undefined, checkoutLimiter()).list(""), { path: "", entries: [], truncated: false });
-  // Each pipe drains and closes in the background. The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone.
-  for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
-    const done = await checkoutReader(fast, "/repo", undefined, undefined, limiter).list("").then(() => true, (err: Error) => {
-      if (!(err instanceof CheckoutRefused && err.kind === "busy")) throw err;
-      return false;
-    });
-    if (done) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert.fail("the abandoned pipes never closed");
+  // Release the abandoned pipes so they drain and close in the background.
+  release.resolve();
+  await until("the abandoned pipes closed", () => checkoutReader(fast, "/repo", undefined, undefined, limiter).list("").then(() => true, (err: Error) => {
+    if (!(err instanceof CheckoutRefused && err.kind === "busy")) throw err;
+    return false;
+  }));
 });
 
 test("a read abandoned at its deadline lets go of what it already holds, though its guest stays silent", async () => {

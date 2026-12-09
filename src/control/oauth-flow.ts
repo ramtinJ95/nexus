@@ -3,10 +3,8 @@
  * error message) and the single-slot pending-OAuth state machine shared by Antigravity and ChatGPT login flows.
  */
 
-/** Safe OAuth error code pattern so no secret or arbitrary response text enters an error message. */
 const oauthErrorCodePattern = /^[a-z0-9_]{1,64}$/;
 
-/** Returns `value` when it is a safe OAuth error code string, or null otherwise. */
 export const parseOAuthErrorCode = (value: unknown): string | null =>
   typeof value === "string" && oauthErrorCodePattern.test(value) ? value : null;
 

@@ -48,7 +48,7 @@ import { ok, on, parse, type ApiKit, type RouteEntry } from "./kit.ts";
 import { pylonAccess } from "./pylon-access.ts";
 import type { DeploymentOptions } from "./release-routes.ts";
 import { featureRoutes } from "./routes.ts";
-import { eventStreams } from "./sse.ts";
+import { eventStreams, type EventStreamTimers } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
 import { startTlsRenewal, type HttpsOptions } from "./tls-renewal.ts";
 import { attachPolicy, maxExecs, maxExecsPerCaller, wsUpgrades } from "./ws-upgrades.ts";
@@ -70,6 +70,10 @@ export interface ApiListenOptions {
   closeWaitMs?: number;
   /** How long one whois serves the later requests a kept-alive connection carries. 15 s by default. */
   callerTtlMs?: number;
+  /** Clock for per-connection caller cache expiry. Defaults to Date.now. */
+  clock?: () => number;
+  /** Timers for SSE stream stalls and pings. Tests inject fake timers. */
+  streamTimers?: EventStreamTimers;
 }
 
 export interface ApiAuthOptions {
@@ -96,7 +100,7 @@ export interface ApiServicesOptions {
   /** The drain gate every turn start passes. */
   gate: TurnGate;
   harness: ThreadHarness;
-  /** The Claude workers' conversations, which the review loop's reads share. Whoever starts the API closes it. */
+  /** The workers' conversations, which the review loop's reads share. Whoever starts the API closes it. */
   claude: ClaudeConversations;
   startThread(start: Start): Promise<Thread>;
   /** Asks the loop for a pass over the node's pylons. */
@@ -145,7 +149,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   // The control plane does not start without the dashboard's client, which importing the routes does not read.
   asset(entry);
   const { listen, auth, services, features } = options;
-  const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000 } = listen;
+  const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000, clock, streamTimers } = listen;
   const { whois, allowed, deployment, people, joins } = auth;
   const { registry, gate, harness, claude, startThread, wake, woken, probes, harnessDefinitions, nexusAgentOff, loop, log } = services;
 
@@ -169,8 +173,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return probe.health();
   }
 
-  const sse = eventStreams(streamStallMs);
-  const admission = apiAdmission({ whois, joinWhois: joins?.whois, hostnames, callerTtlMs, access, log });
+  const sse = eventStreams(streamStallMs, streamTimers);
+  const admission = apiAdmission({ whois, joinWhois: joins?.whois, hostnames, callerTtlMs, ...clock === undefined ? {} : { clock }, access, log });
   const upgrades = wsUpgrades({ registry, access, pylon, views, sse, admission, wake, woken, timing, harnessDefinitions, log });
 
   /** Its status first, which its agent's delete relies on, then a wake of its node, the end of its streams and terminals, and its agent's delete. */

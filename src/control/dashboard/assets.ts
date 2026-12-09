@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Metafile } from "esbuild";
 import { keptEncodings, type Encode } from "../../foundation/http-encoding.ts";
 import { pageUrls } from "./contract.ts";
@@ -16,14 +17,16 @@ export const entry = "client.js";
 const sources = ["style.css", "favicon.svg"];
 const linked = new Set([...sources, entry]);
 
+let bundleDir: URL = bundle;
+
 function load(): Map<string, Asset> {
   let metafile: Metafile;
-  try { metafile = JSON.parse(readFileSync(new URL("metafile.json", bundle), "utf8")) as Metafile; } catch (error) {
+  try { metafile = JSON.parse(readFileSync(new URL("metafile.json", bundleDir), "utf8")) as Metafile; } catch (error) {
     throw new Error("The dashboard client is not built. Run `npm run build`.", { cause: error });
   }
   const files = [
     ...sources.map((file) => [file, new URL(`./${file}`, import.meta.url)] as const),
-    ...Object.keys(metafile.outputs).map((path) => [basename(path), new URL(basename(path), bundle)] as const),
+    ...Object.keys(metafile.outputs).map((path) => [basename(path), new URL(basename(path), bundleDir)] as const),
   ];
   return new Map(files.map(([file, url]) => {
     const body = readFileSync(url);
@@ -33,6 +36,11 @@ function load(): Map<string, Asset> {
   }));
 }
 let assets: Map<string, Asset> | undefined;
+/** Points the asset reader at `dir` (defaulting back to `bundle`) and clears any cached load. */
+export function setAssetDir(dir: URL | string = bundle): void {
+  bundleDir = typeof dir === "string" ? pathToFileURL(dir.endsWith("/") ? dir : `${dir}/`) : dir;
+  assets = undefined;
+}
 export const asset = (file: string) => (assets ??= load()).get(file);
 export function assetUrl(file: string): string {
   const version = asset(file)?.version;

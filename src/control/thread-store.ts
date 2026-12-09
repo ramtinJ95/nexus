@@ -1,6 +1,6 @@
 /**
  * The thread core. It composes the event log (event-log.ts), pylon store (pylon-store.ts), session activity store
- * (session-activity-store.ts), and Claude worker store (claude-worker.ts). The features with per-thread state of their
+ * (session-activity-store.ts), and worker store (claude-worker.ts). The features with per-thread state of their
  * own take part through a ThreadParticipant each, which the registry registers.
  */
 import { attentionOf, type Attention, type Need } from "./attention.ts";
@@ -29,11 +29,11 @@ export type { AppendEvent } from "./event-log.ts";
 export type { ListedPylon, PortRange, StoredPylon } from "./pylon-store.ts";
 
 /**
- * A thread's agent: a conversation in the control plane's harness, a Claude Code worker in its pylon, or none, as a
- * check thread has. A thread's start gives it a conversation ID or a Claude worker, never both.
+ * A thread's agent: a conversation in the control plane's harness, a worker in its pylon, or none, as a
+ * check thread has. A thread's start gives it a conversation ID or a worker, never both.
  */
 export type ThreadAgent = { kind: "harness"; conversationId: string } | { kind: "claude"; worker: ClaudeWorker } | { kind: "none" };
-/** The thread's agent: its Claude worker if it has one, or else its harness conversation. */
+/** The thread's agent: its worker if it has one, or else its harness conversation. */
 export const agentOf = (t: Pick<Thread, "conversationId">, worker: ClaudeWorker | undefined): ThreadAgent =>
   worker !== undefined ? { kind: "claude", worker } : t.conversationId !== null ? { kind: "harness", conversationId: t.conversationId } : { kind: "none" };
 
@@ -76,7 +76,7 @@ export interface ThreadParticipant {
   awaited?(threads: readonly ThreadId[]): ReadonlyMap<ThreadId, AwaitWindow>;
   /** The thread was archived or deleted, so its pylon pauses. */
   closed?(thread: ThreadId): void;
-  /** The thread's Claude worker, its transcript or its status changed. */
+  /** The thread's worker, its transcript or its status changed. */
   reconcile?(thread: ThreadId): void;
   /** What the feature counts among the thread's outputs. */
   outputs?(thread: ThreadId): Output[];
@@ -452,14 +452,14 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     /**
      * The failure the thread's pylon holds: the newest thread.failed event whose cause is the pylon, which its `failed`
      * appended, since each new `failed` appends one. Null while the pylon has not failed, or once that event is pruned. A
-     * Claude worker's stall or failure appends one whose cause is the worker.
+     * worker's stall or failure appends one whose cause is the worker.
      */
     failure(thread: ThreadId): { event: number; at: number } | null {
       return pylonFailed(thread) === null ? null : pylonFailureEvent(thread);
     },
     /**
      * A thread and its pylon are created together, because a thread always has exactly one pylon. `claude` makes it a
-     * Claude worker, which with a `handoff` waits for its seed before it launches. A `queued` thread's queue record is
+     * worker, which with a `handoff` waits for its seed before it launches. A `queued` thread's queue record is
      * marked started in the same transaction, so a queued thread starts at most once, and so is a start's `key`, so a
      * repeat of its request ID finds the thread.
      */
@@ -536,7 +536,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     },
     threadStatus,
     /**
-     * The threads whose agent is a harness conversation, as agent() decides: a conversation ID and no Claude worker. A
+     * The threads whose agent is a harness conversation, as agent() decides: a conversation ID and no worker. A
      * deleted one is left out once its conversation's abort is recorded.
      */
     harnessThreads: (): StoredThread[] => sql(`SELECT * FROM threads t WHERE conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM workers WHERE thread = t.id)

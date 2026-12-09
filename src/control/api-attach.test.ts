@@ -79,16 +79,32 @@ test("the attach route refuses before the 101 with the API's JSON errors, and a 
 });
 
 test("an attach to a pylon running on the boot a settle sealed waits, opening nothing, until another boot runs", async (t) => {
-  const s = await withThread(t, { attachTiming: fastAttach });
+  let now = 1_000;
+  let polls = 0;
+  const sleepers: (() => void)[] = [];
+  const fakeSleep = (_ms: number, waitSignal?: AbortSignal) => new Promise<void>((resolve) => {
+    polls++;
+    if (waitSignal?.aborted) return resolve();
+    sleepers.push(resolve);
+    waitSignal?.addEventListener("abort", () => resolve(), { once: true });
+  });
+  const advance = () => {
+    now += fastAttach.pollMs;
+    for (const wake of sleepers.splice(0)) wake();
+  };
+  const s = await withThread(t, { attachTiming: { ...fastAttach, now: () => now, sleep: fakeSleep } });
   const pipe = fakePipe();
   s.probePipes(async () => pipe.stream);
   observeRunning(s, {});
   s.registry.threads.sealBoot(s.thread.pylonId, defaultBootedAt);
   const a = await attachTo(s.port, attachPathOf(s.thread.id, "cols=100&rows=30"));
   assert.ok("ws" in a);
-  await sleep(200);
+  await until("the attach polled the sealed boot", () => polls >= 1);
+  advance();
+  await until("the attach polled the sealed boot again", () => polls >= 2);
   assert.deepEqual([a.received.some((m) => (m as { type: string }).type === "attached"), s.streams.length], [false, 0], "no terminal opens on the sealed boot");
   s.registry.threads.ingested(testObservation(node, { pylons: [runningPylon(s.thread.pylonId, { bootedAt: "2027-01-01T00:05:00Z" })] }), []);
+  advance();
   await until("the attached message", () => a.received.some((m) => (m as { type: string }).type === "attached"));
   assert.equal(s.streams.length, 1);
   a.ws.close();

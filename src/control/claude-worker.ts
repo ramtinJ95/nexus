@@ -1,5 +1,5 @@
 /**
- * The Claude worker of a Claude worker thread: its launch's state, the latest turn of its sessions and that turn's
+ * The worker of a worker thread: its launch's state, the latest turn of its sessions and that turn's
  * death, Nexus resuming a turn that died, its transcript as read so far, what stopped its latest turn, and the
  * messages typed into it. The thread store makes it, and hands it the thread's reconcile, attention and turn.
  */
@@ -50,7 +50,7 @@ const startable = (Object.keys(claudeMoves) as ClaudeWorkerState[]).filter((s) =
 export type ClaudeMove = { to: "pending" } | { to: "starting"; session: string } | { to: "started"; at?: number } | { to: "stalled" | "failed"; message: string };
 
 /**
- * A Claude worker thread's worker. `session` is the Claude Code session its launch opened, null until the launch names
+ * A worker thread's worker. `session` is the session its launch opened, null until the launch names
  * one. `handoff` is what a handoff's start gave it, with the session its launch will open, and absent for any other.
  */
 export type ClaudeWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null; handoff?: WorkerHandoff } & (
@@ -78,19 +78,18 @@ export function resumeHold(r: ClaudeResume): { from: number; until: number } | n
   }
 }
 
-/** Where the reader of a Claude worker's transcript is in its session's file, how many entries it dropped to keep maxEntries, and when it last read. */
+/** Where the reader of a worker's transcript is in its session's file, how many entries it dropped to keep maxEntries, and when it last read. */
 interface ClaudeTranscript { session: string; cursor: TranscriptCursor; dropped: number; readAt: number }
-/** What one read of a Claude worker's transcript found, from `from` to `cursor`. `reset` says the file was replaced, so `entries` start it over. */
+/** What one read of a worker's transcript found, from `from` to `cursor`. `reset` says the file was replaced, so `entries` start it over. */
 interface ClaudeRead { session: string; from: TranscriptCursor; entries: readonly WorkerEntry[]; cursor: TranscriptCursor; reset: boolean; readAt: number }
 /**
- * A message typed into a Claude worker, by its request ID. It is `sending` from before the probe is asked until the
+ * A message typed into a worker, by its request ID. It is `sending` from before the probe is asked until the
  * probe answers, so a send whose answer was lost, which may have typed some of it, is not typed again. A thread keeps
  * every request ID until it is deleted, since a forgotten ID would be typed again on a resend however late it comes.
  */
 type ClaudeMessage = { state: "sending" } | { state: "sent"; result: ClaudeSent };
-/** Who typed a message into a Claude worker: the person, a Nexus sender, or `unknown` for a send recorded before senders were. */
+/** Who typed a message into a worker: the person, a Nexus sender, or `unknown` for a send recorded before senders were. */
 type ClaudeMessageSender = Sender | "person" | "unknown";
-/** What a send to a Claude worker answers, and answers again for a resend of its request ID. */
 
 const deleted = { deletedWithThread: true } as const;
 /** A worker whose latest turn neither ended nor died, as SQL over workers' columns. A stop of its pylon kills that turn. */
@@ -117,7 +116,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     const row = sql("SELECT harness, prompt, state, message, model, session, handoff FROM workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
-  /** The Claude worker of each of `threads` that is one, in one read. */
+  /** The worker of each of `threads` that is one, in one read. */
   const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff FROM workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ClaudeWorker {
@@ -151,7 +150,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   const repoOf = (thread: ThreadId) => githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
 
   /**
-   * What stopped the latest turn of each of the Claude worker threads among `ids`. Derived from the newest entries
+   * What stopped the latest turn of each of the worker threads among `ids`. Derived from the newest entries
    * rather than stored, so it holds whichever of the turn's end and the transcript's read comes first. `cuts` holds, by
    * the pylon's clock, when each thread's pylon last stopped running whatever ran: its boot for a running pylon, and
    * Infinity for a stopped one. A turn that started before its cut and never ended died with its session, which a pause
@@ -290,14 +289,13 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         on.updateAttention(thread);
       });
     },
-    /** The threads with a resume record, which a later pass may still change or clear. */
     /** The holds of the resumes of `threads` that wait (resumeHold). */
     resumeHolds: (threads: readonly ThreadId[]) => new Map([...claudeResumes(threads)].flatMap(([thread, resume]) => {
       const hold = resumeHold(resume);
       return hold === null ? [] : [[thread, hold] as const];
     })),
     resumedThreads: (): ThreadId[] => sql("SELECT thread FROM workers WHERE resume IS NOT NULL AND json_extract(resume, '$.state') != 'left-alone' ORDER BY thread").all().map((r) => r.thread as ThreadId),
-    /** The snapshot ID of the latest session.turn-started of any session on a Claude worker thread. */
+    /** The snapshot ID of the latest session.turn-started of any session on a worker thread. */
     latestClaudeTurn(thread: ThreadId): string | null {
       const row = sql("SELECT turn_session, turn_at FROM workers WHERE thread = ? AND turn_at IS NOT NULL").get(thread);
       return row === undefined ? null : claudeTurn(row.turn_session as string, row.turn_at as number);
@@ -371,7 +369,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         if (typed !== undefined) sql("INSERT OR IGNORE INTO worker_senders (thread, request_id, sender, text_sha256) VALUES (?, ?, ?, ?)").run(thread, requestId, typed.sender, typed.sha256);
       });
     },
-    /** Whether Nexus typed the text whose textSha256 this is into the thread's Claude worker, or launched the worker with it. */
+    /** Whether Nexus typed the text whose textSha256 this is into the thread's worker, or launched the worker with it. */
     typedByNexus(thread: ThreadId, sha256: string): boolean {
       const worker = claudeWorker(thread);
       const typed = (text: string) => textSha256(text) === sha256;
@@ -379,7 +377,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const pointer = worker?.session == null || worker.prompt.length <= inlinePromptChars ? null : promptPointer(promptFile(`${claudeLaunchesDir}/${worker.session}`), worker.prompt.length);
       return (worker !== undefined && (typed(worker.prompt) || (pointer !== null && typed(pointer)))) || sql("SELECT 1 FROM worker_senders WHERE thread = ? AND text_sha256 = ?").get(thread, sha256) !== undefined;
     },
-    /** Who typed each message recorded for the thread's Claude worker, and the hash of its text, null for one recorded before senders were. */
+    /** Who typed each message recorded for the thread's worker, and the hash of its text, null for one recorded before senders were. */
     claudeMessageSenders: (thread: ThreadId) => sql("SELECT coalesce(s.sender, 'unknown') AS sender, s.text_sha256 FROM worker_messages m LEFT JOIN worker_senders s USING (thread, request_id) WHERE m.thread = ?").all(thread)
       .map((r) => ({ sender: r.sender as ClaudeMessageSender, sha256: r.text_sha256 as string | null })),
   };

@@ -109,6 +109,8 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
   gitIdentity?: { name: string; email: string };
   /** The registry's clock. */
   clock?: () => number;
+  /** Clock for the per-connection caller whois cache, kept separate from the registry clock. */
+  callerClock?: () => number;
   /** The registry file to open, as a restart of the control plane opens the one it ran on. */
   db?: string;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
@@ -116,7 +118,7 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
+  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, callerClock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
   const registry = openRegistry(db, clock, undefined, controlRoles, harnesses);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
@@ -191,7 +193,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
     registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
-    host, port: _port, hostnames, https, streamStallMs, attachTiming, closeWaitMs, callerTtlMs,
+    host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride, harnessDefinitions,
     prWatchEnabled, config,
@@ -229,8 +231,10 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       hostnames: hostnames ?? new Set(["127.0.0.1"]),
       ...https === undefined ? {} : { https },
       ...streamStallMs === undefined ? {} : { streamStallMs },
+      ...streamTimers === undefined ? {} : { streamTimers },
       ...attachTiming === undefined ? {} : { attachTiming },
       ...closeWaitMs === undefined ? {} : { closeWaitMs },
+      ...callerClock === undefined ? {} : { clock: callerClock },
       // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
       // request unless a test keeps its answers, and `requests` counts each.
       callerTtlMs: callerTtlMs ?? 0,

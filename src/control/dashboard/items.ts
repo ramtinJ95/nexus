@@ -1,4 +1,4 @@
-/** Reads a conversation, pi's or a Claude worker's transcript, into the items the thread page shows. */
+/** Reads a conversation, pi's or a worker's transcript, into the items the thread page shows. */
 import { posix } from "node:path";
 import type { AssistantMessage, ImageContent, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import type { ConversationView, InboxState, LiveState } from "@earendil-works/pi-durable";

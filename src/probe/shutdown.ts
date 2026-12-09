@@ -94,8 +94,15 @@ export interface ProbeShutdown {
   saved(): Promise<void>;
 }
 
+export interface ShutdownTiming {
+  now?(): number;
+  sleep?(ms: number): Promise<void>;
+}
+
 /** `file` omitted: the record lives in memory only. A save that fails is logged, and the drain goes on. */
-export async function probeShutdown(file: string | undefined, log: (message: string) => void): Promise<ProbeShutdown> {
+export async function probeShutdown(file: string | undefined, log: (message: string) => void, timing?: ShutdownTiming): Promise<ProbeShutdown> {
+  const now = () => (timing?.now ?? Date.now)();
+  const wait = (ms: number) => timing?.sleep !== undefined ? timing.sleep(ms) : delay(ms, undefined, { ref: false });
   /**
    * Each pylon the last shutdown found running that no spawn or delete has dealt with since. A drain writes a record
    * of its own, which only the next boot's probe loads.
@@ -114,13 +121,13 @@ export async function probeShutdown(file: string | undefined, log: (message: str
   }
 
   async function drain(withinMs: number, { node, backend, jobs, flushed }: DrainDeps): Promise<readonly DrainOutcome[]> {
-    const startedAt = Date.now();
-    const left = () => Math.max(0, startedAt + withinMs - Date.now());
+    const startedAt = now();
+    const left = () => Math.max(0, startedAt + withinMs - now());
     const outOfTime = `it did not pause within the shutdown's ${withinMs / 1000} s`;
     draining.abort(new Error("the node is shutting down"));
     // A pause the control plane sent finishes as it would have, and its pylon is then no longer running.
     const onPylons = [...jobs.running].filter(([, job]) => "pylonId" in job).map(([run]) => run);
-    await Promise.race([Promise.allSettled(onPylons), delay(left(), undefined, { ref: false })]);
+    await Promise.race([Promise.allSettled(onPylons), wait(left())]);
     const listed = await backend.list();
     const present = new Set(listed.map((p) => p.pylonId));
     // A broken disk is left as it is, as the planner leaves it (see retryRefusal in reconcile.ts).
@@ -129,22 +136,22 @@ export async function probeShutdown(file: string | undefined, log: (message: str
     for (const pylonId of targets) record.set(pylonId, {});
     await save(record);
     const outcomes = await Promise.all(targets.map(async (pylonId): Promise<DrainOutcome> => {
-      const pausing = Date.now();
+      const pausing = now();
       const budget = left();
       // Busy only with a job the wait above gave up on, as it ran past the shutdown's time. The race bounds a backend
       // that does not stop at the abort, as pylon-vm's stop does not.
       const status = jobs.busy(pylonId) ? null : await Promise.race([jobs.start({
         jobId: randomUUID() as JobId, node, issuedAt: new Date(pausing).toISOString(), notAfter: new Date(pausing).toISOString(),
         job: { kind: "pause", pylonId, checkpoint: shutdownCheckpointId(pylonId, startedAt) },
-      }, pylonId, budget).ended, delay(budget, null, { ref: false })]);
-      if (status?.state === "succeeded") return { pylonId, pausedInMs: Date.now() - pausing };
+      }, pylonId, budget).ended, wait(budget).then(() => null)]);
+      if (status?.state === "succeeded") return { pylonId, pausedInMs: now() - pausing };
       const failed = status?.state === "failed" && status.code !== "deadline" ? status.message : outOfTime;
       record.set(pylonId, { failed });
       await save(record);
       return { pylonId, failed };
     }));
     // close() destroys the observe streams at once, which would drop the snapshot that shows the pylons paused.
-    await Promise.race([flushed(), delay(observerFlushMs, undefined, { ref: false })]);
+    await Promise.race([flushed(), wait(observerFlushMs)]);
     return outcomes;
   }
 

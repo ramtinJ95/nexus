@@ -89,6 +89,9 @@ test("events bounds stdout buffering when its pipe is not read", { timeout: 60_0
       if (!ready) process.send({ buffered: process.stdout.writableLength });
       return ready;
     };
+    process.on("message", (msg) => {
+      if (msg === "check") setImmediate(() => process.send({ pong: process.stdout.writableLength }));
+    });
     process.argv = [process.execPath, ${JSON.stringify(cli)}, "events", "--follow", "--json", "--url", "http://127.0.0.1:${port}", "--socks", "none"];
     await import(${JSON.stringify(cli)});
     process.disconnect();
@@ -96,10 +99,25 @@ test("events bounds stdout buffering when its pipe is not read", { timeout: 60_0
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
   t.after(() => { child.kill(); });
   const blocked = Promise.withResolvers<void>();
+  let pongResolve: ((buffered: number) => void) | null = null;
   let maxBuffered = 0;
-  child.on("message", (message: { buffered: number }) => { maxBuffered = Math.max(maxBuffered, message.buffered); blocked.resolve(); });
+  child.on("message", (message: { buffered?: number; pong?: number }) => {
+    if (message.buffered !== undefined) {
+      maxBuffered = Math.max(maxBuffered, message.buffered);
+      blocked.resolve();
+    }
+    if (message.pong !== undefined) {
+      maxBuffered = Math.max(maxBuffered, message.pong);
+      pongResolve?.(message.pong);
+    }
+  });
   await blocked.promise;
-  await new Promise((r) => setTimeout(r, 500));
+  // Two IPC round-trips confirm the child's event loop stays responsive while backpressured without growing stdout's buffer.
+  for (let i = 0; i < 2; i++) {
+    const pong = new Promise<number>((resolve) => { pongResolve = resolve; });
+    child.send("check");
+    await pong;
+  }
   assert.ok(maxBuffered <= 128 * 1024, `stdout buffered ${maxBuffered} bytes into an unread pipe`);
   child.kill();
   assert.deepEqual(await once(child, "exit"), [0, null], "a blocked follower still responds to termination");
@@ -107,11 +125,18 @@ test("events bounds stdout buffering when its pipe is not read", { timeout: 60_0
 
 test("a dropped SSE connection cannot reconnect around a blocked consumer", async (t) => {
   const entered = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const server = createHttpServer((_req, res) => {
+  let eventConnections = 0;
+  const server = createHttpServer((req, res) => {
+    if (req.url === "/ping") return void res.writeHead(200).end("ok");
+    eventConnections++;
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write('data: {"n":1}\n\n');
-    void entered.promise.then(() => res.destroy());
+    void entered.promise.then(() => {
+      res.once("close", () => closed.resolve());
+      res.destroy();
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -123,8 +148,12 @@ test("a dropped SSE connection cannot reconnect around a blocked consumer", asyn
     await release.promise;
   }, new AbortController().signal).then(() => { settled = true; }, () => { settled = true; });
   await entered.promise;
-  await new Promise((r) => setTimeout(r, 100));
+  await closed.promise;
+  // A loopback round-trip ensures the event loop has processed the destroyed socket's TCP RST/FIN.
+  assert.equal((await fetch(`http://127.0.0.1:${port}/ping`)).status, 200);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, false);
+  assert.equal(eventConnections, 1);
   release.resolve();
   await reading;
   assert.equal(settled, true);

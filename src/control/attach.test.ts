@@ -10,6 +10,7 @@ import type { Terminal } from "../guest-terminal.ts";
 import { terminalSize } from "../contract/attach.ts";
 import type { StreamEnd } from "../protocol/streams.ts";
 import { maxQueuedKeys, maxQueuedWrites, serveAttach, type AttachTiming, type Ending, type Look, type PylonDoor } from "./attach.ts";
+import { until } from "../test-support/kit.ts";
 
 const fast: AttachTiming = { pingMs: 60_000, waitMs: 5_000, pollMs: 10, hangUpMs: 5_000 };
 const opening: AttachRequest = { size: terminalSize(100, 30), term: "xterm-256color" };
@@ -70,9 +71,11 @@ function fakeDoor(opens: (ReturnType<typeof fakeTerminal> | "not-running" | "unr
 async function attach(door: PylonDoor, options: { timing?: AttachTiming; request?: AttachRequest; autoPong?: boolean } = {}) {
   const stop = new AbortController();
   const served = Promise.withResolvers<void>();
+  let serverWs: WebSocket | undefined;
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   const server = createServer({ shouldUpgradeCallback: () => true });
   server.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => {
+    serverWs = ws;
     serveAttach(ws, door, options.request ?? opening, stop.signal, options.timing ?? fast).then(served.resolve, served.reject);
   }));
   const [near, far] = duplexPair();
@@ -95,6 +98,7 @@ async function attach(door: PylonDoor, options: { timing?: AttachTiming; request
   return {
     client, received, closed, served: served.promise,
     end: (why: Ending) => stop.abort(why),
+    serverPaused: () => serverWs?.isPaused ?? false,
     /** Waits until `count` messages have arrived. The deadline only ends a hang: a loaded suite can take seconds. */
     async messages(count: number) {
       while (received.length < count) {
@@ -218,10 +222,11 @@ test("keys the pylon does not take stop the socket being read once they pass max
   const chunk = 64 * 1024;
   const chunks = 8 * maxQueuedKeys / chunk;
   for (let i = 0; i < chunks; i++) a.client.send(Buffer.alloc(chunk, i));
-  await sleep(200);
+  await until("the server paused the socket past maxQueuedKeys", () => a.serverPaused());
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(a.client.bufferedAmount > chunks * chunk - 2 * maxQueuedKeys, `the control plane read all but ${a.client.bufferedAmount} bytes`);
   taking.resolve();
-  for (const deadline = Date.now() + 60_000; program.keys.taken < chunks * chunk && Date.now() < deadline;) await sleep(20);
+  await until("the terminal took all pasted chunks", () => program.keys.taken >= chunks * chunk);
   assert.deepEqual(program.calls, Array.from({ length: chunks }, (_, i) => ["paste", i, chunk]));
   program.exit(0);
   await a.served;
@@ -242,10 +247,11 @@ test("empty key messages are dropped, queued resizes collapse to the latest, and
   // Each is a 7-byte frame, and a few times maxQueuedWrites of them.
   const keys = 40 * maxQueuedWrites;
   for (let i = 0; i < keys; i++) a.client.send(Buffer.from("k"));
-  await sleep(200);
+  await until("the server paused the socket past maxQueuedWrites", () => a.serverPaused());
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(a.client.bufferedAmount > keys * 7 / 2, `the control plane read all but ${a.client.bufferedAmount} bytes`);
   taking.resolve();
-  for (const deadline = Date.now() + 60_000; program.keys.taken < 1 + keys && Date.now() < deadline;) await sleep(20);
+  await until("the terminal took all queued keys", () => program.keys.taken >= 1 + keys);
   assert.deepEqual(program.calls.filter(([kind]) => kind === "resize"), [["resize", 132, 50]]);
   assert.deepEqual(program.calls.filter(([kind, text]) => kind === "keys" && text === ""), []);
   assert.equal(program.keys.taken, 1 + keys);
@@ -426,13 +432,40 @@ test("two concurrently waiting attaches whose open() calls loop wake() do not pi
       return Promise.resolve(sealedPrograms[i]!.terminal);
     },
   });
-  const boundedPoll: AttachTiming = { pingMs: 60_000, waitMs: 5_000, pollMs: 50, hangUpMs: 5_000 };
+  let now = 1_000;
+  const sleepers: { at: number; resolve: () => void }[] = [];
+  const fakeSleep = (ms: number, waitSignal?: AbortSignal) => new Promise<void>((resolve) => {
+    if (waitSignal?.aborted) return resolve();
+    const entry = { at: now + ms, resolve };
+    sleepers.push(entry);
+    waitSignal?.addEventListener("abort", () => {
+      const idx = sleepers.indexOf(entry);
+      if (idx !== -1) sleepers.splice(idx, 1);
+      resolve();
+    }, { once: true });
+  });
+  const advance = async (ms: number) => {
+    now += ms;
+    for (let i = sleepers.length - 1; i >= 0; i--) {
+      if (sleepers[i]!.at <= now) sleepers.splice(i, 1)[0]!.resolve();
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const boundedPoll: AttachTiming = { pingMs: 60_000, waitMs: 5_000, pollMs: 50, hangUpMs: 5_000, now: () => now, sleep: fakeSleep };
   const [s1, s2] = await Promise.all([attach(sealedDoor(0), { timing: boundedPoll }), attach(sealedDoor(1), { timing: boundedPoll })]);
-  // A 120 ms timer must fire (no event-loop starvation) and opens must stay bounded by pollMs.
-  await sleep(120);
-  assert.ok(sealedOpens[0]! >= 1 && sealedOpens[0]! <= 5, `expected bounded opens for first attach, got ${sealedOpens[0]}`);
-  assert.ok(sealedOpens[1]! >= 1 && sealedOpens[1]! <= 5, `expected bounded opens for second attach, got ${sealedOpens[1]}`);
+  await until("both sealed attaches tried once and parked", () => sealedOpens[0] === 1 && sealedOpens[1] === 1 && sleepers.length === 2);
+  // Repeated wakes before pollMs elapses must not ping-pong into extra opens.
+  for (let i = 0; i < 5; i++) {
+    wake();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(sealedOpens, [1, 1], "wakes within pollMs trigger no extra open");
+  await advance(50);
+  await until("both sealed attaches retried once after pollMs", () => sealedOpens[0] === 2 && sealedOpens[1] === 2 && sleepers.length === 2);
+  await advance(50);
+  await until("both sealed attaches retried a second time after pollMs", () => sealedOpens[0] === 3 && sealedOpens[1] === 3 && sleepers.length === 2);
   sealed = false;
+  await advance(50);
   await Promise.all([s1.messages(1), s2.messages(1)]);
   sealedPrograms[0]!.exit(0);
   sealedPrograms[1]!.exit(0);

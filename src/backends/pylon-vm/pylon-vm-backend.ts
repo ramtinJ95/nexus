@@ -28,7 +28,7 @@ import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../public-urls.ts";
 import { run, type RetryStopDeadlines, socketPathLimit, sweepScratch } from "../../pylon-vm/client.ts";
 import { createWarmDaemonPool } from "../../pylon-vm/warm-daemons.ts";
-import { createStandbyPool } from "../../pylon-vm/standby-pool.ts";
+import { createStandbyPool, type StandbyPoolOptions } from "../../pylon-vm/standby-pool.ts";
 import { imageLabel, inspectionSchema, settled, setupExitCode, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
 import { bridgePylonHeader } from "../../pylon-vm/host-bridge.ts";
 import { directory, instanceFiles, stateFiles } from "../../pylon-vm/instance-layout.ts";
@@ -79,6 +79,10 @@ export interface PylonVmBackendOptions {
   warmDaemons?: number;
   /** Maximum number of air-gapped pre-booted QEMU standby template VMs to keep ready (0 disables; probe defaults to 2). */
   standbyVms?: number;
+  /** Standby pool overrides for tests (launch hook, host memory check). */
+  standby?: Partial<Pick<StandbyPoolOptions, "launch" | "availableMemoryBytes">>;
+  /** Image env script sourced before remote SSH stream commands (defaults to imageEnv). */
+  imageEnv?: string;
   /** Controller action runner override for tests. */
   sandbox?: Sandbox;
 }
@@ -257,7 +261,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   const warmPool = (options.warmDaemons ?? 0) > 0 ? createWarmDaemonPool({ size: options.warmDaemons! }) : undefined;
   warmPool?.warm();
   const standbyPool = (options.standbyVms ?? 0) > 0
-    ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir })
+    ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir, ...options.standby })
     : undefined;
   // Started with the backend, so it overlaps the probe's start instead of delaying its first action, and awaited before
   // every action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
@@ -330,7 +334,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   };
   /** The guest of a pylon, whose sessions run by its kept harness definitions. */
   const guestOf = (pylonId: PylonId, run: Sandbox = sandbox): Guest =>
-    ({ ...pylonGuest(pylonId, instanceDir(pylonId), run, statuses, shells), harnesses: () => keptHarnesses(pylonId) });
+    ({ ...pylonGuest(pylonId, instanceDir(pylonId), run, statuses, shells, options.imageEnv), harnesses: () => keptHarnesses(pylonId) });
   /** The mark as `sidecar` holds it. Clearing it drops the sidecar's sessions, which the relaunch brought back. */
   const sidecarMark = (pylonId: PylonId, sidecar: Sidecar): RelaunchMark => ({
     pending: async () => sidecar.relaunch === true,

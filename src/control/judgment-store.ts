@@ -6,9 +6,7 @@ export interface Judgment {
   /** The thread.failed event of the failure. */
   failure: number;
   thread: ThreadId;
-  /** Where the pylon failed. */
   node: NodeName;
-  /** The failure's reason as the registry held it. */
   failed: string;
   startedAt: number;
   /** What the judgment was asked and the token its answer echoes. Null when the control plane decided without one. */

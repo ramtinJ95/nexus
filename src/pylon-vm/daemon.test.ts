@@ -177,21 +177,23 @@ test("a controller retired by a failed stop leaves the scratch directory and con
 	// Accepted before the stop, so the old controller handles it after its retirement.
 	let late!: Promise<string>;
 	const sent = new Promise<void>((accept, reject) => {
-		const req = http.request({ socketPath: join(c.dir, "control.sock"), agent: false, method: "POST", path: "/" }, (res) => {
+		const req = http.request({ socketPath: join(c.dir, "control.sock"), agent: false, method: "POST", path: "/", headers: { expect: "100-continue" } }, (res) => {
 			let reply = "";
 			res.setEncoding("utf8").on("data", (chunk: string) => (reply += chunk));
 			late = once(res, "end").then(() => reply);
 			accept();
 		});
 		req.on("error", reject);
-		req.flushHeaders();
-		void delay(100).then(async () => {
-			assert.equal((await c.post(JSON.stringify({ action: "stop", name: instance }))).error, "stop failed");
-			assert.equal(existsSync(c.scratch), false, "the retired controller left its scratch directory");
-			await privateDirectory(c.scratch);
-			await publishIdentity(join(c.dir, "controller.pid"));
-			req.end(JSON.stringify({ action: "logs", name: instance, lines: 1 }));
+		req.once("continue", () => {
+			void (async () => {
+				assert.equal((await c.post(JSON.stringify({ action: "stop", name: instance }))).error, "stop failed");
+				assert.equal(existsSync(c.scratch), false, "the retired controller left its scratch directory");
+				await privateDirectory(c.scratch);
+				await publishIdentity(join(c.dir, "controller.pid"));
+				req.end(JSON.stringify({ action: "logs", name: instance, lines: 1 }));
+			})().catch(reject);
 		});
+		req.flushHeaders();
 	});
 	await sent;
 	assert.match(await late, /the controller is retired/);

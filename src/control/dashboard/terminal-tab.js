@@ -17,7 +17,7 @@ afterSwap(terminalFollows);
 // terminal that ends on its own keeps its last screen until the next attach replaces it.
 let terminal = null;
 let lastTerminal = null;
-/** The terminal the next attach lands in, in place of the Claude worker's. */
+/** The terminal the next attach lands in, in place of the worker's. */
 let landing = null;
 holdReload(() => terminal !== null);
 /**

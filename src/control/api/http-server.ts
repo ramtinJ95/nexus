@@ -84,7 +84,6 @@ export function errorReply(err: unknown): ErrorReply {
   };
 }
 
-/** An API error reply written on a socket that never upgraded. */
 export function refuseUpgrade(socket: Duplex, { status, body: error }: ErrorReply) {
   if (socket.destroyed) return;
   const body = JSON.stringify(error);

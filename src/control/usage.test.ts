@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
@@ -19,7 +18,7 @@ import { processStream } from "../backends/process-stream.ts";
 import type { ConversationId } from "./harness/host.ts";
 import type { ImageId, LiveHash, NodeName, Person, ProjectId, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { runningPylon, tempDir } from "../test-support/kit.ts";
+import { runningPylon, tempDir, until } from "../test-support/kit.ts";
 
 const node = "rj-firebat" as NodeName;
 const image: ImageId = "img-000000000000";
@@ -215,7 +214,7 @@ test("a sealed whole read seals the pylon's transcripts as root after any read b
   const whole = counter.readWhole(thread.id, undefined, () => {
     if (!archived) throw new Error("it was unarchived before its transcripts were sealed");
   });
-  await delay(20);
+  await new Promise((resolve) => setImmediate(resolve));
   archived = false;
   gate.resolve();
   await sweeping;
@@ -372,7 +371,7 @@ test("the Nexus agent's calls are read from the harness after the last entry rea
   entries.push({ id: "harness:7/4", agent: "pi", model: "gpt-6-astra", at: 4_000, input: 400, output: 4, cacheWrite: 0, cacheRead: 40 });
   registry.threads.setThreadStatus(thread.id, "deleted");
   registry.threads.recordReply(thread.id, Date.now());
-  for (let i = 0; i < 100 && totals(registry).calls < 4; i++) await delay(10);
+  await until("the turn's end updated usage totals", () => totals(registry).calls >= 4);
   assert.deepEqual(totals(registry), { calls: 4, input: 1000, output: 10, cacheWrite: 0, cacheRead: 100 });
   assert.equal(asked.at(-1), 3, "the turn's end reads on from the last entry read");
 });
@@ -402,12 +401,21 @@ test("a deleted thread's harness read in flight through a sweep still runs one a
   let most = 0;
   let open = () => {};
   const gate = new Promise<void>((resolve) => { open = resolve; });
+  let enteredFirst = () => {};
+  const firstEntered = new Promise<void>((resolve) => { enteredFirst = resolve; });
+  let enteredSecond = () => {};
+  const secondEntered = new Promise<void>((resolve) => { enteredSecond = resolve; });
   let hold = false;
   const harness = {
     usage: async (_: ConversationId, after: number | null) => {
       calls++;
       most = Math.max(most, ++running);
-      if (hold) await gate;
+      if (hold) {
+        enteredFirst();
+        await gate;
+      } else if (calls > 2) {
+        enteredSecond();
+      }
       running--;
       return { calls: [], last: after };
     },
@@ -418,16 +426,15 @@ test("a deleted thread's harness read in flight through a sweep still runs one a
   registry.threads.setThreadStatus(thread.id, "deleted");
   hold = true;
   registry.threads.recordReply(thread.id, Date.now());
-  for (let i = 0; i < 100 && running === 0; i++) await delay(10);
+  await firstEntered;
   const before = calls;
-  void counter.sweep();
-  await delay(50);
+  await counter.sweep();
   registry.threads.recordReply(thread.id, Date.now());
-  await delay(100);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, before, "the next turn's end waits for the read in flight");
   hold = false;
   open();
-  for (let i = 0; i < 100 && calls === before; i++) await delay(10);
+  await secondEntered;
   assert.equal(calls, before + 1, "and then reads once more");
   assert.equal(most, 1);
 });
@@ -501,7 +508,7 @@ test("a pylon's turn end is read however many events come before it and however 
   for (let i = 0; i < 10_002; i++) registry.threads.appendEvent("release.changed", null, {});
   registry.threads.retainEvents();
   registry.threads.appendEvent("session.turn-ended", thread.id, {});
-  for (let i = 0; i < 200 && probe.reads === reads; i++) await delay(10);
+  await until("the turn end read the pylon again", () => probe.reads > reads);
   assert.equal(probe.reads, reads + 1, "the turn end read the pylon again");
   assert.deepEqual(totals(registry), sum(claudeFixture, piFixture));
 });
