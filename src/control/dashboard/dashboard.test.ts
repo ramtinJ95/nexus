@@ -2398,7 +2398,7 @@ test("a Claude worker's transcript reads as its conversation: prompts by who sen
   assert.deepEqual(open, [["steps-t1", true], ["tool-t1", true], ["tool-t2", true], ["tool-t3", false]], "a fold with a failure starts open, as do the failure and the write's diff");
   assert.ok(html.includes("and then &lt;deploy&gt;"), "transcript text is escaped");
   assert.match(textOf(html.split('<p class="convo-meta">')[1]!.split("</p>")[0]!), new RegExp(`^${thread.id} · started just now · Claude Code · claude-opus-5-5$`));
-  assert.match(html, /<form id="prompt" class="composer composer-send" data-thread="[^"]+" data-claude>/);
+  assert.match(html, /<form id="prompt" class="composer composer-send" data-thread="[^"]+" data-worker="Claude" data-terminal-slash>/);
   assert.match(html, /placeholder="Message Claude…"/);
   assert.equal(dock, `Idle nexus attach ${thread.id} Copy The pylon is not running, so the transcript is as of its last read, just now . Sending a message wakes it and resumes Claude. claude-opus-5-5 Send ⌘↵ Ctrl+↵`);
   assert.match(html, new RegExp(`data-stream="/threads/${thread.id}/stream"`));
@@ -2902,7 +2902,7 @@ test("a harness, a Claude worker and a bare thread each show the conversation, s
   });
   assert.deepEqual(await agentParts(claude), {
     stream: "/threads/<id>/stream", convo: "<id> · started just now · Claude Code · claude-opus-5-5 Done.", run: "Idle nexus attach <id> Copy",
-    composer: `<form id="prompt" class="composer composer-send" data-thread="${claude.id}" data-claude>`,
+    composer: `<form id="prompt" class="composer composer-send" data-thread="${claude.id}" data-worker="Claude" data-terminal-slash>`,
   });
   assert.deepEqual(await agentParts(bare), { stream: null, convo: "<id> · started just now This thread has no agent conversation.", run: "Idle nexus attach <id> Copy", composer: null }, "a bare thread has no agent to message, but a terminal");
 
@@ -3573,6 +3573,7 @@ test("a non-Claude queued thread, pipeline item peek, and thread session row use
   const threadHtml = (await s.call("GET", `/threads/${codexThread.id}`)).text;
   assert.doesNotMatch(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t1"/, "the non-Claude worker's own session has no Close button");
   assert.match(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t2"/, "another session of the same harness still offers Close");
+  assert.match(threadHtml, new RegExp(`<form id="prompt" class="composer composer-send" data-thread="${codexThread.id}" data-worker="Codex">`), "an ACP worker marks its composer with its worker name and without Claude's terminal slash guard");
 });
 
 test("/usage performs none of the heavy per-thread detail reads that Home needs for its inbox cards", async (t) => {
