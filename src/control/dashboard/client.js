@@ -74,20 +74,21 @@ document.addEventListener("click", (event) => {
 
 const currentThread = () => pageUrls.thread.idOf(location.pathname);
 // Loaded now, before the page's first poll, so it reads the newest change the page showed.
-const checks = import("./health.js");
+const checks = chunk(import("./health.js"));
+const noChecks = () => {};
 const showRow = (row, raises, quiet = false) => {
   const tab = { focused: focused(), current: currentThread(), secure: window.isSecureContext,
     permission: window.isSecureContext && "Notification" in window ? Notification.permission : "unavailable", raises, quiet, elsewhere, keep };
-  return checks.then((m) => m.showRow(row, tab));
+  return checks.then((m) => m.showRow(row, tab), noChecks);
 };
 // A focused tab shows its own notice, and the tab that follows the events says which tab raises a background one.
 const notifications = coordinator((row) => void showRow(row, !focused() && raises(row)));
-const health = (change) => void checks.then((m) => m.showHealth(change));
-const caughtUp = (hand) => void checks.then((m) => m.caughtUp(hand));
-if (pageUrls.health.pattern.test(location.pathname)) void checks.then((m) => m.markHealthSeen());
+const health = (change) => void checks.then((m) => m.showHealth(change), noChecks);
+const caughtUp = (hand) => void checks.then((m) => m.caughtUp(hand), noChecks);
+if (pageUrls.health.pattern.test(location.pathname)) void checks.then((m) => m.markHealthSeen(), noChecks);
 const permission = el("button", { type: "button", className: "btn side-add", disabled: true });
 document.querySelector("aside")?.append(permission);
-void checks.then((m) => m.permissionControl(permission));
+void checks.then((m) => m.permissionControl(permission), noChecks);
 // After the button, which shortens the list it joins.
 document.querySelector(".row.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 const listed = (rows, now) => {
