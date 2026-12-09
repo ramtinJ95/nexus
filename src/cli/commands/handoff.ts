@@ -116,7 +116,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
               ? `this checkout and conversation were handed off before, to ${was}, with another --message, --title, --model or --node. Give those as before to find that thread, or --new to hand off to another`
               : `this checkout and conversation were handed off before, to ${was}, so nothing was started. --new hands them off to another thread`, err.status, err.code);
           }
-          // Fallback for an older control plane that sends text only without structured conflict metadata.
+          // Fallback for control planes older than 0.108.0 that send text only without structured conflict metadata.
           if (!err.message.includes(requestId)) throw err;
           // The control plane's words name the request ID, which this command made and the person never saw.
           const earlier = /thread (th-[0-9a-f]+)(?:, which is ([a-z ]+),)?/.exec(err.message);
