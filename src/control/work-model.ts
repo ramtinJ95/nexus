@@ -3,7 +3,7 @@
  * queue, the pipeline, the PR watch, the nudger, the resumer, the review loop, the inbox and the dashboard read it here.
  */
 import type { ThreadId } from "../foundation/ids.ts";
-import { roleOf, type Role } from "./agent-protocol.ts";
+import { roleOf, servesReview, type Role } from "./agent-protocol.ts";
 import type { Attention, Need } from "./attention.ts";
 import { owedReviews, type Owed } from "./owed-review.ts";
 import { prLocation, watchedPrs, type PrLocation } from "./pr-watch-model.ts";
@@ -14,13 +14,12 @@ import type { Thread } from "./thread-store.ts";
 /** `isReviewer` also names a reviewer that a later review of the same builder replaced. */
 export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: Pick<Thread, "id" | "startedBy">): Role {
   const role = roleOf(t.startedBy);
-  if (role === "reviewer" || role === "check" || role === "verify") return role;
+  if (servesReview(role)) return role as Role;
   if (registry.reviews.isReviewer(t.id)) return "reviewer";
   return registry.planning.planning(t.id) === null ? "builder" : "planning";
 }
 
-/** A reviewer, check or verify thread serves a builder's review, and merges no pull request of its own. */
-export const servesReview = (role: Role) => role === "reviewer" || role === "check" || role === "verify";
+export { servesReview } from "./agent-protocol.ts";
 
 /** The reviews thread `t` is owed (owed-review.ts), as the registry says now. */
 export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles">, t: Thread): Owed[] => owedReviews({

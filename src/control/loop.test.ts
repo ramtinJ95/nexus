@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

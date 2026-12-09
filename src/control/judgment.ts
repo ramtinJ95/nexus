@@ -26,7 +26,7 @@ import { isOpenStatus, openStatuses, retryRefusal } from "./reconcile.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { logOnce } from "./log-once.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import { refusals, weighNodes } from "./placement.ts";
 import { gib } from "../util/gib.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";

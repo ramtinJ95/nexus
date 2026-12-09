@@ -13,7 +13,7 @@ import type { NodeObservation, TerminalStatus } from "../protocol/observations.t
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { PylonRecord } from "./tick.ts";
 import { clockSkewMs } from "./claude-worker.ts";
-import type { NodeStore } from "./node-store.ts";
+import { observedIn, type NodeStore } from "./node-store.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import type { AppendEvent } from "./event-log.ts";
 import type { Preview, Session, ThreadStatus } from "../contract/threads.ts";
@@ -130,7 +130,7 @@ export function pylonStore(
     const rows = sql("SELECT previews.*, nodes.tailnet_host FROM previews JOIN nodes ON nodes.name = previews.node WHERE pylon = ? ORDER BY service").all(pylonId);
     if (rows.length === 0) return [];
     // A pylon's previews are all on its node.
-    const observed = (observation === undefined ? node(rows[0]!.node as NodeName)!.observation : observation)?.pylons.find((p) => p.pylonId === pylonId);
+    const observed = observedIn(observation === undefined ? node(rows[0]!.node as NodeName)!.observation : observation, pylonId);
     // Only a running pylon's services are known. A paused one's preview shows the waking page, which answers.
     const facts = new Map(observed?.phase === "running" ? (observed.services ?? []).map((s) => [s.name, s]) : []);
     return rows.map((r): Preview => {
@@ -204,7 +204,7 @@ export function pylonStore(
       for (const r of sql("SELECT id, thread, node, json_extract(boot, '$.harnesses') AS harnesses FROM pylons WHERE thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))) {
         const on = r.node as NodeName;
         if (!observed.has(on)) observed.set(on, node(on)?.observation ?? null);
-        const facts = observed.get(on)?.pylons.find((p) => p.pylonId === r.id);
+        const facts = observedIn(observed.get(on), r.id as PylonId);
         if (facts?.phase === "running") cuts.set(r.thread as ThreadId, Date.parse(facts.bootedAt) - clockSkewMs);
         else if (facts?.phase === "stopped") cuts.set(r.thread as ThreadId, Infinity);
         const extra = jsonOrNull<HarnessDefinitions>(r.harnesses as string | null);

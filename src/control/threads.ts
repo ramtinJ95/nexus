@@ -12,7 +12,7 @@ import { liveHashOf, type BootInputs, type Checkout, type OwnerSetup, type RepoI
 import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../foundation/ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
-import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";
+import { memoryShort, namedDiskShort, placeAuto, placeNear, probeSupports } from "./placement.ts";
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
 import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
@@ -356,28 +356,32 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // An older probe refuses a first prompt past the command line's room, and its worker would stay failed, so the start
     // is refused at once, naming the node to upgrade.
     const observed = registry.nodes.node(node)?.observation;
-    if (claudePrompt !== undefined && claudePrompt.length > inlinePromptChars && observed?.longPrompts !== true) {
+    const requireProbe = (supported: boolean, unknown: string, unsupported: string) => {
+      if (supported) return;
       throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`, "probe-too-old");
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it ${unknown} is unknown`)
+        : new Refusal("conflict", `${node}'s probe ${unsupported}`, "probe-too-old");
+    };
+    if (claudePrompt !== undefined && claudePrompt.length > inlinePromptChars) {
+      requireProbe(probeSupports.longPrompts(observed),
+        `can start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters`,
+        `cannot start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`);
     }
-    if (people.shared && observed?.ownerGrants !== true) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
-        : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
+    if (people.shared) {
+      requireProbe(probeSupports.ownerGrants(observed),
+        "keeps an owner's logins from its secret file",
+        "would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe");
     }
     // An older probe would take the seeded transcript for a first prompt already sent, and its worker would stay failed.
-    if (request.handoff?.conversation !== undefined && observed?.importedHistory !== true) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can continue a handed-off session is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe`, "probe-too-old");
+    if (request.handoff?.conversation !== undefined) {
+      requireProbe(probeSupports.importedHistory(observed),
+        "can continue a handed-off session",
+        "cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe");
     }
-    // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
-    // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
-    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && (observed?.ownerGrants !== true || observed?.initialLaunch !== true)) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can apply ${owner}'s synced setup files is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`, "probe-too-old");
+    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0) {
+      requireProbe(probeSupports.syncedSetupFiles(observed),
+        `can apply ${owner}'s synced setup files`,
+        `cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`);
     }
     // `auto` passes such a node by, and a review's start beside its builder goes there all the same.
     const short = named || placement.how === "default" ? namedDiskShort(registry, node, resources) : null;

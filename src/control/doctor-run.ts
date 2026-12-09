@@ -13,7 +13,7 @@ import type { BackupStatusRead } from "./backup-status.ts";
 import { doctorReport, type CertificateFact, type DoctorFacts } from "./doctor.ts";
 import { checkKey } from "./doctor-model.ts";
 import { statuses, type Check, type DoctorReport, type HealthChange } from "../contract/reports.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import { bootSecrets } from "./project.ts";
 import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
 import { nodeSummary } from "./pylon-tallies.ts";

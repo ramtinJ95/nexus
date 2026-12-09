@@ -32,6 +32,7 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
+import { observedIn } from "./node-store.ts";
 import { freeHeldRoom } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
@@ -185,7 +186,7 @@ export function startLoop(options: LoopOptions): Loop {
   /** The pylon with the LiveSpec its records give now, saved if that changed. */
   function withLive(stored: StoredPylon, thread: Thread, link: Link): StoredPylon {
     const nodeObservation = observation(stored.node);
-    const observed = nodeObservation?.pylons.find((p) => p.pylonId === stored.pylonId);
+    const observed = observedIn(nodeObservation, stored.pylonId);
     if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null && !ownerBoot(stored.boot)) {
       const gitIdentity = gitIdentityOf(registry.projects.project(thread.project)!, options.gitIdentity);
       if (JSON.stringify(gitIdentity) !== JSON.stringify(stored.boot.gitIdentity)) {
@@ -223,7 +224,7 @@ export function startLoop(options: LoopOptions): Loop {
       const thread = registry.threads.thread(found.thread)!;
       let stored = withLive(found, thread, link);
       const nodeObservation = observation(node);
-      const seen = nodeObservation?.pylons.find((p) => p.pylonId === pylonId);
+      const seen = observedIn(nodeObservation, pylonId);
       const present = seen !== undefined;
       const deleteAt = registry.threads.diskDeleteRequestedAt(pylonId);
       if (nodeObservation !== null && deleteAt !== undefined) {
@@ -364,7 +365,7 @@ export function startLoop(options: LoopOptions): Loop {
           // A pylon the last observation lists stays present for this event, so ingest clears its sessions when its node drops it.
           const present = [...last?.pylons ?? [], ...current.pylons, ...current.previewRoutes, ...event.type === "preview-hit" ? [event] : []].map((p) => p.pylonId);
           const known = readsKnown[event.type]
-            ? new Map(registry.threads.pylonIdsToTick(node, present).map((id) => [id, last?.pylons.find((o) => o.pylonId === id) ?? "absent" as const]))
+            ? new Map(registry.threads.pylonIdsToTick(node, present).map((id) => [id, observedIn(last, id) ?? "absent" as const]))
             : new Map<PylonId, PylonObservation | "absent">();
           if (readsKnown[event.type]) for (const id of listed) if (!known.has(id)) listed.delete(id);
           if (event.type === "snapshot") {
@@ -443,7 +444,7 @@ function merge(last: NodeObservation | null, event: ProbeEvent): NodeObservation
  */
 function keepLastRead(last: NodeObservation | null, pylon: PylonObservation): PylonObservation {
   if (pylon.phase !== "running" || (pylon.sessions !== null && pylon.services !== null)) return pylon;
-  const previous = last?.pylons.find((p) => p.pylonId === pylon.pylonId);
+  const previous = observedIn(last, pylon.pylonId);
   const before = previous?.phase === "running" ? previous : null;
   return { ...pylon, sessions: pylon.sessions ?? before?.sessions ?? null, services: pylon.services ?? before?.services ?? null };
 }

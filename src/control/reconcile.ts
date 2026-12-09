@@ -118,7 +118,7 @@ export interface PlanInput {
   /** The planner's verdict when it gave up on the pylon, until a human retry. */
   failed: string | null;
   /**
-   * Why the node has no memory to boot the pylon now (placement.ts wakeShort), or null. Asked only of a step that boots,
+   * Why the node has no memory to boot the pylon now (fair-share.ts wakeShort), or null. Asked only of a step that boots,
    * since it reads every pylon on the node, and asking it of each pylon of a pass made the pass grow with their square.
    */
   noRoom(): string | null;

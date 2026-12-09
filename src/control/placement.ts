@@ -16,6 +16,16 @@ import type { StoredPylon } from "./pylon-store.ts";
 import type { Placement, Room, Thread, Weighed } from "../contract/threads.ts";
 import type { MemoryAdmission, MemoryShortfall, PlacementReport } from "../contract/reports.ts";
 
+/** What probe capabilities a node's observation advertises, checked the one way by placement and thread starts. */
+export const probeSupports = {
+  ownerGrants: (o: NodeObservation | null | undefined): boolean => o?.ownerGrants === true,
+  /** `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after #736). */
+  syncedSetupFiles: (o: NodeObservation | null | undefined): boolean => o?.ownerGrants === true && o?.initialLaunch === true,
+  longPrompts: (o: NodeObservation | null | undefined): boolean => o?.longPrompts === true,
+  importedHistory: (o: NodeObservation | null | undefined): boolean => o?.importedHistory === true,
+  nestedVirtualization: (o: NodeObservation | null | undefined): boolean => o?.nestedVirtualization === true,
+} as const;
+
 /** A controller that exited or failed to boot the VM leaves it down, holding only its disk. */
 export const crashed = (p: PylonObservation) => p.phase === "broken" && p.cause === "controller";
 /** The VM holds its CPUs and memory. */
@@ -149,14 +159,13 @@ function weigh(registry: WeighingRegistry, node: NodeRecord, need: Need): Weighe
   if (node.state !== "online" || o === null) return refused("is offline");
   const { capacity: c } = o;
   if (!o.artifacts.includes(need.image)) return refused(`does not hold image ${need.image}`);
-  if (need.resources.nestedVirtualization === true && o.nestedVirtualization !== true) return refused("cannot give a pylon KVM of its own: its probe does not report nested virtualization");
+  if (need.resources.nestedVirtualization === true && !probeSupports.nestedVirtualization(o)) return refused("cannot give a pylon KVM of its own: its probe does not report nested virtualization");
   // A probe gets a held secret soon after it starts, and the planner holds the boot until then. An owner's comes with the start.
   const missing = nodeGrants(need).map((s) => s.name).filter((name) => !o.grants.secrets.includes(name) && !o.heldSecrets.includes(name));
   const from = (name: string) => heldSecrets.includes(name) ? `${name}, which its probe is too old to take from the control plane` : `${name} in its secret file`;
   if (missing.length > 0) return refused(`has no secret ${missing.map(from).join(", ")}`);
-  if (ownerBoot(need) && o.ownerGrants !== true) return refused("has a probe that would boot an owner's logins from its secret file when it was not handed them, so it needs this release of Nexus");
-  // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after #736).
-  if ((need.ownerSetup?.files.length ?? 0) > 0 && (o.ownerGrants !== true || o.initialLaunch !== true)) return refused("has a probe that cannot apply synced setup files, so it needs this release of Nexus");
+  if (ownerBoot(need) && !probeSupports.ownerGrants(o)) return refused("has a probe that would boot an owner's logins from its secret file when it was not handed them, so it needs this release of Nexus");
+  if ((need.ownerSetup?.files.length ?? 0) > 0 && !probeSupports.syncedSetupFiles(o)) return refused("has a probe that cannot apply synced setup files, so it needs this release of Nexus");
   const https = sshRefusal(need);
   if (https !== null) return refused(`cannot boot it: ${https}`);
   const ssh = [...need.repo.kind === "clone" ? [need.repo.url] : [], ...need.dotfiles === undefined ? [] : [need.dotfiles.repo]].filter((url) => !url.startsWith("https://"));

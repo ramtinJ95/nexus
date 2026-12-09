@@ -5,7 +5,7 @@ import type { StartKey } from "../start-request.ts";
 import type { Thread } from "../thread-store.ts";
 import { HttpError } from "../http-error.ts";
 import { Refusal } from "../refusal.ts";
-import { observedPylon } from "../observed.ts";
+import { observedPylon } from "../node-store.ts";
 import { queuedView } from "../queue.ts";
 import { feature, type Features } from "../features.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "../reconcile.ts";

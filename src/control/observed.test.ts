@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { NodeName } from "../foundation/ids.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import { runningProbe } from "./locator.ts";
 import { addThread, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 
