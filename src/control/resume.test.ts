@@ -111,6 +111,7 @@ test("a builder whose session ended three seconds into its turn is resumed once,
   assert.equal(f.typed.length, 1);
   assert.equal(f.typed[0]!.session, session);
   assert.ok(f.typed[0]!.text.startsWith(senders.resume.prefix));
+  assert.match(f.typed[0]!.text, /its worker session ended, or its model's API failed/);
   const requestId = `resume:${id}:${died!.at}`;
   assert.equal(f.typed[0]!.requestId, requestId);
   assert.deepEqual(f.resumed(id), [{ turn: died!.at, count: 1, reason: died!.reason, requestId }]);
@@ -265,6 +266,7 @@ test("a builder the person wrote to before its turn died is resumed, as a conduc
   await f.resumer.poll();
   assert.equal(f.typed.length, 1);
   assert.ok(f.typed[0]!.text.startsWith(senders.resume.prefix));
+  assert.match(f.typed[0]!.text, /its worker session ended, or its model's API failed/);
   assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
 });
 
@@ -541,6 +543,7 @@ test("a first prompt a pause cut before its turn's hook reached Nexus is resumed
   await f.resumer.poll();
   assert.equal(f.typed.length, 1);
   assert.ok(f.typed[0]!.text.startsWith(senders.resume.prefix));
+  assert.match(f.typed[0]!.text, /its worker session ended, or its model's API failed/);
   f.tick(1_000);
   f.registry.threads.reportSession(node, { sequence: 1_001, pylon, time: f.now, event: { kind: "session.turn-started", session, at: f.now } });
   assert.equal(f.registry.threads.thread(id)!.turnDied, undefined, "the resumed turn ends the death");

@@ -24,13 +24,13 @@ import type { Registry } from "./registry.ts";
 import { resumeStartMs } from "./claude-worker.ts";
 import type { ClaudeResume, Thread } from "../contract/threads.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
-import type { PhaseKind } from "../contract/reviews.ts";
+import { settled } from "./review-model.ts";
 import { threadRole } from "./work-model.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 
 type ResumeRegistry = Pick<Registry, "threads" | "reviews" | "planning" | "nodes">;
 
-const text = `${senders.resume.prefix} Your turn stopped before it finished: its Claude session ended, or its model's API failed. Continue where you stopped.`;
+const text = `${senders.resume.prefix} Your turn stopped before it finished: its worker session ended, or its model's API failed. Continue where you stopped.`;
 
 /**
  * The wait before each resume in a row. Claude Code retries a failed API call for minutes before it gives up, so a turn
@@ -41,7 +41,6 @@ const text = `${senders.resume.prefix} Your turn stopped before it finished: its
 export const resumeWaitsMs = [1, 10, 30].map((minutes) => minutes * 60_000);
 /** By the pylon's clock against the control plane's, which an hour leaves room for. */
 const freshMs = 60 * 60_000;
-const finished: ReadonlySet<PhaseKind> = new Set(["landed", "merged", "closed", "cancelled"]);
 
 export function deadTurnResumer(options: {
   registry: ResumeRegistry; inbox: Inbox;
@@ -58,8 +57,8 @@ export function deadTurnResumer(options: {
 
   function covered(t: Thread): boolean {
     if (!builder(t) || reviewWaits(t)) return false;
-    const phase = registry.reviews.review(t.id)?.phase.kind;
-    return !(t.turnDied?.cause === "model-error" && phase !== undefined && !finished.has(phase));
+    const review = registry.reviews.review(t.id);
+    return !(t.turnDied?.cause === "model-error" && review !== null && !settled(review));
   }
 
   /** Whether `t` still waits on the death `turn` and no turn of it runs. */
@@ -139,7 +138,7 @@ export function deadTurnResumer(options: {
     const requestId = requestIds.resume(t.id, turn);
     if (await inbox(t, { id: requestId, text, sender: "resume" }) !== "delivered") {
       if (offline(t)) registry.threads.saveClaudeResume(t.id, { state: "sending", turn, count, from, since: clock() });
-      else if (clock() - since >= resumeStartMs) registry.threads.saveClaudeResume(t.id, { state: "person", turn, count, why: `Its turn died (${t.turnDied?.reason ?? "its Claude session ended"}). Nexus could not type its resume into the session for ${resumeStartMs / 60_000} minutes.` });
+      else if (clock() - since >= resumeStartMs) registry.threads.saveClaudeResume(t.id, { state: "person", turn, count, why: `Its turn died (${t.turnDied?.reason ?? "its worker session ended"}). Nexus could not type its resume into the session for ${resumeStartMs / 60_000} minutes.` });
       return;
     }
     registry.threads.saveClaudeResume(t.id, { state: "resumed", turn, count, from, at: clock() });
