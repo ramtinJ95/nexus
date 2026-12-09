@@ -5,7 +5,7 @@ import { appendFile, mkdtemp, readFile, rename, rm, stat, writeFile } from "node
 import { createServer, request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { until } from "../test-support/kit.ts";
 import { relayScript } from "./relay.ts";
 
 async function serve(host: string, body: string, port = 0): Promise<Server & { port: number }> {
@@ -39,15 +39,6 @@ function get(port: number): Promise<string> {
 		req.on("error", (err: NodeJS.ErrnoException) => accept(err.code ?? err.message));
 		req.end();
 	});
-}
-
-/** Waits for the check. The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
-async function until(what: string, check: () => Promise<boolean>) {
-	const deadline = Date.now() + 60_000;
-	while (!await check()) {
-		if (Date.now() > deadline) throw new Error(`timed out waiting until ${what}`);
-		await delay(100);
-	}
 }
 
 test("the relay carries a route's port to 127.0.0.1 or else ::1, follows its server across addresses without holding its port, reports the relay ports it holds and those it cannot, lets a relay port go when the map drops it, and caps its log as it runs", async (t) => {

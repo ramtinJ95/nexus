@@ -35,7 +35,7 @@ export const imageEnv = "/etc/profile.d/gondolin-image-env.sh";
  * it: without NODE_EXTRA_CA_CERTS, npm in a stream, as in the review loop's check, refuses Gondolin's TLS proxy. The
  * process then replaces the shell, so the stream's exit status is its own.
  */
-export const remoteCommand = (argv: readonly string[]) => `[ ! -r ${imageEnv} ] || . ${imageEnv}; exec ${argv.map(q).join(" ")}`;
+export const remoteCommand = (argv: readonly string[], envFile = imageEnv) => `[ ! -r ${q(envFile)} ] || . ${q(envFile)}; exec ${argv.map(q).join(" ")}`;
 
 /** `run` in the fork's client.ts, for one state root. */
 export type Sandbox = <I extends ActionInput>(action: I, signal?: AbortSignal) => Promise<Reply<I["action"]>>;
@@ -64,7 +64,7 @@ export type StatusCache = Map<PylonId, { stamp: string; state: z.infer<typeof st
 export type ShellFlights = Map<PylonId, Promise<Reply<"shell">>>;
 
 /** `dir` is the instance directory. */
-export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map()): Guest {
+export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map(), envFile = imageEnv): Guest {
 	const name = pylonId;
 	let execUserSupported = true;
 	const execAsUser = async (argv: readonly string[], { cwd, timeoutMs }: { cwd: string; timeoutMs: number }) => {
@@ -149,7 +149,7 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 			} finally {
 				signal?.removeEventListener("abort", leave);
 			}
-			return processStream("ssh", [...guestSsh(shell), "--", remoteCommand(argv)], log);
+			return processStream("ssh", [...guestSsh(shell), "--", remoteCommand(argv, envFile)], log);
 		},
 
 		async writeFiles(files) {

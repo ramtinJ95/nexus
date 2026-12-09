@@ -2,22 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { performance } from "node:perf_hooks";
-import { createWarmDaemonPool } from "./warm-daemons.ts";
+import { createWarmDaemonPool, type WarmDaemonPool } from "./warm-daemons.ts";
 import { directory, instanceFiles, stateFiles } from "./instance-layout.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { run } from "./client.ts";
-import { tempDir } from "../test-support/kit.ts";
-
-async function waitFor(pred: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (await pred()) return;
-		await delay(20);
-	}
-	throw new Error(`condition not met within ${timeoutMs} ms`);
-}
+import { tempDir, until } from "../test-support/kit.ts";
 
 function pidAlive(pid: number): boolean {
 	try {
@@ -48,7 +37,7 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 		hostBridge: null,
 	};
 	assert.equal(pool.take({ dir: "/nonexistent", spec: emptySpec, env: {} }), null);
-	await waitFor(() => pool.stats().ready === 1);
+	await until("a warm daemon is ready", () => pool.stats().ready === 1);
 	assert.deepEqual(pool.stats(), { ready: 1, starting: 0 });
 
 	// Adopt via client.ts `run(..., pool)` against an instance whose image does not exist so the controller fails
@@ -65,25 +54,31 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 	});
 	await saveJson(instanceFiles(dir).intent, { prepare: false });
 
-	const t0 = performance.now();
-	await assert.rejects(run(root, { action: "start", name, boot: emptySpec }, undefined, undefined, pool), /failed|exited/);
-	const elapsedMs = performance.now() - t0;
+	const adoptedPids: number[] = [];
+	const trackedPool: WarmDaemonPool = {
+		...pool,
+		take(payload) {
+			const child = pool.take(payload);
+			if (child?.pid !== undefined) adoptedPids.push(child.pid);
+			return child;
+		},
+	};
+	await assert.rejects(run(root, { action: "start", name, boot: emptySpec }, undefined, undefined, trackedPool), /failed|exited/);
 
 	const log = await readFile(instanceFiles(dir).log, "utf8");
-	assert.match(log, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z controller \d+ started for warm-test$/m, "adopted daemon stamps controller.log identically");
-	// Adopted daemon skips ~220-400ms of Node + Gondolin startup, so start-to-logged-failure should be very fast.
-	assert.ok(elapsedMs < 1500, `adopted launch should be fast, took ${Math.round(elapsedMs)} ms`);
+	assert.equal(adoptedPids.length, 1, "run() adopted the ready warm daemon instead of cold-spawning");
+	assert.match(log, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z controller ${adoptedPids[0]} started for warm-test$`, "m"), "adopted daemon stamps controller.log with its pre-warmed PID");
 
 	// Pool automatically replenished back to 1 ready standby daemon.
-	await waitFor(() => pool.stats().ready === 1);
+	await until("the warm pool replenished", () => pool.stats().ready === 1);
 
 	// Taking a standby daemon directly and closing stdin without writing causes it to exit cleanly on EOF.
 	const standby = pool.take({ dir: "/nonexistent", spec: emptySpec, env: {} });
 	assert.ok(standby?.pid);
-	await waitFor(() => !pidAlive(standby.pid!));
+	await until("the standby daemon exited on EOF", () => !pidAlive(standby.pid!));
 
 	// Wait for replenishment then verify close() terminates the idle standby daemon.
-	await waitFor(() => pool.stats().ready === 1);
+	await until("the warm pool replenished again", () => pool.stats().ready === 1);
 	pool.close();
 	assert.deepEqual(pool.stats(), { ready: 0, starting: 0 });
 });
@@ -108,7 +103,7 @@ test("standby daemon exits cleanly on stdin EOF and on idle timeout without leav
 
 	const pool = createWarmDaemonPool({ size: 2, daemonPath: fakeDaemon, idleMs: 60_000 });
 	pool.warm();
-	await waitFor(() => pool.stats().ready === 2);
+	await until("both warm daemons are ready", () => pool.stats().ready === 2);
 	pool.close();
 	assert.deepEqual(pool.stats(), { ready: 0, starting: 0 });
 });
