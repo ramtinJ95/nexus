@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { EventEmitter } from "node:events";
 import type { ServerResponse } from "node:http";
-import { eventStreams, maxStreams, maxStreamsPerCaller, type EventStreamTimers } from "./api/sse.ts";
-import { until, watch } from "../test-support/kit.ts";
-import { openRegistry } from "./registry.ts";
-import type { TailnetNodeId } from "../foundation/ids.ts";
-import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
+import { eventStreams, maxStreams, maxStreamsPerCaller, type EventStreamTimers } from "./sse.ts";
+import { until, watch } from "../../test-support/kit.ts";
+import { openRegistry } from "../registry.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
+import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../../test-support/api-kit.ts";
 
 /** An allowed caller that holds no stream of the test's. */
 const testbench = "nTESTBENCH" as TailnetNodeId;

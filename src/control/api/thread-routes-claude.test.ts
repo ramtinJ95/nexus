@@ -1,27 +1,27 @@
 /** Claude worker threads: their sends, aborts, transcripts and page streams. */
-import { snapshotTurn } from "../../images/pylon/nexus-turn.ts";
+import { snapshotTurn } from "../../../images/pylon/nexus-turn.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
-import { maxRecordBytes, type WorkerConversation } from "../contract/worker-entry.ts";
-import { claudeProjects, claudeTurn } from "../../images/pylon/nexus-contract.ts";
+import { maxRecordBytes, type WorkerConversation } from "../../contract/worker-entry.ts";
+import { claudeProjects, claudeTurn } from "../../../images/pylon/nexus-contract.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Thread, ThreadRow } from "../contract/threads.ts";
-import { processStream } from "../backends/process-stream.ts";
-import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
-import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../protocol/commands.ts";
-import { operator, solo } from "./people.ts";
-import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project, operatorModels } from "../test-support/api-kit.ts";
-import { checkStart } from "./threads.ts";
+import type { Thread, ThreadRow } from "../../contract/threads.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { stoppedPylon, testObservation, until } from "../../test-support/kit.ts";
+import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../../protocol/commands.ts";
+import { operator, solo } from "../people.ts";
+import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project, operatorModels } from "../../test-support/api-kit.ts";
+import { checkStart } from "../threads.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { tempDir } from "../test-support/kit.ts";
-import { pylonInfoFile } from "../../images/pylon/nexus-contract.ts";
-import { seedClaudeState } from "../probe/guest/launchers.ts";
-import { soloRoles } from "../protocol/roles.ts";
+import { tempDir } from "../../test-support/kit.ts";
+import { pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
+import { seedClaudeState } from "../../probe/guest/launchers.ts";
+import { soloRoles } from "../../protocol/roles.ts";
 
-const usageLimitRecord = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
+const usageLimitRecord = (await readFile(new URL("../../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
 
 test("a Claude builder starts at the effort the table's Claude Code builder seat names, which the seed writes over a synced effort, and without one the synced effort stays", async (t) => {
   const home = await tempDir("nexus-builder-effort-", t);
@@ -139,7 +139,7 @@ test("a Claude worker thread's latest turn is the one its newest turn-started na
   const s = await withClaude(t);
   const { repo } = await localCheckout(t, s);
   const route = `/v1/threads/${s.thread.id}/changes?base=turn`;
-  const helper = fileURLToPath(new URL("../../images/pylon/checkout-files.py", import.meta.url));
+  const helper = fileURLToPath(new URL("../../../images/pylon/checkout-files.py", import.meta.url));
   let sequence = 0;
   const started = (session: string, at: number) => s.registry.threads.reportSession(node, { sequence: ++sequence, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session, at } });
   const turn = async (session: string, at: number) => {

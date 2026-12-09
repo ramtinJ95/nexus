@@ -1,23 +1,23 @@
 /** Thread routes: starts, detail, the list, archive, delete, retry, messages, attention and starts under a request ID. */
-import { operator } from "./people.ts";
-import { attentionOf } from "./attention.ts";
-import { checkoutReader } from "../checkout-files.ts";
+import { operator } from "../people.ts";
+import { attentionOf } from "../attention.ts";
+import { checkoutReader } from "../../checkout-files.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { QueuedThread, ThreadDetail, ThreadRow } from "../contract/threads.ts";
-import type { Judgment } from "./judgment-store.ts";
-import type { Thread } from "./thread-store.ts";
-import { liveHashOf } from "../protocol/spawn.ts";
-import { processStream } from "../backends/process-stream.ts";
-import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
-import { addThread, observeNode, seedRegistry } from "../test-support/registry-kit.ts";
-import type { JobId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
-import { envelope } from "./reconcile.ts";
-import type { Job } from "../protocol/jobs.ts";
-import { bootHooks } from "../backends/pylon-boot.ts";
-import { node, laptop, project, image, dotfiles, withThread, withImage, withQueue, localCheckout } from "../test-support/api-kit.ts";
+import type { QueuedThread, ThreadDetail, ThreadRow } from "../../contract/threads.ts";
+import type { Judgment } from "../judgment-store.ts";
+import type { Thread } from "../thread-store.ts";
+import { liveHashOf } from "../../protocol/spawn.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../../test-support/kit.ts";
+import { addThread, observeNode, seedRegistry } from "../../test-support/registry-kit.ts";
+import type { JobId, NodeName, TailnetNodeId } from "../../foundation/ids.ts";
+import { envelope } from "../reconcile.ts";
+import type { Job } from "../../protocol/jobs.ts";
+import { bootHooks } from "../../backends/pylon-boot.ts";
+import { node, laptop, project, image, dotfiles, withThread, withImage, withQueue, localCheckout } from "../../test-support/api-kit.ts";
 
 test("starting a thread creates its pylon, boots fresh from the current image, and wakes its node", async (t) => {
   const s = await withThread(t);

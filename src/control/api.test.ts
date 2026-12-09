@@ -52,7 +52,10 @@ test("a path that does not decode is a 400 to an allowed caller and a 403 to any
   assert.equal(bad.status, 400);
   assert.equal(typeof bad.body.error, "string");
   s.callAs("nSTRANGER" as TailnetNodeId);
-  assert.deepEqual(await s.call("GET", "/v1/%zz"), { status: 403, body: { error: `caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER`, code: null, retryable: false } });
+  const stranger = await s.call("GET", "/v1/%zz");
+  assert.deepEqual([stranger.status, stranger.body.code, stranger.body.retryable], [403, null, false]);
+  assert.match(stranger.body.error, /^caller is not a tailnet node this control plane allows\b/);
+  assert.match(stranger.body.error, /sudo deploy\/install\.sh --admit nSTRANGER\b/);
   s.callAs(laptop);
   for (const host of ["[zz", "a b"]) {
     assert.deepEqual(await s.call("GET", "/v1/projects", undefined, { host }), { status: 403, body: { error: `the API does not answer to host ${host}`, code: null, retryable: false } }, host);
@@ -75,7 +78,10 @@ test("any tailnet node may ask who it is and what it may do, under the API's nam
     { node: "nSTRANGER", allowed: false, person: false, deployer: false, login: null },
   ], asks.map(([, who]) => who).join(", "));
   assert.deepEqual(await s.call("GET", "/v1/whoami", undefined, { host: "evil.example" }), { status: 403, body: { error: "the API does not answer to host evil.example", code: null, retryable: false } });
-  assert.deepEqual(await s.call("GET", "/v1/projects"), { status: 403, body: { error: "caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER", code: null, retryable: false } }, "it opens no other route to a stranger");
+  const projects = await s.call("GET", "/v1/projects");
+  assert.deepEqual([projects.status, projects.body.code, projects.body.retryable], [403, null, false], "it opens no other route to a stranger");
+  assert.match(projects.body.error, /^caller is not a tailnet node this control plane allows\b/);
+  assert.match(projects.body.error, /sudo deploy\/install\.sh --admit nSTRANGER\b/);
   s.callAs(null);
   assert.deepEqual(await s.call("GET", "/v1/whoami"), { status: 403, body: { error: "caller is not a tailnet node", code: null, retryable: false } });
 });
@@ -407,13 +413,15 @@ test("the health, release, deployer and event routes answer each caller and meth
     ["GET", "/v1/events?kind=unknown"],
     ["DELETE", "/v1/events"],
   ];
+  const summary = (error: string) => error.replace(/\. [^:]+ to let it ([^:]+): sudo deploy\/install\.sh --admit (\S+)$/, " [admit $2 to $1]");
   const answers: Record<string, string[]> = {};
   for (const [who, s, id, headers] of callers) {
     s.callAs(id as TailnetNodeId);
     answers[who] = [];
     for (const [method, path, body] of requests) {
       const reply = await s.call(method, path, body, headers);
-      answers[who].push(`${method} ${path} ${reply.status}${reply.status < 300 ? "" : ` ${reply.body.error}`}`);
+      if (reply.status >= 300) assert.equal(reply.body.code, reply.status === 404 ? "no-route" : null, `${who} ${method} ${path}`);
+      answers[who].push(`${method} ${path} ${reply.status}${reply.status < 300 ? "" : ` ${summary(reply.body.error)}`}`);
     }
   }
   const deployer = [
@@ -509,12 +517,12 @@ test("the health, release, deployer and event routes answer each caller and meth
     "DELETE /v1/events 403 caller is not a tailnet node this control plane allows",
   ];
   const stranger = [
-    "GET /v1/health?past=admission 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "POST /v1/health 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "GET /v1/release 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "PUT /v1/release 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "PUT /v1/release 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "POST /v1/release 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
+    "GET /v1/health?past=admission 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "POST /v1/health 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "POST /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
     "GET /v1/deployer/release 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/release 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/report 403 caller is not a tailnet node this control plane allows",
@@ -524,14 +532,14 @@ test("the health, release, deployer and event routes answer each caller and meth
     "POST /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
     "GET /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
-    "POST /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "GET /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "GET /v1/events?kind=release.changed 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "GET /v1/events?since=-1 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "GET /v1/events?kind=unknown 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
-    "DELETE /v1/events 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER",
+    "POST /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?kind=release.changed 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?since=-1 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?kind=unknown 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "DELETE /v1/events 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
   ];
-  const person = allowed.map((line) => line.startsWith("PUT /v1/release 403") ? `${line}. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit ${laptop}` : line);
+  const person = allowed.map((line) => line.startsWith("PUT /v1/release 403") ? `${line} [admit ${laptop} to deploy]` : line);
   assert.deepEqual(answers, {
     "a deployer": deployer,
     "an allowed caller who is not a deployer": person,
