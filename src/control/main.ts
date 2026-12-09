@@ -22,7 +22,9 @@ import { readProbeKey } from "../node-base/probe-key.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { chatgptToken, harnessModels, loginState, nexusAgentOff, openCredentials } from "./harness/credentials.ts";
-import { agentOff, gateTurns, openHarnessHost, type ConversationId } from "./harness/host.ts";
+import { senders, type Sender } from "./agent-protocol.ts";
+import { agentOff, gateTurns, judgmentsOnly } from "./harness-policy.ts";
+import { openHarnessHost, type ConversationId } from "./harness/host.ts";
 import { startApi } from "./api/server.ts";
 import { retentionPass } from "./retention-pass.ts";
 import { retentionPassMs } from "./retention.ts";
@@ -198,6 +200,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
     // A shared install's harness runs failure judgments alone, on the install's one model login.
     judgmentsOnly: people.shared,
+    senderName: (sender) => senders[sender as Sender].name,
     onActivity(threadId, facts) {
       const t = registry.threads.thread(threadId as ThreadId)!;
       registry.threads.recordActivity(t.id, { agent: facts.lastAgentActivityAt, agentTurnRunning: facts.agentTurnRunning });
@@ -207,7 +210,8 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   }));
 
   const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
-  const harness = gateTurns(off === undefined ? rawHarness : agentOff(rawHarness, off), gate);
+  const sharedHarness = people.shared ? judgmentsOnly(rawHarness) : rawHarness;
+  const harness = gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate);
   const recipe = () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, claudeManagedSettings: claudeManaged.content, imagePins: config.imagePins, harnesses: config.harnesses });
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,

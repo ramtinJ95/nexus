@@ -22,14 +22,13 @@ import { trackActivity, type AgentFacts, type HarnessActivity } from "./activity
 import { pylonEnvs, type PylonLocator } from "./pylon-env.ts";
 import { latestTurn, turnSnapshots } from "./turn-snapshot.ts";
 import { writeThread } from "./thread-doc.ts";
-import type { AgentCall } from "../agent-usage.ts";
-import { type Sender, senders } from "../agent-protocol.ts";
+import type { Tokens } from "../../contract/usage.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
-import type { TurnGate } from "../drain.ts";
-import { pylonAgentsOnly } from "../people.ts";
-import { Refusal } from "../refusal.ts";
 
 export type { ConversationId };
+
+/** One model call recorded by the pi-durable harness itself. */
+export interface HarnessUsageCall extends Tokens { id: string; agent: "claude" | "pi" | "acp"; model: string; at: number }
 
 export interface HarnessHostOptions {
   /** For example /var/lib/nexus/harness.sqlite. Its own file, not the registry's. */
@@ -59,11 +58,13 @@ export interface HarnessHostOptions {
   onActivity(threadId: string, facts: AgentFacts): void;
   log(message: string): void;
   /**
-   * A shared install's: the host runs failure judgments alone, as `judgmentsOnly` says, and refuses to open while a
-   * thread's conversation, a deleted thread's among them, holds unfinished work, since opening would resume it on the
-   * install's one model login. Nothing runs before that check.
+   * A shared install's: refuses to open while a thread's conversation, a deleted thread's among them, holds unfinished
+   * work, since opening would resume it on the install's one model login. Nothing runs before that check. Callers that
+   * set this also wrap the returned host with `judgmentsOnly` (harness-policy.ts).
    */
   judgmentsOnly?: boolean;
+  /** Human-readable name recorded in `nexus.<sender>` entries when `send` is given a `sender` tag. */
+  senderName?: (sender: string) => string;
 }
 
 export interface HarnessHost {
@@ -77,7 +78,7 @@ export interface HarnessHost {
    * A human message, or an attributed PR-watch input. A retry with the same `requestId` returns the first submission. A busy
    * conversation queues it as a follow-up, or with `steer` places it after the current tool round.
    */
-  send(threadId: string, text: string, requestId: string, mode: "followUp" | "steer", sender?: Sender): Promise<Submission>;
+  send(threadId: string, text: string, requestId: string, mode: "followUp" | "steer", sender?: string): Promise<Submission>;
   latestTurn(threadId: string): Promise<string | null>;
   abort(threadId: string): Promise<void>;
   /** Runs again the tasks the restart limit parked, which otherwise hold the thread's run forever. */
@@ -90,7 +91,7 @@ export interface HarnessHost {
    * The model calls of the conversation's assistant entries after entry `after`, and the last entry read. A deleted
    * thread's conversation is still in storage, so it is read too.
    */
-  usage(conversationId: ConversationId, after: number | null): Promise<{ calls: AgentCall[]; last: number | null }>;
+  usage(conversationId: ConversationId, after: number | null): Promise<{ calls: HarnessUsageCall[]; last: number | null }>;
   /**
    * Creates a judgment's conversation and returns its ID. It has no tools, no extensions and no cwd, so its model can
    * reach nothing, and no `nexus.thread` document, so it has no pylon. Save the ID once this returns: a crash in between
@@ -104,44 +105,6 @@ export interface HarnessHost {
   abortJudgment(conversationId: ConversationId): Promise<void>;
   readonly activity: HarnessActivity;
   close(): Promise<void>;
-}
-
-/** The methods that start a turn, which a deploy's drain refuses and counts while they enter. */
-export const turnStarting = ["startThread", "send", "retry", "startJudgment", "sendJudgment"] as const satisfies readonly AsyncMethod[];
-type AsyncMethod = { [K in keyof HarnessHost]: HarnessHost[K] extends (...args: never[]) => Promise<unknown> ? K : never }[keyof HarnessHost];
-
-export function gateTurns(host: HarnessHost, gate: Pick<TurnGate, "run">): HarnessHost {
-  const gated = { ...host };
-  for (const method of turnStarting) {
-    const start = (host[method] as (...args: unknown[]) => Promise<unknown>).bind(host);
-    Object.assign(gated, { [method]: (...args: unknown[]) => gate.run(() => start(...args)) });
-  }
-  return gated;
-}
-
-/**
- * What starts a turn of a thread's conversation, as opposed to a failure judgment's, and what a shared install's refusal
- * of each names.
- */
-const threadTurns = {
-  startThread: "A thread on the Nexus agent cannot start",
-  send: "The Nexus agent takes no message",
-  retry: "A harness retry runs the Nexus agent, so it cannot run",
-} as const satisfies Partial<Record<AsyncMethod, string>>;
-
-/**
- * The harness of a shared install, which runs failure judgments alone: every method that would start a turn of a
- * thread's conversation is refused, whoever calls it, so no person's work spends the install's one model login.
- */
-export const judgmentsOnly = (host: HarnessHost): HarnessHost => refusingTurns(host, pylonAgentsOnly);
-
-/** The harness with no model login, whose every turn of a thread's conversation is refused with `why` (credentials.ts nexusAgentOff). */
-export const agentOff = (host: HarnessHost, why: string): HarnessHost => refusingTurns(host, (what) => new Refusal("conflict", `${what}. ${why}`, "no-login"));
-
-function refusingTurns(host: HarnessHost, refusal: (what: string) => Refusal): HarnessHost {
-  const refusing = { ...host };
-  for (const [method, what] of Object.entries(threadTurns)) Object.assign(refusing, { [method]: () => Promise.reject(refusal(what)) });
-  return refusing;
 }
 
 export async function openHarnessHost(options: HarnessHostOptions): Promise<HarnessHost> {
@@ -227,7 +190,7 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
       return created.id;
     },
     async send(threadId, text, requestId, mode, sender) {
-      return (await conversation(threadId)).submit({ type: "input", content: text, requestId, whenBusy: mode, ...(sender ? { entry: { kind: `nexus.${sender}`, data: { sender: senders[sender].name } } } : {}) }, context);
+      return (await conversation(threadId)).submit({ type: "input", content: text, requestId, whenBusy: mode, ...(sender ? { entry: { kind: `nexus.${sender}`, data: { sender: options.senderName?.(sender) ?? sender } } } : {}) }, context);
     },
     async latestTurn(threadId) {
       const conversationId = conversations.get(threadId);
@@ -246,7 +209,7 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     },
     async usage(conversationId, after) {
       const found = await harness.conversation(conversationId, context);
-      const calls: AgentCall[] = [];
+      const calls: HarnessUsageCall[] = [];
       let last = after;
       let cursor: Cursor | undefined;
       do {
@@ -298,5 +261,5 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     },
     close: closeAll,
   };
-  return options.judgmentsOnly === true ? judgmentsOnly(host) : host;
+  return host;
 }
