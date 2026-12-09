@@ -8,7 +8,7 @@ import { reviewSaid } from "../wording.ts";
 
 const said = (r: Review) => ({ ...r, said: reviewSaid(r) });
 
-export function reviewRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function reviewRoutes(kit: Pick<ApiKit, "thread" | "lands">, features: Features): readonly RouteEntry[] {
   const { thread, lands } = kit;
 
   const reviewsOrRefuse = () => feature(features, "reviews");

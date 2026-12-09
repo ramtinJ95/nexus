@@ -34,13 +34,27 @@ registry.nodes.upsertNode({ name: online, tailnetHost: "rj-firebat.tail.ts.net",
 registry.threads.apply({ record: "node", node: online, state: "online", capacity: { cpus: 16, committedCpus: 0, memoryGiB: 64, committedMemoryGiB: 0, diskFreeGiB: 100, committedDiskGiB: 0 } });
 
 const api = await startApi({
-  registry, host: "127.0.0.1", port,
-  whois: async () => ({ id: laptop, user: null, tags: [] }), allowed: new Set([laptop]), hostnames: new Set(["127.0.0.1"]),
-  harness: fakeHarness().harness, wake: () => {}, probes: new Map(), previewPorts: { first: 10200, last: 10299 },
-  startThread: () => Promise.reject(new Error("the screenshots start no thread")),
-  features: noFeatures, gate: turnGate(() => false), claude: claudeConversations({ registry, probes: new Map(), log: () => {} }),
-  health: () => null, loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }), log: () => {},
-  logins: loginStore(join(scratch, "logins")), setups: setupStore(join(scratch, "setups")),
+  listen: { host: "127.0.0.1", port, hostnames: new Set(["127.0.0.1"]) },
+  auth: {
+    whois: async () => ({ id: laptop, user: null, tags: [] }),
+    allowed: new Set([laptop]),
+    logins: loginStore(join(scratch, "logins")),
+    setups: setupStore(join(scratch, "setups")),
+  },
+  services: {
+    registry,
+    harness: fakeHarness().harness,
+    wake: () => {},
+    probes: new Map(),
+    previewPorts: { first: 10200, last: 10299 },
+    startThread: () => Promise.reject(new Error("the screenshots start no thread")),
+    gate: turnGate(() => false),
+    claude: claudeConversations({ registry, probes: new Map(), log: () => {} }),
+    health: () => null,
+    loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
+    log: () => {},
+  },
+  features: noFeatures,
 });
 const post = async (method: string, path: string, body: unknown) => {
   const res = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

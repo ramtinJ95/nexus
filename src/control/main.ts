@@ -307,32 +307,46 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start({ everyMs: backgroundReadMs, ...healthSampling({ registry, probes: probeMap, log }) });
   services.start({ everyMs: 60_000, poll: () => drainNodeMetrics(registry.nodeMetrics.pruneNodeMetrics, Date.now()).catch((err: unknown) => log(`pruning node metrics failed: ${(err as Error).message}`)) });
   const api = services.start(await composed.startApi({
-    ...(config.https ? { https: { port: ports.dashboard, certificate: () => localApiCertificate(config.https!.hostname, tailscaled) } } : {}),
-    prWatchEnabled: github !== null,
-    features: { reviews, cleanup, images, usageBackfill: backfill, doctor },
-    deployment: { ...deployment, releaseBranch: config.releaseBranch, releaseRepository: config.releaseRepository },
-    whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
-    allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
-    ...chatgpt === undefined ? {} : { chatgpt },
-    ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
-    ...antigravity === undefined ? {} : { antigravity },
-    ...githubIdentity === undefined ? {} : { githubIdentity },
-    joins: {
-      whois: localApiWhoisNode(tailscaled),
-      configured: new Set(config.nodes.map((n) => n.tailnetNodeId)),
-      ...(probeKey === undefined ? {} : { probeKey }),
-      joined(node) {
-        if (!probeMap.has(node.name)) loop.follow(connect(node));
-        void peers.all();
-        console.error(`nexus control plane: ${node.name} joined as tailnet node ${node.tailnetNodeId}, following it`);
+    listen: {
+      host: config.listen.host,
+      port: config.listen.port,
+      hostnames: new Set(config.listen.hostnames),
+      ...(config.https ? { https: { port: ports.dashboard, certificate: () => localApiCertificate(config.https!.hostname, tailscaled) } } : {}),
+    },
+    auth: {
+      whois: localApiWhoisCaller(tailscaled),
+      allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
+      deployment: { ...deployment, releaseBranch: config.releaseBranch, releaseRepository: config.releaseRepository },
+      ...chatgpt === undefined ? {} : { chatgpt },
+      ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
+      ...antigravity === undefined ? {} : { antigravity },
+      ...githubIdentity === undefined ? {} : { githubIdentity },
+      joins: {
+        whois: localApiWhoisNode(tailscaled),
+        configured: new Set(config.nodes.map((n) => n.tailnetNodeId)),
+        ...(probeKey === undefined ? {} : { probeKey }),
+        joined(node) {
+          if (!probeMap.has(node.name)) loop.follow(connect(node));
+          void peers.all();
+          console.error(`nexus control plane: ${node.name} joined as tailnet node ${node.tailnetNodeId}, following it`);
+        },
       },
     },
-    hostnames: new Set(config.listen.hostnames),
-    previewPorts: config.previewPorts,
-    health: health.latest,
-    config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
-    loop: loopDelay.latest,
-    woken: loop.woken,
+    services: {
+      previewPorts: config.previewPorts,
+      health: health.latest,
+      loop: loopDelay.latest,
+      woken: loop.woken,
+    },
+    features: {
+      prWatchEnabled: github !== null,
+      reviews,
+      cleanup,
+      images,
+      usageBackfill: backfill,
+      doctor,
+      config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
+    },
   }));
   // After the API, whose delete it shares, so it closes first.
   services.start({ everyMs: retentionPassMs, ...retentionPass({ registry, deleteThread: api.deleteThread, log }) });

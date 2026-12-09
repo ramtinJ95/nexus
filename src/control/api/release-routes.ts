@@ -10,7 +10,7 @@ import { commitSchema, deploySchema, drainSchema, releasesSchema, reportSchema }
 /** The deployment, the repository and branch it releases from, absent for Nexus's own `main`, and what the tip of that branch and its newest release tag are, which a test fixes. */
 export type DeploymentOptions = Deployment & { releaseBranch?: string; releaseRepository?: string; resolveMain?: (branch: string, remote: string) => Promise<string>; resolveLatest?: (branch: string, remote: string) => Promise<string> };
 
-export function releaseRoutes(kit: ApiKit, options: { deployment?: DeploymentOptions | undefined; features: Features }): readonly RouteEntry[] {
+export function releaseRoutes(kit: Pick<ApiKit, "registry" | "agents" | "draining" | "gate">, options: { deployment?: DeploymentOptions | undefined; features: Features }): readonly RouteEntry[] {
   const { registry, agents, draining, gate } = kit;
 
   async function busyTurns() {

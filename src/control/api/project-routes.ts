@@ -12,7 +12,7 @@ import { openStatuses } from "../reconcile.ts";
 import { sshGitUrl } from "../../protocol/spawn.ts";
 import { notWorker, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 
-export function projectRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
   const { registry, lands, shared } = kit;
 
   function answered(project: Project): ProjectAnswer {

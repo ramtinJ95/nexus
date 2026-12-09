@@ -12,7 +12,7 @@ import { imageSchema, noFields, rolloutSchema } from "../../contract/release-par
 /** An image becomes what every new pylon boots, so building and rolling one out takes the same right as `nexus deploy`. */
 const roll = { role: "deployer", action: "build, roll out or roll back an image" } satisfies Policy;
 
-export function imageRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function imageRoutes(kit: Pick<ApiKit, "registry">, features: Features): readonly RouteEntry[] {
   const { registry } = kit;
 
   function recordImage(body: unknown): ImageManifest {

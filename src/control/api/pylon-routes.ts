@@ -27,7 +27,10 @@ function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken">; nexusAgentOff?: string | undefined }): readonly RouteEntry[] {
+export function pylonRoutes(
+  kit: Pick<ApiKit, "thread" | "guard" | "wakeThread" | "inPylon" | "whileRunning" | "asReader" | "owns" | "pylonCommand" | "registry" | "agents" | "shared">,
+  { previewPorts, logins, nexusAgentOff }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken">; nexusAgentOff?: string | undefined },
+): readonly RouteEntry[] {
   const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
   /** Shared across every Files/Changes request on this server instance so abandoned pipes cannot accumulate unboundedly. */
   const checkoutPipes = checkoutLimiter();

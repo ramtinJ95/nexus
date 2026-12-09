@@ -68,7 +68,11 @@ function latestOf(d: ThreadDetail, items: readonly Item[]): Latest {
 /** The start dialog's Claude Code section shows the caller's Claude Code first-prompt prefix, which is Claude-only. */
 const claudeStartDialogHarness = "claude-code";
 
-export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored">; harnessDefinitions?: HarnessDefinitions | undefined }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
+export function dashboardRoutes(
+  kit: Pick<ApiKit, "registry" | "detail" | "conversation" | "personAs" | "shared" | "answerRefusalOf" | "owns" | "viewsOf" | "rows" | "row" | "thread" | "agentOf" | "stream">,
+  options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored">; harnessDefinitions?: HarnessDefinitions | undefined },
+  nodeHealth: (name: NodeName) => Promise<NodeHealth>,
+): readonly RouteEntry[] {
   const { registry, detail } = kit;
   const deploys = (r: Review) => options.features.reviews?.deploys(r) ?? false;
   const live = liveStreams();

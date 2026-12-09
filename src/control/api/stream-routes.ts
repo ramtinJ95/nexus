@@ -4,7 +4,7 @@ import { ok, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 import { streamRoutes as routes } from "../../contract/streams.ts";
 
-export function streamRoutes(kit: ApiKit): readonly RouteEntry[] {
+export function streamRoutes(kit: Pick<ApiKit, "thread" | "stream" | "followEvents" | "registry" | "agents">): readonly RouteEntry[] {
   const { thread, stream, followEvents, registry, agents } = kit;
 
   return [

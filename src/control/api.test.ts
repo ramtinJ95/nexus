@@ -627,7 +627,7 @@ test("only a person acts on a thread, its pylon or a project, never the control 
 });
 
 test("each route path matches one route of its method, so their order is free except for /threads/new, /threads/closed and /threads/quiet before the thread page", () => {
-  const table = featureRoutes({} as ApiKit, {} as ApiOptions, async () => { throw new Error("unused"); });
+  const table = featureRoutes({} as ApiKit, { auth: {}, services: {}, features: {} } as ApiOptions, async () => { throw new Error("unused"); });
   const routes = [["GET", /^\/v1\/health$/] as const, ...table];
   for (const [method, regex] of routes) {
     const path = regex.source.slice(1, -1).replaceAll("\\/", "/").replaceAll("([^/]+)", "x").replaceAll("([\\w.-]+)", "x");

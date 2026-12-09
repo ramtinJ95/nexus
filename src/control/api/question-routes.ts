@@ -32,7 +32,7 @@ function answeredWith<Q extends Question>(answered: Q, option: string): Q {
   return answered;
 }
 
-export function questionRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "claude" | "answerRefusalOf" | "refuseLanding">, features: Features): readonly RouteEntry[] {
   const { execInPylon, registry, claude, answerRefusalOf, refuseLanding } = kit;
 
   /**

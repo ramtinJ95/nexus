@@ -9,7 +9,7 @@ import { anyAllowed } from "./access.ts";
 import { itemRoutes as routes } from "../../contract/projects.ts";
 import { itemSchema } from "../../contract/projects-parse.ts";
 
-export function pipelineRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function pipelineRoutes(kit: Pick<ApiKit, "registry" | "shared" | "starter">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
   const { registry } = kit;
 
   const pipelineOrRefuse = () => feature(features, "pipeline");

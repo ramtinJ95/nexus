@@ -22,7 +22,11 @@ const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a t
 /** What `deleted=false` lists. The record fails to typecheck when a status is added, so none is left out unseen. */
 const keptStatuses = Object.keys({ active: true, idle: true, archived: true } satisfies Record<Exclude<ThreadStatus, "deleted">, true>) as ThreadStatus[];
 
-export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function threadRoutes(
+  kit: Pick<ApiKit, "lookup" | "thread" | "guard" | "wakeThread" | "rows" | "shown" | "registry" | "harness" | "startThread" | "agents" | "agentOf" | "deleteThread" | "starter" | "personAs" | "actsOn" | "shared" | "threadOwner">,
+  features: Features,
+  known: HarnessDefinitions,
+): readonly RouteEntry[] {
   const { lookup, thread, guard, wakeThread, rows, shown, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
 
   /**

@@ -19,7 +19,7 @@ export function configRunnable(facts: Pick<ConfigFacts, "harnessModel" | "harnes
   return { ...workers, nexus: { model: facts.harnessModel } } as Runnable;
 }
 
-export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEntry[] {
+export function configRoutes(kit: Pick<ApiKit, "registry" | "shared">, facts: ConfigFacts): readonly RouteEntry[] {
   const { registry } = kit;
   const { release, overrides } = facts.pins;
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>

@@ -7,7 +7,7 @@ import { usageRoutes as routes } from "../../contract/reports.ts";
 /** The backfill wakes archived threads' pylons, so starting or stopping it takes the same right as `nexus deploy`. */
 const steer = { role: "deployer", action: "start or stop the usage backfill" } satisfies Policy;
 
-export function usageRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function usageRoutes(kit: Pick<ApiKit, "registry" | "shared">, features: Features): readonly RouteEntry[] {
   const { registry } = kit;
 
   const usageBackfill = () => feature(features, "usageBackfill");
