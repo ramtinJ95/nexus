@@ -85,7 +85,6 @@ export function loginRoutes(
   antigravity?: AntigravityLogins,
 ): readonly RouteEntry[] {
   const keys = keyLogins(kit.shared, definitions);
-  /** The person's own secret of `grant`'s name, if they hold one. */
   const heldOf = async (person: Person, grant: SecretGrant) => (await store.own(person)).secrets.find((secret) => secret.name === grant.name);
   const keysSet = async (person: Person) => {
     if (keys.size === 0) return {};
