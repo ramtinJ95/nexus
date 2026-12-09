@@ -14,7 +14,7 @@ import type { Thread } from "./thread-store.ts";
 /** `isReviewer` also names a reviewer that a later review of the same builder replaced. */
 export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: Pick<Thread, "id" | "startedBy">): Role {
   const role = roleOf(t.startedBy);
-  if (servesReview(role)) return role as Role;
+  if (servesReview(role)) return role;
   if (registry.reviews.isReviewer(t.id)) return "reviewer";
   return registry.planning.planning(t.id) === null ? "builder" : "planning";
 }

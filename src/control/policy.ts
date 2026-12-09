@@ -50,7 +50,7 @@ const authWords = new RegExp(`whois|caller|allowed|person|deployer|roleOf|demand
  * registry newer than its code, so a rollback past one cannot start.
  */
 const reservedPaths: readonly { case: ReservedCase; matches(path: string, patch: string): boolean }[] = [
-  { case: "secrets", matches: (p) => names(p, /secret|credential/i) || ["src/probe/redact.ts", "src/util/logins.ts", "package.json", "package-lock.json", "src/control/dashboard/build.ts", "src/control/dashboard/assets.ts"].includes(p) || shipsFrom(p, "deploy/")
+  { case: "secrets", matches: (p) => names(p, /secret|credential/i) || ["src/probe/redact.ts", "src/util/logins.ts", "src/foundation/atomic-write.ts", "package.json", "package-lock.json", "src/control/dashboard/build.ts", "src/control/dashboard/assets.ts"].includes(p) || shipsFrom(p, "deploy/")
     // Files Nexus has none of, which npm reads in place of the lockfile or for its settings once a pull request adds one.
     || /^(npm-shrinkwrap\.json|\.npmrc)$/.test(p) },
   { case: "egress", matches: (p, patch) => ["src/pylon-vm/host-bridge.ts", "src/pylon-vm/runtime.ts"].includes(p) || names(p, /network|egress|allowlist/i)

@@ -39,7 +39,7 @@ export const roleOf = (startedBy: string): CallerRole =>
   nexusCallers.get(startedBy) ?? (tailnetNodeIdSchema.safeParse(startedBy).success ? "builder" : "other");
 
 /** A reviewer, check or verify thread serves a builder's review, and merges no pull request of its own. */
-export const servesReview = (role: Role | CallerRole): boolean => role === "reviewer" || role === "check" || role === "verify";
+export const servesReview = (role: Role | CallerRole): role is "reviewer" | "check" | "verify" => role === "reviewer" || role === "check" || role === "verify";
 
 /** Nexus started the thread itself, as a reviewer, check or verify thread, and no person did. */
 export const startedByNexus = (startedBy: string): boolean => nexusCallers.has(startedBy);
