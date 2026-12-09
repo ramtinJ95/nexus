@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { mutableNetworkOptions, networkOptions } from "../../pylon-vm/network.ts";
-import { SandboxRuntime } from "../../pylon-vm/runtime.ts";
+import { NotRunning, SandboxRuntime } from "../../pylon-vm/runtime.ts";
 import { fakeVm, fileNotFound } from "../../test-support/fake-vm.ts";
 import type { VM } from "@earendil-works/gondolin";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
@@ -1951,4 +1951,41 @@ test("directExec falls back transparently to exec when talking to an older contr
   assert.deepEqual(first, { exitCode: 0, output: "legacy-ok\n", truncated: false });
   assert.deepEqual(second, { exitCode: 0, output: "legacy-ok\n", truncated: false });
   assert.deepEqual(seen, ["direct-exec", "exec", "exec"], "remembers unsupported direct-exec after first fallback");
+});
+
+test("directExec does not disable itself on NotRunning errors and still falls back on Zod discriminator refusal", async () => {
+  const seen: string[] = [];
+  let running = false;
+  const run: Sandbox = (async (action: Record<string, unknown>) => {
+    seen.push(String(action.action));
+    if (action.action === "direct-exec") {
+      if (!running) throw new NotRunning("stopped", "direct-exec");
+      return { exitCode: 0, output: "direct-ok\n", truncated: false };
+    }
+    if (action.action === "exec") return { pid: "p1", running: false, output: "exec-ok\n", exitCode: 0, truncated: false };
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+
+  const guest = pylonGuest("pylon-paused-direct" as PylonId, scratch, run, new Map(), new Map());
+  await assert.rejects(
+    guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }),
+    { message: "Sandbox is stopped, so direct-exec waits until it runs again" },
+  );
+  assert.deepEqual(seen, ["direct-exec"], "NotRunning does not fall back to exec");
+
+  running = true;
+  assert.deepEqual(await guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "direct-ok\n", truncated: false });
+  assert.deepEqual(seen, ["direct-exec", "direct-exec"], "direct-exec stays enabled after NotRunning");
+
+  const legacySeen: string[] = [];
+  const legacyRun: Sandbox = (async (action: Record<string, unknown>) => {
+    legacySeen.push(String(action.action));
+    if (action.action === "direct-exec") throw new Error("action.action: Invalid discriminator value. Expected 'exec' | 'stop'");
+    if (action.action === "exec") return { pid: "p1", running: false, output: "legacy-ok\n", exitCode: 0, truncated: false };
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+  const legacyGuest = pylonGuest("pylon-disc-direct" as PylonId, scratch, legacyRun, new Map(), new Map());
+  assert.deepEqual(await legacyGuest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(await legacyGuest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(legacySeen, ["direct-exec", "exec", "exec"], "Zod discriminated-union refusal triggers and remembers the fallback");
 });
