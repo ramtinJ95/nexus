@@ -112,7 +112,7 @@ export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, 
   const look = sendLooks[primary];
   const placeholder = worker !== null && primary === "send" ? `Message ${name}…` : look.placeholder;
   const hint = worker === null || primary !== "steer" ? look.hint : worker.shown.terminal ? `${name} takes it at its next step.` : `${name} takes it when this turn ends.`;
-  return html`<form id="prompt" class="composer composer-${primary}" data-thread="${t.id}"${claude !== null && " data-claude"}>
+  return html`<form id="prompt" class="composer composer-${primary}" data-thread="${t.id}"${worker !== null && html` data-worker="${name}"`}${worker?.shown.terminal && " data-terminal-slash"}>
 ${asOf !== null && html`<p class="comp-note">${asOf} Sending a message wakes it and resumes ${name}.</p>`}
 ${d.pylon.notAnswering !== undefined && html`<p class="comp-note" role="alert">The pylon's guest has not answered its commands since ${ago(Date.parse(d.pylon.notAnswering.since), now)}, so a message may fail. ${freshVm()}</p>`}
 <div class="comp-box">

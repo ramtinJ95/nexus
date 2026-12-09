@@ -48,6 +48,7 @@ document.addEventListener("submit", (event) => {
 
 async function send(form, message) {
   const thread = form.dataset.thread;
+  const { worker, terminalSlash } = form.dataset;
   const { text, requestId } = message;
   // The notes as they are now, so an edit saved while the send is out is not taken as sent.
   const composed = { composed: review.composed, notes: review.notes.filter((n) => review.composed?.ids.includes(n.id)) };
@@ -55,15 +56,15 @@ async function send(form, message) {
   for (const button of form.querySelectorAll("button[type=submit]")) button.disabled = true;
   const post = () => request(threadRoutes.message, { thread, body: message });
   try {
-    const terminalOnly = form.dataset.claude === undefined || !text.trimStart().startsWith("/") ? null : (await chunk(import("./slash.js"))).terminalOnlyReason(text, thread);
+    const terminalOnly = terminalSlash === undefined || !text.trimStart().startsWith("/") ? null : (await chunk(import("./slash.js"))).terminalOnlyReason(text, thread);
     if (terminalOnly !== null) {
       outgoing = null;
       return notify(new Error(terminalOnly));
     }
-    // A worker's message is typed in its pylon, so it waits for a paused pylon to wake, under the same request
-    // ID, which the API types once however often it is asked.
-    await (form.dataset.claude === undefined ? post() : whenRunning(thread, post, (err, detail) => {
-      showStatus(detail.pylon.actualState === "running" ? `Not sent yet, trying again: ${err.message}` : "Waking the pylon. The message sends once Claude runs.");
+    // A worker's message runs in its pylon, so it waits for a paused pylon to wake, under the same request
+    // ID, which the API delivers once however often it is asked.
+    await (worker === undefined ? post() : whenRunning(thread, post, (err, detail) => {
+      showStatus(detail.pylon.actualState === "running" ? `Not sent yet, trying again: ${err.message}` : `Waking the pylon. The message sends once ${worker} runs.`);
     }));
     showStatus(null);
     outgoing = null;

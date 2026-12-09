@@ -6,6 +6,7 @@ import { itemRoutes, projectRoutes } from "../../contract/projects.ts";
 import { questionRoutes, reviewRoutes } from "../../contract/reviews.ts";
 import { chunk, notify, pressing, refreshAfter, released, waitForState, whenRunning } from "./page.js";
 import { setOpen } from "./nav.js";
+import { pageUrls } from "./contract.ts";
 
 const showSession = async (address) => (await chunk(import("./terminal-tab.js"))).showSession(address);
 
@@ -47,7 +48,7 @@ export const handlers = {
   // A started thread's page has a conversation and an inspector, which the queued page has no regions for.
   "start-queued": async (thread) => {
     await request(threadRoutes.startQueued, { thread });
-    location.assign(`/threads/${thread}`);
+    location.assign(pageUrls.thread.href(thread));
   },
   delete: (thread) => request(threadRoutes.delete, { thread }),
   abort: (thread) => request(threadRoutes.abort, { thread }),
