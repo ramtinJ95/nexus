@@ -12,6 +12,7 @@ import type { PylonId } from "../../foundation/ids.ts";
 import { logTailBounds } from "../../protocol/observations.ts";
 import { type ActionInput, type Reply, statusSchema } from "../../pylon-vm/contracts.ts";
 import { guestServiceOps } from "../guest-services.ts";
+import { asUserIn } from "../pylon-boot.ts";
 import { stamped } from "../../pylon-vm/controller-log.ts";
 import { shellQuote as q } from "../../foundation/shell.ts";
 import { existsError, readLogTail } from "../../pylon-vm/storage.ts";
@@ -65,11 +66,29 @@ export type ShellFlights = Map<PylonId, Promise<Reply<"shell">>>;
 /** `dir` is the instance directory. */
 export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map()): Guest {
 	const name = pylonId;
+	let execUserSupported = true;
 	const execAsUser = async (argv: readonly string[], { cwd, timeoutMs }: { cwd: string; timeoutMs: number }) => {
 		const deadline = Date.now() + timeoutMs;
 		// The fork waits at most 60 s per call, and a wait never kills the command.
 		const wait = () => Math.max(0, Math.min(60_000, deadline - Date.now()));
-		let reply = await run({ action: "exec", name, user: "user", cmd: argv.map(q).join(" "), cwd, timeoutMs: wait() });
+		const joined = argv.map(q).join(" ");
+		const legacy = () => run({ action: "exec", name, cmd: asUserIn(joined, cwd), cwd: "/", timeoutMs: wait() });
+		let reply: Reply<"exec">;
+		if (!execUserSupported) {
+			reply = await legacy();
+		} else {
+			try {
+				reply = await run({ action: "exec", name, user: "user", cmd: joined, cwd, timeoutMs: wait() });
+			} catch (err) {
+				// Rolling-upgrade fallback: a detached controller surviving from an earlier release uses a strict exec schema without `user`.
+				if (err instanceof Error && /unrecognized key/i.test(err.message)) {
+					execUserSupported = false;
+					reply = await legacy();
+				} else {
+					throw err;
+				}
+			}
+		}
 		let output = reply.output;
 		while (reply.running) {
 			if (Date.now() >= deadline) {
@@ -94,6 +113,10 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 				if (err instanceof Error && /Invalid (?:option|input|union)|unrecognized|direct-exec/i.test(err.message)) {
 					directSupported = false;
 					return execAsUser(argv, { cwd: "/", timeoutMs });
+				}
+				// Rolling-upgrade fallback: an older running controller throws on direct-exec timeout instead of returning exitCode: null.
+				if (err instanceof Error && /timed out after \d+ ms/.test(err.message)) {
+					return { exitCode: null, output: "", truncated: false };
 				}
 				throw err;
 			}

@@ -8,7 +8,7 @@ import { fakeVm, type WritePhase } from "../test-support/fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
+import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, runResumeSteps, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -55,6 +55,96 @@ test("a resume whose outcome is lost says so", async () => {
 	assert.equal(await run(), true);
 	await settled;
 	assert.deepEqual(lines, ["resume: continues in the background as p1", "resume: no outcome, because Sandbox is not running"]);
+});
+
+test("multi-step resume preserves each structured step's user and cwd, stops on failure, and supports mixed legacy/structured steps", async () => {
+	const launched: { cmd: unknown; cwd: string }[] = [];
+	const statuses: Record<string, Status[]> = {
+		p1: [{ pid: "p1", running: false, output: "step1\n", exitCode: 0, truncated: false }],
+		p2: [{ pid: "p2", running: false, output: "step2\n", exitCode: 0, truncated: false }],
+		p3: [{ pid: "p3", running: false, output: "fail\n", exitCode: 2, truncated: false }],
+	};
+	let n = 0;
+	const processes = {
+		async launch(cmd: unknown, cwd: string) {
+			launched.push({ cmd, cwd });
+			return `p${++n}`;
+		},
+		async status(pid: string) {
+			return statuses[pid]!.shift()!;
+		},
+	};
+	const lines: string[] = [];
+	const steps = [
+		{ user: "user", script: "echo one", cwd: "/home/user/a" },
+		{ user: "alice", script: "echo two", cwd: "/home/alice/b" },
+	];
+	const bg = await runResumeSteps(processes, steps, "/workspace", 1000, (line) => lines.push(line));
+	assert.equal(bg, undefined);
+	assert.deepEqual(launched, [
+		{ cmd: steps[0], cwd: "/workspace" },
+		{ cmd: steps[1], cwd: "/workspace" },
+	]);
+	assert.deepEqual(lines, ["step1\n", "step2\n", "resume: exited 0"]);
+
+	// Mixed legacy string + structured step where step 1 fails: step 2 never runs.
+	launched.length = 0;
+	lines.length = 0;
+	const mixed = ["echo root-step", { user: "user", script: "echo skipped", cwd: "/home/user/repo" }];
+	const bg2 = await runResumeSteps(processes, mixed, "/workspace", 1000, (line) => lines.push(line));
+	assert.equal(bg2, undefined);
+	assert.deepEqual(launched, [{ cmd: "echo root-step", cwd: "/workspace" }]);
+	assert.deepEqual(lines, ["fail\n", "resume: exited 2"]);
+});
+
+test("multi-step resume that outlives the foreground wait runs later structured steps in the background", async () => {
+	const launched: { cmd: unknown; cwd: string }[] = [];
+	const seenPids: string[] = [];
+	const lines: string[] = [];
+	let settle!: () => void;
+	const settled = new Promise<void>((resolve) => { settle = resolve; });
+	const statuses: Record<string, Status[]> = {
+		p1: [
+			{ pid: "p1", running: true, output: "slow1\n" },
+			{ pid: "p1", running: false, output: "done1\n", exitCode: 0, truncated: false },
+		],
+		p2: [
+			{ pid: "p2", running: false, output: "done2\n", exitCode: 0, truncated: false },
+		],
+	};
+	let n = 0;
+	const processes = {
+		async launch(cmd: unknown, cwd: string) {
+			launched.push({ cmd, cwd });
+			return `p${++n}`;
+		},
+		async status(pid: string) {
+			return statuses[pid]!.shift()!;
+		},
+	};
+	const steps = [
+		"echo legacy-first",
+		{ user: "user", script: "echo structured-second", cwd: "/home/user/repo" },
+	];
+	const pid = await runResumeSteps(
+		processes,
+		steps,
+		"/workspace",
+		10,
+		(line) => {
+			lines.push(line);
+			if (/^resume: (exited|no outcome)/.test(line)) settle();
+		},
+		(active) => seenPids.push(active),
+	);
+	assert.equal(pid, "p1");
+	await settled;
+	assert.deepEqual(seenPids, ["p1", "p2"]);
+	assert.deepEqual(launched, [
+		{ cmd: "echo legacy-first", cwd: "/workspace" },
+		{ cmd: steps[1], cwd: "/workspace" },
+	]);
+	assert.deepEqual(lines, ["slow1\n", "resume: continues in the background as p1", "done1\n", "done2\n", "resume: exited 0"]);
 });
 
 test("setup reruns unless the disk holds this instance's own finished setup", () => {

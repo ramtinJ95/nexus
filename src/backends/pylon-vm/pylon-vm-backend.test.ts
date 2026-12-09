@@ -14,10 +14,11 @@ import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
+import { z } from "zod";
 import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { networkOptions } from "../../pylon-vm/network.ts";
-import { bootHooks, commitMissing } from "../pylon-boot.ts";
+import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
 import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
@@ -709,6 +710,57 @@ test("service facts come from the controller's supervisor, a list starts nothing
   ]);
 });
 
+test("pylonGuest falls back to legacy quoted exec and timeout handling against a previous-release controller", async () => {
+  const prevExecSchema = z.strictObject({
+    action: z.literal("exec"),
+    name: z.string(),
+    cmd: z.string().min(1),
+    cwd: z.string().optional(),
+    timeoutMs: z.number().int().min(0).max(60000),
+  });
+  const seen: Record<string, unknown>[] = [];
+  let rejectDirect = true;
+  const run: Sandbox = (async (action: Record<string, unknown>) => {
+    seen.push(action);
+    if (action.action === "direct-exec") {
+      if (rejectDirect) throw new Error('Invalid option: expected one of "exec"|"exec-status"');
+      throw new Error("Guest command timed out after 5000 ms. Its process group was stopped.");
+    }
+    if (action.action === "exec") {
+      const parsed = prevExecSchema.safeParse(action);
+      if (!parsed.success) throw new Error(parsed.error.issues.map((i) => i.message).join("; "));
+      return { pid: "p1", running: false, output: "ok\n", exitCode: 0, truncated: false };
+    }
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+
+  const guest = pylonGuest("pylon-old" as PylonId, scratch, run, new Map(), new Map());
+  // directExec rejects -> falls back to execAsUser -> rejects `user` -> falls back to legacy asUserIn with cwd "/".
+  const first = await guest.directExec!(["echo", "hi"], { timeoutMs: 5000 });
+  assert.deepEqual(first, { exitCode: 0, output: "ok\n", truncated: false });
+  assert.equal(seen.length, 3);
+  assert.equal(seen[0]!.action, "direct-exec");
+  assert.equal(seen[1]!.action, "exec");
+  assert.equal(seen[1]!.user, "user");
+  assert.equal(seen[2]!.action, "exec");
+  assert.equal("user" in seen[2]!, false);
+  assert.equal(seen[2]!.cwd, "/");
+  assert.equal(seen[2]!.cmd, asUserIn("'echo' 'hi'", "/"));
+
+  // Subsequent exec skips the unsupported `user` field directly.
+  const second = await guest.exec(["pwd"], { cwd: "/home/user/workspace", timeoutMs: 5000 });
+  assert.deepEqual(second, { exitCode: 0, output: "ok\n", truncated: false });
+  assert.equal(seen.length, 4);
+  assert.equal("user" in seen[3]!, false);
+  assert.equal(seen[3]!.cwd, "/");
+  assert.match(String(seen[3]!.cmd), /\/home\/user\/workspace/);
+
+  // An older controller that supports direct-exec but still throws on timeout yields exitCode: null.
+  rejectDirect = false;
+  const guest2 = pylonGuest("pylon-old2" as PylonId, scratch, run, new Map(), new Map());
+  assert.deepEqual(await guest2.directExec!(["sleep", "10"], { timeoutMs: 5000 }), { exitCode: null, output: "", truncated: false });
+});
+
 test("streams that start while the pylon's shell action waits share it, and one whose caller gave up stops waiting at once", async () => {
   let asked = 0;
   let answer!: (reply: unknown) => void;
@@ -978,10 +1030,11 @@ test("a template boot copies the template's disk in and sets up only the pylon's
   assert.equal(record.config.image, assets);
   assert.equal(record.config.setup.length, 1);
   assert.equal(record.config.retrySetup, true, "a failed checkout is not kept on the disk");
-  assert.equal(record.config.setup[0].user, "user");
-  assert.equal(record.config.setup[0].cwd, checkoutDir);
-  assert.match(record.config.setup[0].script, /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
-  assert.doesNotMatch(record.config.setup[0].script, / git update-ref/, "update-ref is git's own subcommand");
+  // Persisted record.json stays string-only for rollback compatibility with the previous release's configSchema.
+  assert.ok(record.config.setup.every((s: unknown) => typeof s === "string"), "setup entries stay strings on disk");
+  assert.ok(record.config.resume.every((s: unknown) => typeof s === "string"), "resume entries stay strings on disk");
+  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
+  assert.doesNotMatch(record.config.setup[0], / git update-ref/, "update-ref is git's own subcommand");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "intent.json"), "utf8")), { prepare: false });
 });
 
@@ -990,7 +1043,9 @@ test("a fresh boot clones the pylon's commit and records it as the base its chan
   // The assets are a bare manifest, so the controller fails once it reaches Gondolin.
   await assert.rejects(backend.ensureRunning(bootOf("pylon-fresh"), live, AbortSignal.timeout(60_000)));
   const record = JSON.parse(await readFile(join(instances, "pylon-fresh", "record.json"), "utf8"));
-  const clone = (record.config.setup as { script: string }[]).find((command) => command.script.includes("git init"))?.script;
+  assert.ok((record.config.setup as unknown[]).every((s) => typeof s === "string"), "setup entries stay strings on disk for rollback compatibility");
+  assert.ok((record.config.resume as unknown[]).every((s) => typeof s === "string"), "resume entries stay strings on disk for rollback compatibility");
+  const clone = (record.config.setup as string[]).find((command) => command.includes("git init"));
   assert.match(clone!, /git init --quiet .*repo.* && git -C .*repo.* remote add origin .*Hello-World\.git.* && \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(clone!, / git update-ref/, "update-ref is git's own subcommand");
 });
@@ -1002,11 +1057,11 @@ test("a scratch pylon's setup initializes an empty repository on its branch and 
   await assert.rejects(backend.ensureRunning(boot, live, AbortSignal.timeout(60_000)));
   const { config } = JSON.parse(await readFile(join(instances, "pylon-scratch", "record.json"), "utf8"));
   assert.equal(config.setup.length, 4);
-  assert.match(config.setup[0].script, /^chown user:user /);
-  assert.match(config.setup[1].script, /git init --quiet --initial-branch=.*trunk.* .*\/home\/user\/workspace\/repo/);
-  assert.match(config.setup[2].script, /echo pre-setup/);
-  assert.match(config.setup[3].script, /\.nexus\/setup/);
-  assert.ok(config.setup.every((command: { script: string }) => !/clone|fetch/.test(command.script)), "nothing is fetched");
+  assert.match(config.setup[0], /^chown user:user /);
+  assert.match(config.setup[1], /git init --quiet --initial-branch=.*trunk.* .*\/home\/user\/workspace\/repo/);
+  assert.match(config.setup[2], /echo pre-setup/);
+  assert.match(config.setup[3], /\.nexus\/setup/);
+  assert.ok(config.setup.every((command: string) => !/clone|fetch/.test(command)), "nothing is fetched");
 });
 
 test("a scratch pylon's only SSH remote is its dotfiles repository", async () => {

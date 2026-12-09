@@ -63,6 +63,60 @@ export async function reportResume(
 }
 
 /**
+ * Runs one or more resume steps in order, preserving each structured step's `user` and `cwd`. Stops on the first
+ * non-zero exit (matching `&&`), logs output and a final `resume: exited ...` line, and shares `waitMs` across
+ * steps before letting the active step and any remaining steps continue in the background. Returns the running
+ * step's PID if resume is still running after `waitMs`, or undefined if it finished within `waitMs`.
+ */
+export async function runResumeSteps(
+	processes: Pick<GuestProcesses, "launch" | "status">,
+	steps: readonly GuestStep[],
+	workspace: string,
+	waitMs: number,
+	log: (line: string) => void,
+	onPid?: (pid: string) => void,
+): Promise<string | undefined> {
+	const deadline = Date.now() + waitMs;
+	const logExit = (code: number) => log(`resume: exited ${code}${code > 128 ? ` (signal ${code - 128})` : ""}`);
+	for (let i = 0; i < steps.length; i++) {
+		const pid = await processes.launch(steps[i]!, workspace);
+		const remaining = Math.max(0, deadline - Date.now());
+		const first = await processes.status(pid, remaining);
+		if (first.output) log(first.output);
+		if (!first.running) {
+			const code = first.exitCode!;
+			if (code !== 0 || i === steps.length - 1) {
+				logExit(code);
+				return undefined;
+			}
+			continue;
+		}
+		log(`resume: continues in the background as ${pid}`);
+		onPid?.(pid);
+		void (async () => {
+			const finish = async (activePid: string): Promise<number> => {
+				for (;;) {
+					const result = await processes.status(activePid, 60000);
+					if (result.output) log(result.output);
+					if (!result.running) return result.exitCode!;
+				}
+			};
+			let code = await finish(pid);
+			for (let j = i + 1; code === 0 && j < steps.length; j++) {
+				const nextPid = await processes.launch(steps[j]!, workspace);
+				onPid?.(nextPid);
+				code = await finish(nextPid);
+			}
+			logExit(code);
+		})().catch((error: unknown) =>
+			log(`resume: no outcome, because ${error instanceof Error ? error.message : String(error)}`),
+		);
+		return pid;
+	}
+	return undefined;
+}
+
+/**
  * How long past its guest deadline the controller waits for a command's end. The guest's worker kills the command at
  * the deadline and writes its end, so only a worker that never writes it, or a guest that stops answering, outlasts it.
  */
@@ -77,7 +131,13 @@ const setupSeconds = 1200;
  * after `limitMs` from before its launch whether or not the guest answers, which fails the boot, so its controller closes
  * the VM and frees its room.
  */
-async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () => Promise<string>, limitMs: number, what: string): Promise<{ exitCode: number | undefined; lastLine: string }> {
+async function runToEnd(
+	processes: Pick<GuestProcesses, "status">,
+	launch: () => Promise<string>,
+	limitMs: number,
+	what: string,
+	budgetMs = limitMs,
+): Promise<{ exitCode: number | undefined; lastLine: string }> {
 	const follow = (async () => {
 		const pid = await launch();
 		let lastLine = "";
@@ -97,7 +157,7 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 	follow.catch(() => {});
 	let timer: NodeJS.Timeout | undefined;
 	const expired = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error(`${what} did not finish within ${limitMs / 1000} s, so the boot failed. Its output so far is above`)), limitMs);
+		timer = setTimeout(() => reject(new Error(`${what} did not finish within ${budgetMs / 1000} s, so the boot failed. Its output so far is above`)), limitMs);
 	});
 	try {
 		return await Promise.race([follow, expired]);
@@ -591,9 +651,10 @@ export class SandboxRuntime {
 			} else {
 				for (const step of setup) {
 					const leftMs = deadline - Date.now();
-					if (leftMs <= 0) throw new Error(`Setup did not finish within ${(setupSeconds * 1000 + commandEndGraceMs) / 1000} s, so the boot failed. Its output so far is above`);
+					const fullBudgetMs = setupSeconds * 1000 + commandEndGraceMs;
+					if (leftMs <= 0) throw new Error(`Setup did not finish within ${fullBudgetMs / 1000} s, so the boot failed. Its output so far is above`);
 					const leftSeconds = Math.max(1, Math.ceil(leftMs / 1000));
-					const stepResult = await runToEnd(processes, () => processes.launch(step, config.workspace, true, leftSeconds), leftMs + commandEndGraceMs, "Setup");
+					const stepResult = await runToEnd(processes, () => processes.launch(step, config.workspace, true, leftSeconds), leftMs + commandEndGraceMs, "Setup", fullBudgetMs);
 					exitCode = stepResult.exitCode;
 					if (exitCode !== 0) break;
 				}
@@ -620,12 +681,10 @@ export class SandboxRuntime {
 		if (resumeSteps.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
 		} else if (resumeSteps.length) {
-			const step: GuestStep = resumeSteps.length === 1
-				? resumeSteps[0]!
-				: chained(resumeSteps.map((s) => (typeof s === "string" ? s : s.script)));
-			const pid = await this.processes!.launch(step, config.workspace);
-			if (await reportResume(this.processes!, pid, 10000, console.log))
-				this.resumePid = pid;
+			const pid = await runResumeSteps(this.processes!, resumeSteps, config.workspace, 10000, console.log, (activePid) => {
+				this.resumePid = activePid;
+			});
+			if (pid !== undefined) this.resumePid = pid;
 		}
 		this.managed = new GuestServices(
 			guest,

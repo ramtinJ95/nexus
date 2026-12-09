@@ -5,6 +5,7 @@ import type { BackendPylon, VmBackend } from "../backends/backend.ts";
 import type { ImageId, LiveHash, NodeName, PylonId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
+import { createClaudeSessionLocks } from "./guest/session-wake.ts";
 import { runJob, type ProbeDeps } from "./run.ts";
 import { tempDir } from "../test-support/kit.ts";
 
@@ -32,6 +33,7 @@ async function deps(t: import("node:test").TestContext, vm: BackendPylon["vm"] |
     node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    sessionLocks: createClaudeSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),
   };

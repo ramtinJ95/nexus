@@ -40,7 +40,7 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHookSpecs, diskSetupSpecs, ownerBundleParts, resumeCommandSpecs, setupRemoved, templateSetupSpecs } from "../pylon-boot.ts";
+import { bootHookSpecs, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
@@ -144,8 +144,8 @@ export function hostNestsKvm(read: (path: string) => string | null = (path) => {
 const checkpointId = z.custom<CheckpointId>(isCheckpointId);
 /**
  * `relaunch` is set before a boot from the instance's own disk and cleared once its sessions are relaunched.
- * `sessions` is what the last pause recorded, which list() reports while the instance is stopped. Every boot drops it,
- * except one that leaves the relaunch for a later spawn: its sessions never came back, so its pause keeps the list.
+ * `sessions` is what the last pause recorded, which list() reports while the instance is stopped. A boot keeps it
+ * alongside `relaunch` until the probe clears the relaunch mark, so a pause before relaunch keeps the last list.
  */
 const sidecarSchema = z.strictObject({
   checkpoint: checkpointId.nullable(), pausing: checkpointId.optional(), relaunch: z.literal(true).optional(), sessions: pausedSessionsSchema.optional(),
@@ -378,7 +378,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return holding(requiredArtifacts(boot), async () => {
       const { source } = boot;
       if (source.kind === "resume") throw new JobFailure("artifact-missing", `checkpoint ${source.checkpoint} of ${boot.pylonId} is not on this node`);
-      const setup = diskSetupSpecs({ ...boot, source });
+      // Keep persisted record.json setup/resume as shell strings for one release so rollbacks to the previous
+      // string-only configSchema can still read every instance created under this release.
+      const setup = diskSetup({ ...boot, source });
       const disk = source.kind === "template" ? await templates.templateDisk(store, source.template, boot.image) : undefined;
       const config: SandboxConfig = {
         version: 1,
@@ -387,7 +389,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         workspace: workspaceDir,
         setup: setup.commands,
         retrySetup: setup.retry,
-        resume: [...resumeCommandSpecs],
+        resume: [...resumeCommands],
         services: {},
       };
       const spec = await bootSpec(boot, live, true);
@@ -725,7 +727,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const remote = sshRemoteOf(repo.url);
       const github = templateGithub(template, inputs, options.secrets);
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
-        config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetupSpecs(inputs), retrySetup: false, resume: [], services: {} },
+        config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
         // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
         boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },

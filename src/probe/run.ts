@@ -71,7 +71,7 @@ export interface ProbeDeps {
   ports: PortLinks;
   initialLaunches?: InitialLaunches;
   /** Per-probe Claude session lock table, shared by job wakes, initial launches and pylon commands. */
-  sessionLocks?: ClaudeSessionLocks;
+  sessionLocks: ClaudeSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
   /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
@@ -103,8 +103,7 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         if (job.relaunch !== false && deps.backend.sessionWake !== undefined) {
           const { log, mark } = deps.backend.sessionWake(job.pylonId);
           if (await mark.pending()) {
-            const locks = deps.sessionLocks ?? createClaudeSessionLocks();
-            await relaunchAfterWake(job.pylonId, deps.backend.guest(job.pylonId), log, locks(job.pylonId));
+            await relaunchAfterWake(job.pylonId, deps.backend.guest(job.pylonId), log, deps.sessionLocks(job.pylonId));
             await mark.clear();
           }
         }

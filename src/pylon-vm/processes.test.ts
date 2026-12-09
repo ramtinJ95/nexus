@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { fakeVm, fileNotFound } from "../test-support/fake-vm.ts";
+import { tempDir } from "../test-support/kit.ts";
 import { GuestProcesses, SupervisorDied } from "./processes.ts";
 
 /** The work's error, or "answered". The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
@@ -237,4 +240,23 @@ test("worker.py compiles under python3 -S and receives structured user, script a
 	assert.equal(call.at(-5), "/home/user/app");
 	assert.equal(call.at(-1), "user");
 	execFileSync("python3", ["-S", "-c", "import ast, sys; ast.parse(sys.argv[1])", workerSource], { encoding: "utf8" });
+});
+
+test("worker.py fails with exitCode 127 and does not run the command when the requested user does not exist", async (t) => {
+	const dir = await tempDir("nexus-worker-unknown-user-", t);
+	let workerSource = "";
+	const files = new Map([["pid", "42"], ["done", exited(0)], ["output", ""]]);
+	const vm = guest(files);
+	vm.fs.writeFile = (async (path: string, data: string | Buffer) => {
+		if (path.endsWith("/worker.py")) workerSource = data.toString("utf8");
+	}) as unknown as VM["fs"]["writeFile"];
+	const processes = new GuestProcesses(vm, new AbortController().signal);
+	await processes.launch({ user: "user", script: "true", cwd: dir }, dir);
+	const workerFile = join(dir, "worker.py");
+	writeFileSync(workerFile, workerSource, "utf8");
+	const marker = join(dir, "ran");
+	execFileSync("python3", ["-S", workerFile, `touch ${marker}`, dir, dir, "false", "5", "no-such-nexus-user-999"], { encoding: "utf8" });
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, "done"), "utf8")), { exitCode: 127, truncated: false });
+	assert.match(readFileSync(join(dir, "output"), "utf8"), /Unknown user: no-such-nexus-user-999/);
+	assert.equal(existsSync(marker), false, "command must not execute when requested user cannot be resolved");
 });

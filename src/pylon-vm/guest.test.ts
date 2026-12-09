@@ -1,7 +1,12 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { VM } from "@earendil-works/gondolin";
 import { fakeVm } from "../test-support/fake-vm.ts";
-import { direct } from "./guest.ts";
+import { tempDir } from "../test-support/kit.ts";
+import { direct, execute } from "./guest.ts";
 
 const sleeping = (cmd: string) => cmd.startsWith("sleep");
 const holdAll = (vm: Parameters<typeof direct>[0], timeoutMs: number) =>
@@ -98,4 +103,24 @@ test("a command that gets a slot late has only what is left of its deadline, and
 	assert.match(String(failure), /got no answer within 10000 ms .*may still have run or may run later, so check what it does before retrying it/, "the wait for a slot and for the answer share one deadline");
 	await Promise.allSettled(held);
 	fake.answer();
+});
+
+test("execute fails with exitCode 127 and does not run the command when the requested guest user does not exist", async (t) => {
+	const dir = await tempDir("nexus-guest-unknown-user-", t);
+	const marker = join(dir, "ran");
+	const { vm } = fakeVm();
+	vm.exec = (async (argv: string[], opts?: { cwd?: string; env?: Record<string, string>; stdout?: NodeJS.WritableStream }) =>
+		await new Promise((resolve, reject) => {
+			execFile(argv[0]!, argv.slice(1), { cwd: opts?.cwd, env: { ...process.env, ...opts?.env } }, (err, stdout, stderr) => {
+				opts?.stdout?.write(stdout);
+				opts?.stdout?.end();
+				const code = err === null ? 0 : typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === "number" ? (err as unknown as { code: number }).code : null;
+				if (code === null) return reject(err);
+				resolve({ exitCode: code, stdout, stderr });
+			});
+		})) as unknown as VM["exec"];
+	const result = await execute(vm, { user: "no-such-nexus-user-999", script: `touch ${marker}`, cwd: dir }, dir, 5000);
+	assert.equal(result.exitCode, 127);
+	assert.match(result.output, /Unknown user: no-such-nexus-user-999/);
+	assert.equal(existsSync(marker), false, "command must not execute when requested user cannot be resolved");
 });
