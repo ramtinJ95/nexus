@@ -843,6 +843,46 @@ test("a lost turn end expires while heartbeats keep a long turn awake", async (t
   assert.equal(registry.threads.events("0", { kinds: ["attention.changed"] }).at(-1)!.payload.attention, null);
 });
 
+test("an ACP worker turn past 30 minutes stays running and working with a recent heartbeat, pauses without one, and ignores heartbeats after it ends", (t) => {
+  let now = 10_000_000;
+  const registry = seedRegistry(testRegistry(t, tempDb(), () => now), { project });
+  const makeAcp = (id: ThreadId, session: string) => {
+    const t = testThread({ id, createdAt: now, lastHumanActivityAt: now, lastAgentActivityAt: 0 });
+    registry.threads.createThread(t, testPylon(t, { node }), { claude: { prompt: "fix it", harness: "antigravity" } });
+    claudeWorkerAt(registry, id, "started", { session });
+    return t;
+  };
+  const withBeat = makeAcp("th-acp-beat" as ThreadId, "s-beat");
+  const withoutBeat = makeAcp("th-acp-nobeat" as ThreadId, "s-nobeat");
+  let sequence = 0;
+  const report = (t: { pylonId: PylonId }, session: string, kind: "session.turn-started" | "session.heartbeat" | "session.turn-ended") =>
+    registry.threads.reportSession(node, { sequence: ++sequence, pylon: t.pylonId, time: now, event: { kind, session, at: now } });
+  const attention = (id: ThreadId) => registry.threads.events("0", { thread: id, kinds: ["attention.changed"] }).at(-1)?.payload.attention ?? null;
+
+  report(withBeat, "s-beat", "session.turn-started");
+  report(withoutBeat, "s-nobeat", "session.turn-started");
+  now += 27 * 60_000;
+  report(withBeat, "s-beat", "session.heartbeat");
+  now += 4 * 60_000;
+  registry.threads.pruneSessions();
+
+  assert.equal(desiredPhase(registry.threads.thread(withBeat.id)!, now), "running");
+  assert.equal(attention(withBeat.id), "working");
+  assert.equal(desiredPhase(registry.threads.thread(withoutBeat.id)!, now), "paused");
+  assert.equal(attention(withoutBeat.id), null);
+
+  now += 6 * 60_000;
+  registry.threads.pruneSessions();
+  assert.equal(desiredPhase(registry.threads.thread(withBeat.id)!, now), "running");
+  assert.equal(attention(withBeat.id), "working");
+
+  report(withBeat, "s-beat", "session.turn-ended");
+  now += 1_000;
+  report(withBeat, "s-beat", "session.heartbeat");
+  assert.equal(attention(withBeat.id), "reply");
+  assert.equal(desiredPhase(registry.threads.thread(withBeat.id)!, now + idlePolicy.agentIdleMs), "paused");
+});
+
 test("session state is capped at sixteen, removed at end and pruned with event retention", async (t) => {
   const path = tempDb();
   let now = 10_000_000;
