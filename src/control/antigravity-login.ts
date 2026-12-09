@@ -14,7 +14,6 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { antigravityRedirect, type AntigravityLogin, type AntigravitySignIn } from "../contract/logins.ts";
 import { serialQueue } from "../util/single-flight.ts";
-import { HttpError } from "./http-error.ts";
 import { parseOAuthErrorCode, pendingOAuthSlot } from "./oauth-flow.ts";
 import { writeAtomic } from "./person-files.ts";
 import { Refusal } from "./refusal.ts";
@@ -205,19 +204,19 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
       let code = pasted.trim();
       if (code.startsWith(antigravityRedirect)) {
         const url = new URL(code);
-        if (url.searchParams.get("state") !== p.data.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the code from the browser that opened the link nexus login antigravity printed last. This sign-in is still pending");
+        if (url.searchParams.get("state") !== p.data.state) throw new Refusal("invalid", "that address belongs to another sign-in, as its state differs from this one's. Paste the code from the browser that opened the link nexus login antigravity printed last. This sign-in is still pending");
         code = url.searchParams.get("code") ?? "";
       }
-      if (!/^[\x21-\x7e]{1,2048}$/.test(code)) throw new HttpError(400, `paste the code the page at ${antigravityRedirect} shows once you sign in. This sign-in is still pending`);
+      if (!/^[\x21-\x7e]{1,2048}$/.test(code)) throw new Refusal("invalid", `paste the code the page at ${antigravityRedirect} shows once you sign in. This sign-in is still pending`);
       return await slot.claim(p, async () => {
         let answer: z.infer<typeof answerSchema>;
         try {
           const client = await readClient(clientFile);
           answer = await callToken(tokenUrl, { client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: p.data.verifier, grant_type: "authorization_code", redirect_uri: antigravityRedirect });
         } catch (err) {
-          throw new HttpError(502, `the Antigravity sign-in was not stored: ${(err as Error).message}. Run nexus login antigravity again`);
+          throw new Refusal("upstream", `the Antigravity sign-in was not stored: ${(err as Error).message}. Run nexus login antigravity again`);
         }
-        if (answer.refresh_token === undefined) throw new HttpError(502, "the Antigravity sign-in was not stored: Google's answer held no refresh token. Run nexus login antigravity again");
+        if (answer.refresh_token === undefined) throw new Refusal("upstream", "the Antigravity sign-in was not stored: Google's answer held no refresh token. Run nexus login antigravity again");
         const held: Held = { state: "signed-in", refreshToken: answer.refresh_token, accessToken: answer.access_token, expiresAt: expiresAt(answer.expires_in) };
         await turns.run(() => write(held));
         return stateOf(held);

@@ -2,9 +2,10 @@
  * Renders a thread's page and a queued thread's page: the conversation, the inspector and the pylon's
  * facts and sessions.
  */
-import { desiredPhase, isOpenStatus } from "../reconcile.ts";
+import { isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
 import { harnesses, harnessIds, harnessNamed, workerNames } from "../../protocol/harnesses.ts";
+import { resolveWorkerHarness } from "../worker-driver.ts";
 import type { ServerDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread, ThreadDetail } from "../../contract/threads.ts";
@@ -13,9 +14,9 @@ import { bootHeldText, freshVm, liveNote, plannerGaveUp, prWatchText, reviewersN
 import type { QueuedThread, Wait } from "../../contract/threads.ts";
 import { tokenCount, type UsageTotals } from "../../contract/usage.ts";
 import { handoffLine } from "../../contract/handoff.ts";
-import { factsData } from "./contract.ts";
+import { factsData, pageUrls } from "./contract.ts";
 import { Html, html, act, dataset, actualBadge, desiredTone, sessionTone, outputLabel, dot, state, icon, menu, threadState, ago, workingFor, type Part, type Tone } from "./view.ts";
-import type { Context, ThreadView } from "./context.ts";
+import type { ThreadContext, ThreadView } from "./context.ts";
 import { prose } from "./markdown.ts";
 import { modelOf, type ShownWorker } from "./items.ts";
 import { runOf, stateBar, composer, type Run } from "./conversation.ts";
@@ -55,7 +56,7 @@ function lookOf(d: ThreadDetail, p: Preview) {
 }
 
 /** `streaming` is a poll from a page whose stream shows the conversation. */
-export function threadPage(c: Context, page: ThreadView, streaming = false): Html {
+export function threadPage(c: ThreadContext, page: ThreadView, streaming = false): Html {
   const { d, row, node, role, agent, worker, usage, view, items, renderedReplyAt, nudged, lands } = page;
   const { thread: t } = d;
   const read = view === null || view instanceof Error ? null : view;
@@ -78,7 +79,7 @@ ${role === "builder" ? html`<nav class="life-bar" id="life" data-live aria-label
 <div class="strip" id="strip" data-live>${strip(d)}</div>
 <div id="facts" data-live hidden>${facts(d, c.owns(t.id))}</div>
 ${life !== null && html`<section class="timeline-view" id="timeline-view" role="tabpanel" aria-label="Timeline" hidden><div class="tl-wrap" id="timeline" data-live>${timeline(c, page, life)}</div></section>`}
-<div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="/threads/${t.id}/stream"`}>${shows === null && convo(t, view, items, model, worker, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
+<div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="${pageUrls.threadStream.href(t.id)}"`}>${shows === null && convo(t, view, items, model, worker, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
 <section class="file-view" id="file-view" role="tabpanel" aria-label="File diff" hidden></section>
 ${t.status !== "deleted" && termView()}
 <div class="dock">
@@ -117,7 +118,7 @@ function threadBar(t: { project: string; title: string }, [label, tone]: readonl
   const shown = actions.filter((a) => a !== false);
   return html`<header class="bar" id="bar" data-live>
 ${menu}
-<div class="crumb"><a class="crumb-p" href="/">${t.project}</a><span class="sep" aria-hidden="true">/</span><h1>${t.title}</h1>${tag}</div>
+<div class="crumb"><a class="crumb-p" href="${pageUrls.home.href()}">${t.project}</a><span class="sep" aria-hidden="true">/</span><h1>${t.title}</h1>${tag}</div>
 <span class="chip chip-${tone}">${dot(tone)}<span class="chip-label">${label}</span></span>
 ${shown.length > 0 && html`<div class="bar-actions" id="thread-actions">${shown}</div><button type="button" class="icon-btn more" data-open="actions" aria-label="Thread actions" aria-controls="thread-actions">⋯</button>`}
 </header>`;
@@ -148,7 +149,7 @@ function archiveLoses(d: ThreadDetail, run: Run): string | null {
  * A thread that has not started: what it waits for, what it will start with, and the actions a queued thread has. It
  * has no conversation or pylon, so it has no inspector and counts no visit.
  */
-export function queuedPage(c: Context, q: QueuedThread): Html {
+export function queuedPage(c: ThreadContext, q: QueuedThread): Html {
   const { cpus, memoryGiB, diskGiB } = q.resources;
   return layout(c, {
     title: q.title,
@@ -160,14 +161,14 @@ export function queuedPage(c: Context, q: QueuedThread): Html {
 <nav class="life-bar" id="life" data-live aria-label="Stages">${lifeTrack(lifeOfThread(c, q.id), false)}</nav>
 <div class="scroll"><div class="page queued" id="queued" data-live>
 <section aria-labelledby="waits-h"><h2 id="waits-h">Starts once these threads' pull requests merge</h2>
-<ul class="list">${q.waits.map((w) => html`<li>${state(w.state, waitTone[w.state])} <a class="link" href="/threads/${w.thread}">${c.title(w.thread)}</a>: ${w.why}</li>`)}</ul>
+<ul class="list">${q.waits.map((w) => html`<li>${state(w.state, waitTone[w.state])} <a class="link" href="${pageUrls.thread.href(w.thread)}">${c.title(w.thread)}</a>: ${w.why}</li>`)}</ul>
 ${q.status === "queued" && q.blocked && html`<p class="dim">A blocked thread stays queued. Start it now, or cancel it.</p>`}
 ${q.startNow !== null && html`<p class="dim">Start now was asked ${ago(q.startNow.at, c.now)}, so it starts without waiting once it can.</p>`}
 </section>
 <section aria-labelledby="start-h"><h2 id="start-h">What it starts with</h2>
 <dl class="kv">
 <dt>${q.worker === "worker" ? "Prompt" : "Message"}</dt><dd>${q.prompt === null ? html`<span class="dim">none</span>` : prose(q.prompt)}</dd>
-<dt>Worker</dt><dd>${q.worker === "worker" ? `${workerNames("claude-code").label} · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
+<dt>Worker</dt><dd>${q.worker === "worker" ? `${workerNames(resolveWorkerHarness(q.harness ?? undefined), c.harnesses).label} · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
 <dt>Node</dt><dd>${q.node}</dd>
 <dt>Size</dt><dd>${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk</dd>
 ${q.branch !== null && html`<dt>Branch</dt><dd><code>${q.branch}</code></dd>`}
@@ -211,7 +212,7 @@ const panes = [["changes", "Changes", "changes"], ["previews", "Previews", "glob
  * The inspector's tabs are radios, so the one picked stays picked while the regions under it are swapped, and
  * shows its pane without a script. The Changes pane is filled by client.js, so it is outside every live region.
  */
-function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
+function inspector(c: ThreadContext, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
   // The Previews tab counts what its pane lists: the previews and the ports without one.
   const listed = d.previews.length + (d.ports?.filter((l) => l.preview === null).length ?? 0);
   return html`<aside class="inspect" aria-label="Thread details">
@@ -227,11 +228,10 @@ function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTo
 </aside>`;
 }
 
-function inspectorPanes(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
+function inspectorPanes(c: ThreadContext, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
   const { now } = c;
-  const { thread: t, pylon } = d;
+  const { thread: t, pylon, desired } = d;
   const count = (n: number) => html`<span class="count">${n}</span>`;
-  const desired = desiredPhase(t, now);
   const outputs = outputsOf(d);
   // A port with a preview is listed under Previews. Ports lists the rest, which are published only when someone publishes one.
   const unpublished = d.ports?.filter((l) => l.preview === null) ?? null;
@@ -280,7 +280,7 @@ ${pylon.notAnswering !== undefined && html`<p class="error">The guest has not an
 <section aria-labelledby="outputs-h"><h2 id="outputs-h">Outputs ${count(outputs.length + d.pullRequests.length)}</h2>
 ${!d.prWatch.enabled ? html`<p class="empty">${prWatchText(d.prWatch)}.</p>` : html`<p>${prWatchText(d.prWatch)}${d.prWatch.error && html` — ${d.prWatch.error}`}</p>`}
 ${d.pullRequests.map((pr) => html`<p><a href="${pr.url}" target="_blank" rel="noreferrer">PR #${pr.number}: ${pr.title}</a> — ${pr.state}, checks ${pr.checks}, review ${pr.review}</p>`)}
-${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="/threads/${d.review.reviewer}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && holdsList(d.review.phase.holds)}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
+${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="${pageUrls.thread.href(d.review.reviewer)}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && holdsList(d.review.phase.holds)}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
 ${outputs.length === 0 ? html`<p class="empty">No other outputs yet.</p>` : html`<ul class="list outs">${outputs.map((o) => html`<li><span class="o-kind">${outputLabel[o.kind]}</span><code>${o.ref}</code></li>`)}</ul>`}
 </section>
 ${d.worker === undefined || worker === null ? "" : html`<section><h2>${worker.short} worker</h2><p>${d.worker.state} · ${d.worker.model ?? "unknown"}</p>${d.worker.handoff === undefined ? "" : html`<p>Handoff: ${handoffLine(d.worker.handoff, d.worker.state === "seeding")}</p>`}${d.worker.message === undefined ? "" : html`<pre>${d.worker.message}</pre>`}</section>`}
@@ -291,7 +291,7 @@ ${d.sessions.length === 0 ? html`<p class="empty">No sessions.</p>` : html`<ul c
   : state("failed", "bad")}${s.terminal !== null && html`<code class="dim addr">${s.terminal}</code>`}
 ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSessionId}">session ${s.harnessSessionId}</code>`}
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
-${t.status === "active" && sessionActions(t.id, s, s.harness === "claude-code" && d.worker?.session != null && s.harnessSessionId === d.worker.session)}
+${t.status === "active" && sessionActions(t.id, s, d.worker?.session != null && s.harness === d.worker.harness && s.harnessSessionId === d.worker.session)}
 </li>`)}</ul>`}
 ${t.status === "active" && html`<div class="s-new">${newSessions.filter((harness) => !c.shared || harnesses[harness].shared).map((harness) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${harnesses[harness].menu.text}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}

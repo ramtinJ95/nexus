@@ -110,15 +110,17 @@ const composed = await composeControlPlane({
   dotfiles: { repo: dotfilesRepo, ref: dotfilesRef },
 });
 const api = await composed.startApi({
-  host: "127.0.0.1",
-  port: 0,
-  whois: async () => ({ id: laptop, user: null, tags: [] }),
-  allowed: new Set([laptop]),
-  hostnames: new Set(["127.0.0.1"]),
-  deployment: { self: nodeId, deployers: new Set(), keys: {} },
-  health: () => null,
-  loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
-  previewPorts: { first: 10200, last: 10299 },
+  listen: { host: "127.0.0.1", port: 0, hostnames: new Set(["127.0.0.1"]) },
+  auth: {
+    whois: async () => ({ id: laptop, user: null, tags: [] }),
+    allowed: new Set([laptop]),
+    deployment: { self: nodeId, deployers: new Set(), keys: {} },
+  },
+  services: {
+    health: () => null,
+    loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
+    previewPorts: { first: 10200, last: 10299 },
+  },
 });
 const url = `http://127.0.0.1:${api.port}`;
 const endpoint: Endpoint = { url: new URL(url), socks: null, idleMs: apiIdleMs };

@@ -1,9 +1,9 @@
 import type { ProjectId } from "../../foundation/ids.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
-import { defaultClaudeModel } from "../../protocol/models.ts";
-import { defaultRoles, familyIn, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
+import { defaultRoles, familyIn, layered, resolveRoles, type ResolvedSeat, type Role, type Runnable } from "../../protocol/roles.ts";
+import { workerDriverFor } from "../worker-driver.ts";
 import { configRoutes as routes, type ConfigPin, type ConfigSeat, type HarnessView } from "../../contract/config.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
@@ -11,7 +11,15 @@ import { anyAllowed } from "./access.ts";
 /** What the view reads of control.json beyond the registry: the pins image builds merge, the Nexus agent's model, and the harnesses it adds. */
 export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string; harnesses: HarnessDefinitions }
 
-export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEntry[] {
+/** Every runnable agent for `GET /v1/config`'s role resolution: the Nexus agent and every worker harness in `facts`. */
+export function configRunnable(facts: Pick<ConfigFacts, "harnessModel" | "harnesses">): Runnable {
+  const known = withBuiltIns(facts.harnesses);
+  const workers = Object.fromEntries(Object.entries(known).flatMap(([id, definition]) =>
+    definition.worker === undefined ? [] : [[id, { model: workerDriverFor(id, known).defaultModel ?? undefined }] as const]));
+  return { ...workers, nexus: { model: facts.harnessModel } } as Runnable;
+}
+
+export function configRoutes(kit: Pick<ApiKit, "registry" | "shared">, facts: ConfigFacts): readonly RouteEntry[] {
   const { registry } = kit;
   const { release, overrides } = facts.pins;
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
@@ -27,11 +35,10 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
     on(routes.show, anyAllowed, (_, r) => {
       const id = r.query.get("project");
       const project = id === null ? undefined : registry.projects.project(id as ProjectId);
-      if (id !== null && project === undefined) throw new HttpError(404, `no project ${id}`);
+      if (id !== null && project === undefined) throw new Refusal("missing", `no project ${id}`);
       const roles = defaultRoles(kit.shared);
       const layers = [registry.roles, project?.roles];
-      const added = Object.fromEntries(Object.keys(facts.harnesses).map((id) => [id, { model: undefined }]));
-      const resolved = resolveRoles(roles, { ...added, nexus: { model: facts.harnessModel }, "claude-code": { model: defaultClaudeModel } }, undefined, layers, familyIn(withBuiltIns(facts.harnesses)));
+      const resolved = resolveRoles(roles, configRunnable(facts), undefined, layers, familyIn(withBuiltIns(facts.harnesses)));
       const table = layered(roles, layers);
       const rule = "rule" in table.reviewer ? "other-family" as const : null;
       const seat = (role: Role, resolvedSeat: ResolvedSeat | null): ConfigSeat => {

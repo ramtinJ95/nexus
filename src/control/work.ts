@@ -21,27 +21,43 @@ interface Work {
   stage(id: ThreadId): { phase: ItemPhase };
 }
 
+function selectNeeds(w: Work) {
+  // Open threads' cards before archives', so the sort keeps that order between cards of the same age.
+  const threads = Map.groupBy(w.threads, (t) => t.status === "archived");
+  const cardGroups = [...threads.get(false) ?? [], ...threads.get(true) ?? []]
+    .map((thread) => ({ thread, needs: personNeeds(w.registry, thread, w.now) }))
+    .filter(({ needs }) => needs.length > 0);
+  const carded = new Set(cardGroups.map(({ thread }) => thread.id));
+  const holds = (id: ThreadId) => w.stage(id).phase.kind === "held";
+  return {
+    cardGroups,
+    heldItems: w.items.filter((item) => item.phase.kind === "held"),
+    heldQueued: w.registry.projects.projects().flatMap((p) => w.queuedIn(p.id)).filter((q) => holds(q.id)),
+    heldThreads: w.threads.filter((t) => isOpenStatus(t.status) && !carded.has(t.id) && holds(t.id)),
+  };
+}
+
 /**
  * What waits on the person in the threads, oldest first, so each card keeps its place while the person works down the
  * list and the one that has waited longest is first. Each need of a thread gets its card. After
  * the cards, oldest first too, comes the work its pipeline phase holds for the person that no card acts on.
  */
 export function needsOf(w: Work, detail: (thread: Thread) => ServerDetail): InboxNeed[] {
-  const cardsOf = (t: Thread): ThreadNeed[] => {
-    const needs = personNeeds(w.registry, t, w.now);
-    if (needs.length === 0) return [];
-    const d = detail(t);
+  const { cardGroups, heldItems, heldQueued, heldThreads } = selectNeeds(w);
+  const cards: ThreadNeed[] = cardGroups.flatMap(({ thread, needs }) => {
+    const d = detail(thread);
     return needs.map((n) => ({ ...n, d }));
-  };
-  // Open threads' cards before archives', so the sort keeps that order between cards of the same age.
-  const threads = Map.groupBy(w.threads, (t) => t.status === "archived");
-  const cards = [...(threads.get(false) ?? []).flatMap(cardsOf), ...(threads.get(true) ?? []).flatMap(cardsOf)].sort((a, b) => a.since - b.since);
-  const carded = new Set(cards.map((n) => n.d.thread.id));
-  const holds = (id: ThreadId) => w.stage(id).phase.kind === "held";
-  const held = [
-    ...w.items.filter((item) => item.phase.kind === "held").map((item): InboxNeed => ({ kind: "held", work: { kind: "item", item }, since: item.addedAt })),
-    ...w.registry.projects.projects().flatMap((p) => w.queuedIn(p.id)).filter((q) => holds(q.id)).map((q): InboxNeed => ({ kind: "held", work: { kind: "queued", q }, since: q.createdAt })),
-    ...w.threads.filter((t) => isOpenStatus(t.status) && !carded.has(t.id) && holds(t.id)).map((thread): InboxNeed => ({ kind: "held", work: { kind: "thread", thread, d: detail(thread) }, since: Math.max(thread.createdAt, thread.lastAgentActivityAt) })),
+  }).sort((a, b) => a.since - b.since);
+  const held: InboxNeed[] = [
+    ...heldItems.map((item): InboxNeed => ({ kind: "held", work: { kind: "item", item }, since: item.addedAt })),
+    ...heldQueued.map((q): InboxNeed => ({ kind: "held", work: { kind: "queued", q }, since: q.createdAt })),
+    ...heldThreads.map((thread): InboxNeed => ({ kind: "held", work: { kind: "thread", thread, d: detail(thread) }, since: Math.max(thread.createdAt, thread.lastAgentActivityAt) })),
   ].sort((a, b) => a.since - b.since);
   return [...cards, ...held];
+}
+
+/** How many items wait on the person, counted without building full thread details (for the sidebar badge). */
+export function needsCount(w: Work): number {
+  const { cardGroups, heldItems, heldQueued, heldThreads } = selectNeeds(w);
+  return cardGroups.reduce((sum, { needs }) => sum + needs.length, 0) + heldItems.length + heldQueued.length + heldThreads.length;
 }

@@ -2,7 +2,8 @@ import type { ThreadId } from "../../foundation/ids.ts";
 import { periods, type Period } from "../usage.ts";
 import { breakdownLook, breakdowns, tokenColumns, tokenCount, type UsageBackfill, type UsageTotals } from "../../contract/usage.ts";
 import { Html, html, localAt, menu, type Part } from "./view.ts";
-import type { Context, UsageView } from "./context.ts";
+import type { ShellContext, UsageView } from "./context.ts";
+import { pageUrls } from "./contract.ts";
 import { layout } from "./shell.ts";
 
 /** A phone hides the wide columns of a usage table. */
@@ -18,9 +19,9 @@ function usageTable(id: string, keyHead: string, rows: readonly (UsageTotals & {
 </table>`;
 }
 
-function backfillNote(c: Context, b: UsageBackfill): Html {
+function backfillNote(c: ShellContext, b: UsageBackfill): Html {
   const run = b.state === "never" ? null : b;
-  const thread = (id: ThreadId) => html`<a class="link" href="/threads/${id}">${c.thread(id)?.title ?? id}</a>`;
+  const thread = (id: ThreadId) => html`<a class="link" href="${pageUrls.thread.href(id)}">${c.thread(id)?.title ?? id}</a>`;
   const recovered = run === null ? "" : `${exact(run.recovered.calls)} calls and ${tokenCount(run.recovered.tokens)} tokens recovered`;
   const read = run === null ? "" : `${run.read} of ${run.of} threads read`;
   const doing = run?.current == null ? run?.waiting == null ? "" : html` It waits: ${run.waiting}.`
@@ -38,8 +39,8 @@ ${run !== null && run.skipped.length > 0 && html`<table class="ov" id="usage-bac
 }
 
 /** The tokens every agent spent in the period, in all and by each breakdown, as `GET /v1/usage` reports them. */
-export function usagePage(c: Context, { period, project, report }: UsageView): Html {
-  const href = (p: Period, of: string | null) => `/usage?period=${p}${of === null ? "" : `&project=${encodeURIComponent(of)}`}`;
+export function usagePage(c: ShellContext, { period, project, report }: UsageView): Html {
+  const href = (p: Period, of: string | null) => pageUrls.usage.href({ period: p, project: of });
   const seg = (label: string, to: string, current: boolean) => html`<a class="seg-tab" href="${to}"${current && html` aria-current="page"`}>${label}</a>`;
   return layout(c, {
     title: "Usage",

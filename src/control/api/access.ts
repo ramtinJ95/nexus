@@ -7,7 +7,6 @@ import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { QueuedRecord } from "../queue-store.ts";
 import type { Registry } from "../registry.ts";
 import type { Thread, ThreadStatus } from "../../contract/threads.ts";
-import { HttpError } from "../http-error.ts";
 import { answerRefusal, type AnswerRefusal } from "../questions.ts";
 import type { Question } from "../../contract/reviews.ts";
 import { bearerDigestMatches } from "../../protocol/deploy.ts";
@@ -132,14 +131,14 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
     if (found !== undefined) return { thread: found };
     const queued = registry.queue.queuedThread(id as ThreadId);
     if (queued !== undefined && queued.status !== "started") return { queued };
-    throw new HttpError(404, `no thread ${id}`);
+    throw new Refusal("missing", `no thread ${id}`);
   }
 
   function thread(id: string, need: Need = {}): Thread {
     const found = lookup(id);
     if ("thread" in found) return guard(found.thread, need);
     const { status } = found.queued;
-    throw new HttpError(409, status === "queued" ? `thread ${id} is queued, so it has no pylon or conversation yet` : `thread ${id} was ${status === "archived" ? "cancelled" : "deleted"} while queued, so it has no pylon or conversation`, "queued");
+    throw new Refusal("conflict", status === "queued" ? `thread ${id} is queued, so it has no pylon or conversation yet` : `thread ${id} was ${status === "archived" ? "cancelled" : "deleted"} while queued, so it has no pylon or conversation`, "queued");
   }
 
   function threadRefusal(t: Thread, need: Need): string | null {
@@ -151,7 +150,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
 
   function guard(t: Thread, need: Need): Thread {
     const refused = threadRefusal(t, need);
-    if (refused !== null) throw new HttpError(409, refused);
+    if (refused !== null) throw new Refusal("conflict", refused);
     return t;
   }
 

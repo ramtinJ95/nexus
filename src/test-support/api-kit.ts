@@ -12,7 +12,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
-import type { ApiOptions } from "../control/api/server.ts";
+import type { ApiAuthOptions, ApiFeatureOptions, ApiListenOptions, ApiServicesOptions } from "../control/api/server.ts";
 import { composeControlPlane, type ComposedApiOptions } from "../control/compose.ts";
 import { loginStore } from "../control/logins.ts";
 import { setupStore } from "../control/setups.ts";
@@ -88,7 +88,7 @@ export const claudeSession = "11111111-2222-4333-8444-555555555501";
 export const fixture = (await readFile(new URL("../fixtures/claude-transcript.jsonl", import.meta.url), "utf8")).split("\n").filter((line) => line !== "").map((line) => `${line}\n`);
 
 /** Every API option but the services the kit builds, which a test asks for by flag or factory. */
-export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features" | "log" | "dotfiles"> & Partial<Pick<Features, "reviews" | "cleanup" | "doctor">> & {
+export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOptions>, "deployment"> & Omit<Partial<ApiServicesOptions>, "log" | "dotfiles"> & Partial<Pick<ApiFeatureOptions, "prWatchEnabled" | "config">> & Partial<Pick<Features, "reviews" | "cleanup" | "doctor">> & {
   /** null leaves deployments off. */
   deployment?: DeploymentOptions | null;
   /** The seats a start reads, the install's default ones without it. */
@@ -190,7 +190,11 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
-    registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes, ...apiOverrides
+    registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
+    host, port: _port, hostnames, https, streamStallMs, attachTiming, closeWaitMs, callerTtlMs,
+    whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
+    previewPorts, health: healthOverride, loop, woken: wokenOverride, harnessDefinitions,
+    prWatchEnabled, config,
   } = apiOptions;
   const composed = await composeControlPlane({
     registry,
@@ -219,32 +223,50 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const pins = await releasePins();
   /** The options of an API on `port`, so a restart serves the same registry and services. */
   const optionsAt = (port: number): ComposedApiOptions => ({
-    host: "127.0.0.1", port,
-    // Every loopback caller is whoever the test says. Tests never ask tailscaled.
-    whois: async () => {
-      requests++;
-      asked();
-      await admitted;
-      return caller === null ? null : callerOf(caller);
+    listen: {
+      host: host ?? "127.0.0.1",
+      port,
+      hostnames: hostnames ?? new Set(["127.0.0.1"]),
+      ...https === undefined ? {} : { https },
+      ...streamStallMs === undefined ? {} : { streamStallMs },
+      ...attachTiming === undefined ? {} : { attachTiming },
+      ...closeWaitMs === undefined ? {} : { closeWaitMs },
+      // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
+      // request unless a test keeps its answers, and `requests` counts each.
+      callerTtlMs: callerTtlMs ?? 0,
     },
-    // infra-testbench is allowed as a node in control.json's callers would be, so a test can show the API still tells it from a person.
-    allowed: new Set([laptop, phone, alice, bob, "nFIREBAT" as TailnetNodeId, "nTESTBENCH" as TailnetNodeId]),
-    joins: { configured: new Set(["nFIREBAT", "nBENCH"] as TailnetNodeId[]), whois: async () => caller === null ? null : { ...callerOf(caller), host: hosts.get(caller) ?? "unnamed.tail.ts.net" }, joined: (n) => { joined.push(n); } },
-    // The control plane runs on rj-firebat and deploys nothing unless a test says so.
-    ...(deployment === null ? {} : { deployment: deployment ?? { self: "nFIREBAT" as TailnetNodeId, deployers: new Set(), keys: {} } }),
-    features: { reviews, cleanup, doctor, images: images ?? null, usageBackfill: backfill ?? null },
-    health: () => null,
-    config: { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
-    loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
-    hostnames: new Set(["127.0.0.1"]),
-    previewPorts: { first: 10200, last: 10299 },
-    // GitHub's account for a token, as GET /user names it, without asking GitHub.
-    githubIdentity: async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` }),
-    // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
-    // request unless a test keeps its answers, and `requests` counts each.
-    callerTtlMs: 0,
-    ...apiProbes === undefined ? {} : { probes: apiProbes },
-    ...apiOverrides,
+    auth: {
+      // Every loopback caller is whoever the test says. Tests never ask tailscaled.
+      whois: whois ?? (async () => {
+        requests++;
+        asked();
+        await admitted;
+        return caller === null ? null : callerOf(caller);
+      }),
+      // infra-testbench is allowed as a node in control.json's callers would be, so a test can show the API still tells it from a person.
+      allowed: allowed ?? new Set([laptop, phone, alice, bob, "nFIREBAT" as TailnetNodeId, "nTESTBENCH" as TailnetNodeId]),
+      joins: joins ?? { configured: new Set(["nFIREBAT", "nBENCH"] as TailnetNodeId[]), whois: async () => caller === null ? null : { ...callerOf(caller), host: hosts.get(caller) ?? "unnamed.tail.ts.net" }, joined: (n) => { joined.push(n); } },
+      // The control plane runs on rj-firebat and deploys nothing unless a test says so.
+      ...(deployment === null ? {} : { deployment: deployment ?? { self: "nFIREBAT" as TailnetNodeId, deployers: new Set(), keys: {} } }),
+      // GitHub's account for a token, as GET /user names it, without asking GitHub.
+      githubIdentity: githubIdentity ?? (async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` })),
+      ...chatgpt === undefined ? {} : { chatgpt },
+      ...antigravity === undefined ? {} : { antigravity },
+      ...githubLogins === undefined ? {} : { githubLogins },
+    },
+    services: {
+      health: healthOverride ?? (() => null),
+      loop: loop ?? (() => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 })),
+      previewPorts: previewPorts ?? { first: 10200, last: 10299 },
+      ...wokenOverride === undefined ? {} : { woken: wokenOverride },
+      ...harnessDefinitions === undefined ? {} : { harnessDefinitions },
+      ...apiProbes === undefined ? {} : { probes: apiProbes },
+    },
+    features: {
+      reviews, cleanup, doctor, images: images ?? null, usageBackfill: backfill ?? null,
+      ...prWatchEnabled === undefined ? {} : { prWatchEnabled },
+      config: config ?? { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
+    },
   });
   let api = await composed.startApi(optionsAt(0));
   t.after(async () => {

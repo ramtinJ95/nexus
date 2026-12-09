@@ -6,7 +6,7 @@ import { anyAllowed } from "./access.ts";
 import { doctorRoutes as routes } from "../../contract/reports.ts";
 import { checksSeenSchema } from "../../contract/reports-parse.ts";
 
-export function doctorRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null }): readonly RouteEntry[] {
+export function doctorRoutes(kit: Pick<ApiKit, "registry">, options: { features: Features; health(): DoctorReport | null }): readonly RouteEntry[] {
   const { registry } = kit;
   return [
     on(routes.doctor, anyAllowed, async () => {

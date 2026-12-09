@@ -38,15 +38,16 @@ export interface OwnerLoginWiring {
 }
 
 /** The API options supplied by the caller beyond the services `composeControlPlane` wires itself. */
-export type ComposedApiOptions = Omit<
-  ApiOptions,
-  "registry" | "people" | "logins" | "setups" | "harness" | "claude" | "startThread" | "wake" | "probes" | "gate" | "dotfiles" | "nexusAgentOff" | "log" | "features"
-> & {
+export interface ComposedApiOptions {
+  listen: ApiOptions["listen"];
+  auth: Omit<ApiOptions["auth"], "people" | "logins" | "setups">;
+  services: Pick<ApiOptions["services"], "previewPorts" | "health" | "loop" | "woken" | "harnessDefinitions"> & {
+    /** Overrides the composed probe map for API routes when a test supplies a custom map. */
+    probes?: ApiOptions["services"]["probes"];
+  };
   /** Extra features beyond `queue`, `pipeline`, and `planning`, which come from `threadServices`. */
-  features?: Partial<Omit<Features, "queue" | "pipeline" | "planning">>;
-  /** Overrides the composed probe map for API routes when a test supplies a custom map. */
-  probes?: ApiOptions["probes"];
-};
+  features?: Partial<Omit<ApiOptions["features"], "queue" | "pipeline" | "planning">>;
+}
 
 export interface ComposeBaseOptions {
   registry: Registry;
@@ -154,24 +155,32 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
   const harnessDefinitions = harnesses === undefined ? undefined : withBuiltIns(harnesses);
 
   const startComposedApi = (apiOptions: ComposedApiOptions): Promise<Api> => {
-    const { features, probes: apiProbes, harnessDefinitions: overrideDefinitions, ...rest } = apiOptions;
+    const { listen, auth, services, features } = apiOptions;
+    const { probes: apiProbes, harnessDefinitions: overrideDefinitions, ...serviceRest } = services;
     return startApi({
-      dotfiles,
-      nexusAgentOff,
-      registry,
-      people,
-      logins,
-      setups,
-      harness,
-      claude,
-      startThread: threads.api.startThread,
-      wake,
-      probes: apiProbes ?? probes,
-      gate,
-      log,
-      ...overrideDefinitions !== undefined
-        ? { harnessDefinitions: overrideDefinitions }
-        : harnessDefinitions === undefined ? {} : { harnessDefinitions },
+      listen,
+      auth: {
+        ...auth,
+        people,
+        logins,
+        setups,
+      },
+      services: {
+        dotfiles,
+        nexusAgentOff,
+        registry,
+        harness,
+        claude,
+        startThread: threads.api.startThread,
+        wake,
+        probes: apiProbes ?? probes,
+        gate,
+        log,
+        ...serviceRest,
+        ...overrideDefinitions !== undefined
+          ? { harnessDefinitions: overrideDefinitions }
+          : harnessDefinitions === undefined ? {} : { harnessDefinitions },
+      },
       features: {
         ...noFeatures,
         ...features,
@@ -179,7 +188,6 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
         pipeline: threads.api.pipeline,
         planning: threads.api.planning,
       },
-      ...rest,
     });
   };
 

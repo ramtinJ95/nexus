@@ -4,12 +4,13 @@
  * requests, each review round with its findings, its landing and deploy, and its archive.
  */
 import { isOpen } from "../questions.ts";
-import { isOpenStatus, keptPastHold } from "../reconcile.ts";
+import { isOpenStatus } from "../reconcile.ts";
 import { blocks, findingsOf, reviewerApproved } from "../review-model.ts";
 import type { Review, Round, Verdict } from "../../contract/reviews.ts";
 import { diskGoes, keptPast, limitText, needKind, needLabels, plannerGaveUp, reviewersNote, reviewLine } from "../wording.ts";
 import { Html, html, ago, short, since, dot, icon, type Part, type Tone } from "./view.ts";
-import type { Context, ThreadView } from "./context.ts";
+import type { ThreadContext, ThreadView } from "./context.ts";
+import { pageUrls, peekHref } from "./contract.ts";
 import { prose } from "./markdown.ts";
 import { promptLabel, type Item } from "./items.ts";
 import { landingTrack, stageLabel, stepStates, type Life, type StepState } from "./lifecycle.ts";
@@ -81,7 +82,7 @@ ${findings.length > 0 && html`<ul class="tl-findings">${findings.map((f) => {
 }
 
 /** The landing's own steps, as the landing card in the dock shows them, without its actions. */
-function landingView(c: Context, r: Review): Html | false {
+function landingView(c: ThreadContext, r: Review): Html | false {
   const track = landingTrack(r, c.deploys(r));
   return track !== null && html`<ol class="land-steps">${track.steps.map(({ label, state }) => html`<li class="land-step land-${state}">${label}</li>`)}</ol>`;
 }
@@ -93,7 +94,7 @@ function briefOf({ agent, items, item }: ThreadView, turns: readonly Turn[]): { 
   return { text, item: item?.id ?? null };
 }
 
-export function timeline(c: Context, page: ThreadView, life: Life): Html {
+export function timeline(c: ThreadContext, page: ThreadView, life: Life): Html {
   const { d, agent, worker, queuedAfter } = page;
   const t = d.thread;
   const states = stepStates(life);
@@ -108,9 +109,9 @@ export function timeline(c: Context, page: ThreadView, life: Life): Html {
 
   const body: Record<Step, Part> = {
     planned: html`${brief.text === null ? html`<p class="empty">It started without a brief.</p>` : html`<div class="tl-brief">${prose(brief.text)}</div>`}
-<p class="tl-meta">${brief.item !== null && html`Item <a class="link" href="/?peek=${brief.item}"><code>${brief.item}</code></a> on the pipeline · `}Started by ${c.shared && roleOf(t.startedBy) === "builder" ? t.owner : t.startedBy} · ${worker !== null ? `${worker.label}${worker.model !== null ? `, ${worker.model}` : ""}` : agent.kind === "harness" ? "Nexus agent" : "no agent"}${d.planning && " · planning thread"}</p>
+<p class="tl-meta">${brief.item !== null && html`Item <a class="link" href="${peekHref(brief.item)}"><code>${brief.item}</code></a> on the pipeline · `}Started by ${c.shared && roleOf(t.startedBy) === "builder" ? t.owner : t.startedBy} · ${worker !== null ? `${worker.label}${worker.model !== null ? `, ${worker.model}` : ""}` : agent.kind === "harness" ? "Nexus agent" : "no agent"}${d.planning && " · planning thread"}</p>
 ${heldAt("planned")}`,
-    queued: html`<p class="tl-meta">${queuedAfter === null ? "Started at once, with nothing ahead of it in the queue." : html`Queued after ${queuedAfter.length === 0 ? "nothing" : queuedAfter.map((id, i) => html`${i > 0 && ", "}<a class="link" href="/threads/${id}">${c.thread(id)?.title ?? id}</a>`)}.`} Its pylon runs on <a class="link" href="/nodes/${encodeURIComponent(d.pylon.node)}">${d.pylon.node}</a> with ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk.</p>${heldAt("queued")}`,
+    queued: html`<p class="tl-meta">${queuedAfter === null ? "Started at once, with nothing ahead of it in the queue." : html`Queued after ${queuedAfter.length === 0 ? "nothing" : queuedAfter.map((id, i) => html`${i > 0 && ", "}<a class="link" href="${pageUrls.thread.href(id)}">${c.thread(id)?.title ?? id}</a>`)}.`} Its pylon runs on <a class="link" href="${pageUrls.node.href(d.pylon.node)}">${d.pylon.node}</a> with ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk.</p>${heldAt("queued")}`,
     building: html`${turnsList(turns, c.now)}
 ${t.working && html`<p class="tl-event tl-work">${dot("work")}<span>Its agent is working${t.workingSince !== undefined && html` for ${since(t.workingSince, c.now)}`}.</span></p>`}
 ${t.usageLimit !== undefined && html`<p class="tl-event tl-bad">${dot("bad")}<span>It ${limitText(t, c.now)}, ${ago(t.usageLimit.stoppedAt, c.now)}.</span></p>`}
@@ -121,7 +122,7 @@ ${outputs.length > 0 && html`<p class="tl-meta">${outputs.map((o, i) => html`${i
 <p class="tl-go"><button type="button" class="btn btn-xs" data-tab-go="convo">${icon("chat")}Open the conversation</button></p>
 ${heldAt("building")}`,
     review: html`${d.pullRequests.length === 0 && r === null ? html`<p class="empty">No pull request yet.</p>` : html`<ul class="tl-prs">${d.pullRequests.map((pr) => html`<li><a class="link" href="${pr.url}" target="_blank" rel="noreferrer">#${pr.number} ${pr.title} ↗</a> <span class="tag">${pr.state}</span> <span class="dim">checks ${pr.checks}${pr.review !== "" && ` · ${pr.review}`}</span></li>`)}</ul>`}
-${r !== null && html`<p class="tl-meta">Nexus ${reviewLine(r).lead}<a class="link" href="/threads/${r.reviewer}">${r.reviewer}</a>${reviewLine(r).tail}</p>
+${r !== null && html`<p class="tl-meta">Nexus ${reviewLine(r).lead}<a class="link" href="${pageUrls.thread.href(r.reviewer)}">${r.reviewer}</a>${reviewLine(r).tail}</p>
 ${reviewersNote(r) !== null && html`<p class="tl-meta">${reviewersNote(r)}</p>`}
 ${r.rounds.length > 0 && html`<ol class="tl-rounds">${r.rounds.map((round, i) => roundView(r, round, i, i === r.rounds.length - 1))}</ol>`}`}
 ${heldAt("review")}`,
@@ -138,8 +139,7 @@ ${heldAt("landing")}`,
   };
   const label: Record<Step, string> = { planned: "Brief", queued: "Queued", building: "Building", review: "Pull request and review", landing: "Landing", deployed: "Deployed" };
   const closed = !isOpenStatus(t.status);
-  // A pylon its node does not list has no disk left to keep.
-  const kept = d.pylon.actualState === "absent" ? null : keptPastHold(t, c.now);
+  const kept = d.keptPastHold ?? null;
   return html`<ol class="tl">${steps.map((s) => step(s, label[s], states[s], when[s], body[s]))}
 ${closed && step("archived", t.status === "archived" ? "Archived" : "Deleted", "done", t.archivedAt === undefined ? null : ago(t.archivedAt, c.now), html`<p class="tl-meta">${t.status === "archived" ? "Its pylon is paused. Unarchive it to pick the work up again." : "Its pylon and disk are gone."}</p>
 ${kept !== null && html`<p class="tl-meta">Its disk is ${keptPast(t)}, as ${kept}.</p>`}

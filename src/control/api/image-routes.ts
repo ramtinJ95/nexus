@@ -1,5 +1,5 @@
 import { imagesView } from "../image-rollout.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { feature, type Features } from "../features.ts";
 import type { ImageOperation } from "../../contract/release.ts";
 import type { ImageId } from "../../foundation/ids.ts";
@@ -12,12 +12,12 @@ import { imageSchema, noFields, rolloutSchema } from "../../contract/release-par
 /** An image becomes what every new pylon boots, so building and rolling one out takes the same right as `nexus deploy`. */
 const roll = { role: "deployer", action: "build, roll out or roll back an image" } satisfies Policy;
 
-export function imageRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function imageRoutes(kit: Pick<ApiKit, "registry">, features: Features): readonly RouteEntry[] {
   const { registry } = kit;
 
   function recordImage(body: unknown): ImageManifest {
     const manifest: ImageManifest = parse(imageSchema, body);
-    if (!registry.images.addImage(manifest)) throw new HttpError(409, `image ${manifest.id} is recorded with another manifest. Record the new image under a new ID`);
+    if (!registry.images.addImage(manifest)) throw new Refusal("conflict", `image ${manifest.id} is recorded with another manifest. Record the new image under a new ID`);
     return manifest;
   }
 

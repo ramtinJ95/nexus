@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { operator, type People } from "../people.ts";
 import { bundleNotHeld, type SetupStore } from "../setups.ts";
 import { isBundleId, type Person } from "../../foundation/ids.ts";
@@ -24,7 +24,7 @@ const isSkills = (value: unknown): value is BundleSkills =>
  * A CLI before 0.100.0 lists Claude Code's skills as an array and Codex's as `codexSkills`, and reads them so. Its upload,
  * and its read, which sends no `skills=by-harness`, is refused with what to do, not with a shape it cannot parse.
  */
-const oldCli = () => new HttpError(400, "this CLI is older than this control plane's Nexus 0.100.0, whose bundle lists each harness's skills under skills. Run git pull in the nexus checkout, then deploy/mac/install");
+const oldCli = () => new Refusal("invalid", "this CLI is older than this control plane's Nexus 0.100.0, whose bundle lists each harness's skills under skills. Run git pull in the nexus checkout, then deploy/mac/install");
 function refuseOldCli(value: unknown): void {
   if (typeof value === "object" && value !== null && (Array.isArray((value as { skills?: unknown }).skills) || Object.hasOwn(value, "codexSkills"))) throw oldCli();
 }
@@ -54,7 +54,7 @@ function syncOf(body: unknown): SetupSync {
   const prefixOk = promptPrefix === undefined || promptPrefix === null || (typeof promptPrefix === "object" && !Array.isArray(promptPrefix)
     && Object.keys(promptPrefix).length <= maxPromptPrefixes && Object.entries(promptPrefix).every(([harness, prefix]) => harnessIdPattern.test(harness) && isText(prefix, maxPromptPrefixChars)));
   if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined || !prefixOk) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else');
+    throw new Refusal("invalid", 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else');
   }
   return { files, leftOut, bundle: ref, ...promptPrefix === undefined ? {} : { promptPrefix: promptPrefix as PromptPrefixes | null } };
 }
@@ -66,13 +66,13 @@ function bundleOf(body: unknown): SetupBundle {
   refuseOldCli(body);
   if (!isStrictObject(body, ["plugins", "skills", "files"]) || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !isSkills(body.skills)
     || !Array.isArray(body.files) || !body.files.every(fileOk)) {
-    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
+    throw new Refusal("invalid", 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
   }
   return body as unknown as SetupBundle;
 }
 
 function checked(sync: SetupSync): SetupSync {
-  if (sync.files.length > maxSetupFiles) throw new HttpError(400, `the setup was not stored: a pylon is given at most ${maxSetupFiles} files, and it has ${sync.files.length}`);
+  if (sync.files.length > maxSetupFiles) throw new Refusal("invalid", `the setup was not stored: a pylon is given at most ${maxSetupFiles} files, and it has ${sync.files.length}`);
   const paths = sync.files.map((f) => f.path);
   const twice = paths.filter((path, i) => paths.indexOf(path) !== i);
   const prefixFaults = Object.entries(sync.promptPrefix ?? {}).flatMap(([harness, prefix]) => { const fault = promptPrefixFault(prefix); return fault === null ? [] : [`${harness}: ${fault}`]; });
@@ -81,7 +81,7 @@ function checked(sync: SetupSync): SetupSync {
     ...uploadFaults(sync.files),
     ...prefixFaults,
   ];
-  if (faults.length > 0) throw new HttpError(400, `the setup was not stored: ${faults.join("; ")}`);
+  if (faults.length > 0) throw new Refusal("invalid", `the setup was not stored: ${faults.join("; ")}`);
   return sync;
 }
 
@@ -100,7 +100,7 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       const held = ref === null ? null : await store.bundle(person, ref.id);
       if (ref !== null && held === null) throw bundleNotHeld(person, ref.id);
       if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills }, bundleSummary(held!.bundle, ref.leftOut))) {
-        throw new HttpError(400, `the setup was not stored: its plugins and skills are not those of bundle ${ref.id}`);
+        throw new Refusal("invalid", `the setup was not stored: its plugins and skills are not those of bundle ${ref.id}`);
       }
       await store.sync(person, { ...sync, bundle: ref === null ? null : { ...ref, bytes: held!.bytes, sha256: held!.sha256 } }, kit.registry.now());
       return ok(await view(person));
@@ -109,7 +109,7 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       const person = kit.requirePerson(r, "upload their own bundle of plugins and skills");
       const bundle = bundleOf(await r.body(undefined, maxBundleBodyChars));
       const faults = bundleFaults(bundle);
-      if (faults.length > 0) throw new HttpError(400, `the bundle was not stored: ${faults.join("; ")}`);
+      if (faults.length > 0) throw new Refusal("invalid", `the bundle was not stored: ${faults.join("; ")}`);
       const id = bundleIdOf(bundle);
       return ok({ id, ...await store.putBundle(person, bundle, id) });
     }),
@@ -117,9 +117,9 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       refuseOldRead(r.query);
       if (!people.shared) {
         if (person === operator) return ok(await view(operator));
-        throw new HttpError(404, `no person ${person}; this install is solo, whose one person is ${operator}`);
+        throw new Refusal("missing", `no person ${person}; this install is solo, whose one person is ${operator}`);
       }
-      if (!people.roles.has(person as Person)) throw new HttpError(404, `no person ${person} in control.json's people`);
+      if (!people.roles.has(person as Person)) throw new Refusal("missing", `no person ${person} in control.json's people`);
       return ok(await view(person as Person));
     }),
   ];

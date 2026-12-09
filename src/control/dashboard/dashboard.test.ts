@@ -3434,3 +3434,88 @@ test("a holds question asked at the review's head on another base is another cha
   assert.ok(card.includes("data-action=\"land\""), "the card's own Land press");
   assert.doesNotMatch(textOf(card), /Answer the question about its holds/);
 });
+
+test("a non-Claude queued thread, pipeline item peek, and thread session row use the worker's own harness", async (t) => {
+  const s = await seeded(t, { queue: true });
+  const pred = await s.start("acme", "Predecessor");
+
+  const queued = await s.call("POST", "/v1/threads", { project: "acme", title: "Queued Codex", agent: "codex", message: "ship it", model: "gpt-6-astra", after: [pred.id] });
+  assert.equal(queued.status, 201, queued.text);
+  const queuedId = (JSON.parse(queued.text) as { id: string }).id;
+  const queuedHtml = (await s.call("GET", `/threads/${queuedId}`)).text;
+  assert.match(queuedHtml, /<dt>Worker<\/dt><dd>Codex · gpt-6-astra<\/dd>/);
+
+  const itemEnable = await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } });
+  assert.equal(itemEnable.status, 200, itemEnable.text);
+  const firstItem = await s.call("POST", "/v1/items", { project: "acme", title: "First item", agent: "codex", message: "first" });
+  assert.equal(firstItem.status, 201, firstItem.text);
+  const firstId = (JSON.parse(firstItem.text) as { id: string }).id;
+  const item = await s.call("POST", "/v1/items", { project: "acme", title: "Pipeline Codex", agent: "codex", message: "ship it", model: "gpt-6-astra", after: [firstId] });
+  assert.equal(item.status, 201, item.text);
+  const itemId = (JSON.parse(item.text) as { id: string }).id;
+  assert.equal((await s.call("POST", `/v1/items/${itemId}/approve`, {})).status, 200);
+  const peekHtml = (await s.call("GET", `/?peek=${itemId}`)).text;
+  assert.match(peekHtml, /for Codex, gpt-6-astra\./);
+
+  const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Codex thread", agent: "codex", message: "fix it" });
+  assert.equal(started.status, 201, started.text);
+  const codexThread = JSON.parse(started.text) as Thread;
+  const codexSession = "codex-session-own";
+  claudeWorkerAt(s.registry, codexThread.id, "started", { session: codexSession });
+  s.registry.threads.apply({
+    record: "sessions",
+    pylonId: codexThread.pylonId,
+    sessions: [
+      { id: "t1", state: "running", terminal: "t1", harness: "codex", harnessSessionId: codexSession, status: "idle", title: "own", message: null },
+      { id: "t2", state: "running", terminal: "t2", harness: "codex", harnessSessionId: "other-session", status: "idle", title: "extra", message: null },
+    ],
+  });
+  const threadHtml = (await s.call("GET", `/threads/${codexThread.id}`)).text;
+  assert.doesNotMatch(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t1"/, "the non-Claude worker's own session has no Close button");
+  assert.match(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t2"/, "another session of the same harness still offers Close");
+});
+
+test("/usage performs none of the heavy per-thread detail reads that Home needs for its inbox cards", async (t) => {
+  const s = await seeded(t, landingOptions());
+  const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Failed work", claude: "fix it" })).text) as Thread;
+  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  const asked = await s.start("acme", "Needs judgment");
+  s.registry.questions.askQuestion({ kind: "judgment", id: "judgment:1", thread: asked.id, failure: 1, text: "The pylon failed.", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: Date.now() });
+
+  const heavy = [
+    ["previews", t.mock.method(s.registry.threads, "previews")],
+    ["outputs", t.mock.method(s.registry.threads, "outputs")],
+    ["sessions", t.mock.method(s.registry.threads, "sessions")],
+    ["judgments", t.mock.method(s.registry.judgments, "judgments")],
+    ["bootHold", t.mock.method(s.registry.threads, "bootHold")],
+    ["reviews", t.mock.method(s.registry.reviews, "reviews")],
+  ] as const;
+
+  const usage = await s.call("GET", "/usage");
+  assert.equal(usage.status, 200);
+  assert.equal(needsCount(usage.text), "2", "the sidebar still counts both needs");
+  assert.deepEqual(
+    Object.fromEntries(heavy.map(([name, mock]) => [name, mock.mock.callCount()])),
+    { previews: 0, outputs: 0, sessions: 0, judgments: 0, bootHold: 0, reviews: 0 },
+    "/usage reads no full thread detail or review list",
+  );
+
+  for (const [, mock] of heavy) mock.mock.resetCalls();
+  const homeRes = await s.call("GET", "/");
+  assert.equal(homeRes.status, 200);
+  assert.ok(heavy[0][1].mock.callCount() > 0 && heavy[3][1].mock.callCount() > 0, "Home loads thread details for its Needs you cards");
+});
+
+test("the sidebar Needs-you badge counts a kept-disk archive consistently on every page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const s = await seeded(t);
+  const old = await s.start("acme", "Old spike");
+  assert.equal((await s.call("POST", `/v1/threads/${old.id}/archive`, {})).status, 200);
+  t.mock.timers.setTime(Date.now() + 25 * 60 * 60_000);
+  for (let i = 0; i < 3; i++) s.registry.usage.finishSettle(old.id, "its pylon did not boot within 10 minutes", Date.now());
+  for (const path of ["/", "/usage", "/health", "/cluster", "/threads/closed", `/threads/${old.id}`]) {
+    const res = await s.call("GET", path);
+    assert.equal(res.status, 200, path);
+    assert.equal(needsCount(res.text), "1", `${path} counts the kept-disk archive in Needs you`);
+  }
+});

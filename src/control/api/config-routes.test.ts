@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { releasePins } from "../../image/recipe.ts";
 import { harnessIds } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
+import { defaultRoles, resolveRoles } from "../../protocol/roles.ts";
 import { seedApi, testApi } from "../../test-support/api-kit.ts";
+import { configRunnable } from "./config-routes.ts";
 
 const release = await releasePins();
 const nodeRepl = {
@@ -71,4 +73,18 @@ test("GET /v1/harnesses answers every definition, built-in and control.json's, w
   assert.deepEqual(byId["acme"], { id: "acme", label: "Acme", worker: true, sessionEnv: "ACME_SESSION_ID", markEnv: "ACME_AGENT", conversation });
   assert.deepEqual(byId["node-repl"], { id: "node-repl", label: "Node REPL", worker: false, sessionEnv: null, markEnv: null, conversation: null });
   assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "pi", "codex", "antigravity", "acme"], "config shows which harnesses carry a conversation");
+});
+
+test("configRunnable derives every built-in and custom worker from HarnessDefinitions and WorkerDriver", () => {
+  const acme = { ...nodeRepl, label: "Acme", worker: { driver: "acp", argv: ["acme", "acp"] } } as const;
+  const runnable = configRunnable({ harnessModel: "gpt-6-astra", harnesses: { acme, "node-repl": nodeRepl } });
+  const resolved = resolveRoles(defaultRoles(false), runnable, undefined, [{
+    builder: { agent: "codex", model: "gpt-6-astra" },
+    reviewer: { agent: "antigravity", model: "gemini-3" },
+    secondReviewer: { agent: "acme", model: "acme-1" },
+  }]);
+  assert.deepEqual(resolved.builder, { agent: "codex", model: "gpt-6-astra" });
+  assert.deepEqual(resolved.reviewer, { agent: "antigravity", model: "gemini-3" });
+  assert.deepEqual(resolved.secondReviewer, { agent: "acme", model: "acme-1" });
+  assert.equal(runnable["node-repl"], undefined, "a non-worker harness is not runnable as a role");
 });

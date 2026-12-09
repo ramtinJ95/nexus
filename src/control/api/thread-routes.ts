@@ -3,7 +3,6 @@ import type { z } from "zod";
 import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../foundation/ids.ts";
 import type { StartKey } from "../start-request.ts";
 import type { Thread } from "../thread-store.ts";
-import { HttpError } from "../http-error.ts";
 import { Refusal } from "../refusal.ts";
 import { observedPylon } from "../node-store.ts";
 import { queuedView } from "../queue.ts";
@@ -23,7 +22,11 @@ const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a t
 /** What `deleted=false` lists. The record fails to typecheck when a status is added, so none is left out unseen. */
 const keptStatuses = Object.keys({ active: true, idle: true, archived: true } satisfies Record<Exclude<ThreadStatus, "deleted">, true>) as ThreadStatus[];
 
-export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function threadRoutes(
+  kit: Pick<ApiKit, "lookup" | "thread" | "guard" | "wakeThread" | "rows" | "shown" | "registry" | "harness" | "startThread" | "agents" | "agentOf" | "deleteThread" | "starter" | "personAs" | "actsOn" | "shared" | "threadOwner">,
+  features: Features,
+  known: HarnessDefinitions,
+): readonly RouteEntry[] {
   const { lookup, thread, guard, wakeThread, rows, shown, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
 
   /**
@@ -50,7 +53,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
 
   /** Activity never unarchives a thread, because opening its page is activity too. */
   function unarchive(t: Thread): Thread {
-    if (t.status !== "archived") throw new HttpError(409, `thread ${t.id} is ${t.status}, not archived`);
+    if (t.status !== "archived") throw new Refusal("conflict", `thread ${t.id} is ${t.status}, not archived`);
     registry.threads.setThreadStatus(t.id, "active");
     registry.threads.recordActivity(t.id, { human: Date.now() });
     wakeThread(t);
@@ -69,8 +72,8 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
   function retryPylon(t: Thread) {
     guard(t, { status: "kept" });
     const refused = retryRefusal(observedPylon(registry, registry.threads.pylon(t.pylonId)!) ?? "absent");
-    if (refused !== null) throw new HttpError(409, `pylon ${t.pylonId} cannot be retried. ${refused}`);
-    if (!registry.threads.retryPylon(t.pylonId)) throw new HttpError(409, `pylon ${t.pylonId} has not failed`);
+    if (refused !== null) throw new Refusal("conflict", `pylon ${t.pylonId} cannot be retried. ${refused}`);
+    if (!registry.threads.retryPylon(t.pylonId)) throw new Refusal("conflict", `pylon ${t.pylonId} has not failed`);
     registry.threads.recordActivity(t.id, { human: Date.now() });
     wakeThread(t);
   }
@@ -92,7 +95,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
    */
   function start(body: unknown, by: Starter): Promise<Thread | QueuedThread> {
     const { requestId, ...fields } = parse(startSchema, body);
-    if (requestId !== undefined && isPipelineRequestId(requestId)) throw new HttpError(400, "request IDs that start with pipeline: are the pipeline's own, which names each item's thread by one");
+    if (requestId !== undefined && isPipelineRequestId(requestId)) throw new Refusal("invalid", "request IDs that start with pipeline: are the pipeline's own, which names each item's thread by one");
     const { agent, message, model, ...rest } = fields;
     const seated = { ...rest, ...withBuilderSeat(registry, kit.shared, fields.project, { agent, message, model }) };
     // A queued start runs its worker only once the threads it is after merge, so its agent is checked now.
@@ -112,7 +115,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
       const conflict: RequestIdConflict = made === undefined
         ? { threadId: null, status: "starting", mismatch: true }
         : { threadId: made.thread, status: conflictStatusOf(made.thread).status, mismatch: true };
-      throw new HttpError(409, `request ID ${requestId} ${made === undefined ? "is starting a thread" : `started thread ${made.thread}`} with another body. Start a new thread under a new request ID`, undefined, conflict);
+      throw new Refusal("conflict", `request ID ${requestId} ${made === undefined ? "is starting a thread" : `started thread ${made.thread}`} with another body. Start a new thread under a new request ID`, null, conflict);
     }
     if (pending !== undefined) return pending.answer;
     if (made !== undefined) refuseEnded(requestId, made.thread);
@@ -137,7 +140,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
   function refuseEnded(requestId: string, id: ThreadId) {
     const { status, text } = conflictStatusOf(id);
     if (status === "archived" || status === "deleted" || status === "cancelled" || status === "purged") {
-      throw new HttpError(409, `request ID ${requestId} started thread ${id}, which is ${text}, so it starts nothing. Start a new thread under a new request ID`, undefined, { threadId: id, status, mismatch: false });
+      throw new Refusal("conflict", `request ID ${requestId} started thread ${id}, which is ${text}, so it starts nothing. Start a new thread under a new request ID`, null, { threadId: id, status, mismatch: false });
     }
   }
 
@@ -175,7 +178,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
   return [
     on(routes.list, anyAllowed, (_, r) => {
       const { project, deleted, status } = r.query;
-      if (status !== undefined && status !== "open") throw new HttpError(400, `status must be "open", not ${JSON.stringify(status)}`);
+      if (status !== undefined && status !== "open") throw new Refusal("invalid", `status must be "open", not ${JSON.stringify(status)}`);
       const statuses = status === "open" ? openStatuses : deleted === false ? keptStatuses : undefined;
       return ok(rows(seenBy(r, registry.threads.threads({ project: project as ProjectId | undefined, status: statuses }))));
     }),
@@ -188,7 +191,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
     }),
     on(routes.queuedThread, anyAllowed, ({ thread: id }) => {
       const queued = registry.queue.queuedThread(id as ThreadId);
-      if (queued === undefined || queued.status === "started") throw new HttpError(404, `no queued thread ${id}`);
+      if (queued === undefined || queued.status === "started") throw new Refusal("missing", `no queued thread ${id}`);
       return ok(queuedView(registry, queued));
     }),
     on(routes.startQueued, { role: "owner", action: "start a queued thread", startsTurn: true }, async ({ thread: id }, r) => {
@@ -208,7 +211,7 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
     on(routes.unarchive, { role: "owner", action: "unarchive a thread" }, ({ thread: id }) => {
       const found = lookup(id);
       const project = "queued" in found ? found.queued.project : found.thread.project;
-      if (registry.projects.project(project)?.removed !== undefined) throw new HttpError(409, `project ${project} is removed; its history is read-only`);
+      if (registry.projects.project(project)?.removed !== undefined) throw new Refusal("conflict", `project ${project} is removed; its history is read-only`);
       return ok("queued" in found ? queuedStatus(id, "queued") : unarchive(found.thread));
     }),
     // The owner policy asks for a person, which a solo install's control node is not, so the owner is asked for here.

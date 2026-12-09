@@ -4,9 +4,8 @@ import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { maxGrantHosts } from "../../contract/own.ts";
 import { githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
-import { HttpError } from "../http-error.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
-import { githubIdentityHttpError, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
+import { githubIdentityRefusal, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
 import { tokenFault, type Login, type LoginStore } from "../logins.ts";
 import { Refusal } from "../refusal.ts";
 import { ownPolicy } from "./access.ts";
@@ -14,7 +13,7 @@ import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 
 /** Extracts one required string field from a strict single-key JSON object without quoting secret keys or values in errors. */
 function singleStringField(body: unknown, key: string): string {
-  if (!isStrictObject(body, [key]) || typeof body[key] !== "string") throw new HttpError(400, `the body must be {"${key}": string} and nothing else`);
+  if (!isStrictObject(body, [key]) || typeof body[key] !== "string") throw new Refusal("invalid", `the body must be {"${key}": string} and nothing else`);
   return body[key];
 }
 
@@ -47,7 +46,7 @@ function loginNamed(name: string, keys: ReadonlyMap<string, SecretGrant>): { kin
   if (isLoginKind(name)) return { kind: name };
   const key = keys.get(name);
   if (key !== undefined) return { key };
-  throw new HttpError(404, `no login ${name}: the logins are ${[...loginKinds, ...keys.keys()].join(", ")}`);
+  throw new Refusal("missing", `no login ${name}: the logins are ${[...loginKinds, ...keys.keys()].join(", ")}`);
 }
 
 /** A GitHub token is stored with the identity GitHub reads for it, so a token GitHub refuses or cannot be asked about is not stored. */
@@ -56,7 +55,7 @@ async function loginOf(kind: TokenKind, token: string, githubIdentity: (token: s
   try {
     return { kind, token, identity: await githubIdentity(token) };
   } catch (err) {
-    githubIdentityHttpError("the github token", err);
+    githubIdentityRefusal("the github token", err);
   }
 }
 
@@ -104,7 +103,7 @@ export function loginRoutes(
       if ("key" in login) {
         const key = singleStringField(await r.body(), "token").trim();
         const fault = secretValueFault(key);
-        if (fault !== null) throw new HttpError(400, `the ${params.kind} key was not stored: ${fault}`);
+        if (fault !== null) throw new Refusal("invalid", `the ${params.kind} key was not stored: ${fault}`);
         const held = await heldOf(person, login.key);
         if (held !== undefined && !isKey(held, login.key)) {
           throw new Refusal("conflict", `the ${params.kind} key was not stored, as you hold your own secret ${held.name} for ${held.hosts.join(", ")}, which it would take the place of. Remove it with nexus secret remove ${held.name} first`);
@@ -113,11 +112,11 @@ export function loginRoutes(
         return view(person);
       }
       const { kind } = login;
-      if (!(tokenKinds as readonly string[]).includes(kind)) throw new HttpError(400, `a ${kind} login takes no token. Sign in with nexus login ${kind}, which prints a URL to approve`);
-      if (kind === "github" && github !== undefined) throw new HttpError(400, "this install uses a GitHub App, so a github login takes no token. Run nexus login github in a terminal to sign in");
+      if (!(tokenKinds as readonly string[]).includes(kind)) throw new Refusal("invalid", `a ${kind} login takes no token. Sign in with nexus login ${kind}, which prints a URL to approve`);
+      if (kind === "github" && github !== undefined) throw new Refusal("invalid", "this install uses a GitHub App, so a github login takes no token. Run nexus login github in a terminal to sign in");
       const token = singleStringField(await r.body(), "token").trim();
       const fault = tokenFault(kind as TokenKind, token);
-      if (fault !== undefined) throw new HttpError(400, `the ${kind} token was not stored: ${fault}`);
+      if (fault !== undefined) throw new Refusal("invalid", `the ${kind} token was not stored: ${fault}`);
       await store.set(person, await loginOf(kind as TokenKind, token, githubIdentity));
       return view(person);
     }),

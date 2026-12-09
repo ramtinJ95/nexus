@@ -1,4 +1,3 @@
-import { HttpError } from "../http-error.ts";
 import type { LoginStore } from "../logins.ts";
 import type { People } from "../people.ts";
 import { Refusal } from "../refusal.ts";
@@ -14,7 +13,7 @@ const soloInstall = () => new Refusal("conflict", "a solo install keeps no hosts
 
 /** A person's host names one host, with no wildcard, so the list an admin reads is what it reaches. */
 function hostOf(host: string): string {
-  if (host.length > 253 || !secretHostPattern.test(host)) throw new HttpError(400, "a host is one lower-case hostname of two labels or more, at most 253 characters and with no wildcard, such as mcp.example.com");
+  if (host.length > 253 || !secretHostPattern.test(host)) throw new Refusal("invalid", "a host is one lower-case hostname of two labels or more, at most 253 characters and with no wildcard, such as mcp.example.com");
   return host;
 }
 
@@ -25,16 +24,16 @@ function reservedWhy(name: string): string | undefined {
 }
 
 function nameOf(name: string): string {
-  if (!secretNamePattern.test(name)) throw new HttpError(400, "a secret's name is an environment variable's: upper-case letters, digits and _, not starting with a digit, such as MCP_TOKEN");
+  if (!secretNamePattern.test(name)) throw new Refusal("invalid", "a secret's name is an environment variable's: upper-case letters, digits and _, not starting with a digit, such as MCP_TOKEN");
   const why = reservedWhy(name);
-  if (why !== undefined) throw new HttpError(400, `${name} is a secret no person adds: ${why}`);
+  if (why !== undefined) throw new Refusal("invalid", `${name} is a secret no person adds: ${why}`);
   return name;
 }
 
 /** The value and hosts of a body that is `{"value": string, "hosts": string[]}` and nothing else. A schema's refusal would quote a key, which may be the value. */
 function secretOf(body: unknown): { value: string; hosts: readonly string[] } {
   if (!isStrictObject(body, ["value", "hosts"]) || typeof body.value !== "string" || !Array.isArray(body.hosts) || !body.hosts.every((host) => typeof host === "string")) {
-    throw new HttpError(400, 'the body must be {"value": string, "hosts": [string, ...]} and nothing else');
+    throw new Refusal("invalid", 'the body must be {"value": string, "hosts": [string, ...]} and nothing else');
   }
   return { value: body.value.trim(), hosts: body.hosts };
 }
@@ -46,10 +45,10 @@ function secretOf(body: unknown): { value: string; hosts: readonly string[] } {
  */
 function grantHostsOf(hosts: readonly string[]): string[] {
   const unique = [...new Set(hosts)].sort();
-  if (unique.length === 0 || unique.length > maxGrantHosts) throw new HttpError(400, `a secret goes to 1 to ${maxGrantHosts} hosts`);
+  if (unique.length === 0 || unique.length > maxGrantHosts) throw new Refusal("invalid", `a secret goes to 1 to ${maxGrantHosts} hosts`);
   unique.forEach(hostOf);
   const github = unique.filter((host) => githubTokenGrant.hosts.includes(host));
-  if (github.length > 0) throw new HttpError(400, `a person's secret never goes to ${github.join(" or ")}: your pylons' one GitHub credential is your own nexus login github`);
+  if (github.length > 0) throw new Refusal("invalid", `a person's secret never goes to ${github.join(" or ")}: your pylons' one GitHub credential is your own nexus login github`);
   return unique;
 }
 
@@ -77,7 +76,7 @@ export function ownRoutes(kit: Pick<ApiKit, "requirePerson">, people: People, st
       const checked = nameOf(name);
       const { value, hosts } = secretOf(await r.body());
       const fault = secretValueFault(value);
-      if (fault !== null) throw new HttpError(400, `the secret was not stored: ${fault}`);
+      if (fault !== null) throw new Refusal("invalid", `the secret was not stored: ${fault}`);
       await store.setSecret(person, { name: checked, hosts: grantHostsOf(hosts), value });
       return ok(await view(person));
     }),

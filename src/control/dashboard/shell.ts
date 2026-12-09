@@ -13,8 +13,9 @@ import { queuedState, type QueuedThread } from "../../contract/threads.ts";
 import type { Status } from "../../contract/reports.ts";
 import { span } from "./elapsed.ts";
 import { themeScript, Html, html, dot, icon, menu, shortcut, threadState, dims, workingFor, type Tone } from "./view.ts";
-import type { Context } from "./context.ts";
-import { clonedIcons, findText, type Page } from "./contract.ts";
+import type { ShellContext } from "./context.ts";
+import { clonedIcons, findText, foldHref, pageUrls, type Page } from "./contract.ts";
+export { foldHref };
 import { assetUrl } from "./assets.ts";
 import { problemsText } from "../plain-wording.ts";
 import { tickMs } from "../loop.ts";
@@ -43,7 +44,7 @@ export interface Shell {
   addProject?: boolean | undefined;
 }
 
-export function layout(c: Context, page: Shell): Html {
+export function layout(c: ShellContext, page: Shell): Html {
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -87,7 +88,7 @@ export const lastActive = (t: Thread) => Math.max(t.createdAt, t.lastHumanActivi
  * paused or absent and their agent not working, with how many are archived or deleted. The last two fold below the first.
  * An unread reply does not keep a thread out of the quiet fold, since Needs you does not list one either.
  */
-export function threadsOf(c: Context, project: string) {
+export function threadsOf(c: ShellContext, project: string) {
   const open = c.threadsIn(project).toReversed();
   const quiet = (t: Thread) => {
     const state = c.row(t).pylon.actualState;
@@ -106,30 +107,27 @@ export const closedLabel = ({ archived, deleted }: { archived: number; deleted: 
 
 /** How many threads a fold lists before it links to its own page, which keeps every page small however many threads close. */
 export const foldCap = 100;
-/** A fold's page of `project`'s threads, or of every project's when it is null, that match `query` when it is not empty. */
-export const foldHref = (kind: "quiet" | "closed", project: string | null, page = 1, query = "") =>
-  `/threads/${kind}?${new URLSearchParams([...project === null ? [] : [["project", project]], ...page > 1 ? [["page", String(page)]] : [], ...query === "" ? [] : [["q", query]]])}`;
 
-function sidebar(c: Context, active: ThreadId | undefined, nav: Shell["nav"]): Html {
+function sidebar(c: ShellContext, active: ThreadId | undefined, nav: Shell["nav"]): Html {
   const { projects } = c;
   // A thread works in its own checkout, as a Jetline workspace does, so its row shows a branch with its state as a badge.
   const row = (t: Thread) => {
     const r = c.row(t);
     const [label, tone] = threadState(r, c.now);
-    return html`<li><a class="row${t.id === active && " active"}${dims(r, active) && " dim"}" href="/threads/${t.id}" title="${t.title}" data-find="${c.find(t)}"${t.id === active && html` aria-current="page"`}><span class="row-icon">${icon("branch")}${dot(tone, label)}</span><span class="row-title">${t.title}</span><span class="row-at">${workingFor(t, c.now) ?? span(lastActive(t), c.now) ?? "now"}</span></a></li>`;
+    return html`<li><a class="row${t.id === active && " active"}${dims(r, active) && " dim"}" href="${pageUrls.thread.href(t.id)}" title="${t.title}" data-find="${c.find(t)}"${t.id === active && html` aria-current="page"`}><span class="row-icon">${icon("branch")}${dot(tone, label)}</span><span class="row-title">${t.title}</span><span class="row-at">${workingFor(t, c.now) ?? span(lastActive(t), c.now) ?? "now"}</span></a></li>`;
   };
   // A queued thread has no time of its own to show until it starts, so its row says what it is instead.
   const queuedRow = (q: QueuedThread) => {
     const [label, tone] = queuedLook(q);
-    return html`<li><a class="row${q.id === active && " active"}" href="/threads/${q.id}" title="${q.title}" data-find="${findText(q)}"${q.id === active && html` aria-current="page"`}><span class="row-icon">${icon("branch")}${dot(tone, label)}</span><span class="row-title">${q.title}</span><span class="row-at">${label}</span></a></li>`;
+    return html`<li><a class="row${q.id === active && " active"}" href="${pageUrls.thread.href(q.id)}" title="${q.title}" data-find="${findText(q)}"${q.id === active && html` aria-current="page"`}><span class="row-icon">${icon("branch")}${dot(tone, label)}</span><span class="row-title">${q.title}</span><span class="row-at">${label}</span></a></li>`;
   };
   // The thread the page shows lists under its project's fold link once it is archived or deleted.
   const picked = active === undefined ? undefined : c.thread(active);
   const shown = picked !== undefined && !isOpenStatus(picked.status) ? picked : undefined;
   return html`<aside class="side" aria-label="Threads">
-<div class="side-head"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◆</span>nexus</a><a class="btn btn-new" href="/threads/new" data-start>New thread<kbd>N</kbd></a></div>
-<form id="filter-form" action="/threads/closed" role="search"><label class="filter"><span aria-hidden="true">⌕</span><input id="filter" name="q" type="search" placeholder="Filter threads" aria-label="Filter threads" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd></label></form>
-<nav class="side-nav" aria-label="Pages"><a class="side-link" href="/#needs-you">${icon("inbox")}Needs you<span class="side-count" id="needs-count" data-live>${c.needs.length || ""}</span></a>${([["cluster", "Cluster", "server"], ["usage", "Usage", "chart"]] as const).map(([to, label, glyph]) => html`<a class="side-link${nav === to && " active"}" href="/${to}"${nav === to && html` aria-current="page"`}>${icon(glyph)}${label}</a>`)}<div id="side-health" data-live>${healthLink(c, nav === "health")}</div></nav>
+<div class="side-head"><a class="brand" href="${pageUrls.home.href()}"><span class="brand-mark" aria-hidden="true">◆</span>nexus</a><a class="btn btn-new" href="${pageUrls.newThread.href()}" data-start>New thread<kbd>N</kbd></a></div>
+<form id="filter-form" action="${pageUrls.foldClosed.href()}" role="search"><label class="filter"><span aria-hidden="true">⌕</span><input id="filter" name="q" type="search" placeholder="Filter threads" aria-label="Filter threads" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd></label></form>
+<nav class="side-nav" aria-label="Pages"><a class="side-link" href="/#needs-you">${icon("inbox")}Needs you<span class="side-count" id="needs-count" data-live>${c.needsCount || ""}</span></a>${([["cluster", pageUrls.cluster.href(), "Cluster", "server"], ["usage", pageUrls.usage.href(), "Usage", "chart"]] as const).map(([to, href, label, glyph]) => html`<a class="side-link${nav === to && " active"}" href="${href}"${nav === to && html` aria-current="page"`}>${icon(glyph)}${label}</a>`)}<div id="side-health" data-live>${healthLink(c, nav === "health")}</div></nav>
 <nav class="groups" id="side-threads" data-live aria-label="Threads by project">
 ${projects.length === 0 ? html`<p class="empty side-empty">No projects yet.</p>` : projects.map((p) => {
   const { recent, quiet, closed } = threadsOf(c, p.id);
@@ -137,7 +135,7 @@ ${projects.length === 0 ? html`<p class="empty side-empty">No projects yet.</p>`
   // A project folds like a folder. client.js remembers which ones the reader folded.
   return html`<details class="group" id="group-${p.id}" open>
 <summary class="group-h">${icon("chevron")}${icon("folder")}<span class="group-name"><span>${p.id}</span><span class="group-branch">${p.defaultBranch}</span></span></summary>
-<a class="group-new" href="/threads/new?project=${encodeURIComponent(p.id)}" data-start="${p.id}" aria-label="New thread in ${p.id}" title="New thread in ${p.id}">${icon("plus")}</a>
+<a class="group-new" href="${pageUrls.newThread.href(p.id)}" data-start="${p.id}" aria-label="New thread in ${p.id}" title="New thread in ${p.id}">${icon("plus")}</a>
 ${recent.length + queued.length > 0 && html`<ul>${recent.map(row)}${queued.map(queuedRow)}</ul>`}
 ${quiet.length > 0 && html`<details class="archived" id="side-quiet-${p.id}"${quiet.some((t) => t.id === active) && " open"}><summary>${quietLabel(quiet)}</summary><ul>${quiet.filter((t, i) => i < foldCap || t.id === active).map(row)}</ul>${quiet.length > foldCap && html`<a class="archived-link" href="${foldHref("quiet", p.id)}">All ${quiet.length} quiet</a>`}</details>`}
 ${closed.archived + closed.deleted > 0 && html`<a class="archived-link" id="archived-${p.id}" href="${foldHref("closed", p.id)}">${closedLabel(closed)}</a>${shown?.project === p.id && html`<ul class="archived">${row(shown)}</ul>`}`}
@@ -146,18 +144,18 @@ ${closed.archived + closed.deleted > 0 && html`<a class="archived-link" id="arch
 </nav>
 <button type="submit" form="filter-form" class="archived-link" id="filter-closed">Search archived and deleted threads</button>
 <div class="side-theme"><label class="theme-pick" title="Theme">${icon("palette")}<span class="vh">Theme</span><select id="theme">${themes.map(([name, label]) => html`<option value="${name}">${label}</option>`)}</select></label><button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch between light and dark" title="Switch between light and dark">${icon("contrast")}</button></div>
-<a class="btn side-add" href="/projects/new" data-new-project>New project</a>
+<a class="btn side-add" href="${pageUrls.newProject.href()}" data-new-project>New project</a>
 </aside>`;
 }
 
 export const statusTone: Record<Status, Tone> = { ok: "ok", warn: "busy", fail: "bad" };
 
 /** The Health page's link, which counts each open problem the person has not seen there. */
-function healthLink(c: Context, open: boolean): Html {
+function healthLink(c: ShellContext, open: boolean): Html {
   const problems = c.health.states.filter((s) => s.status !== "ok");
   const unseen = problems.filter((p) => p.seenAt === null).length;
   const title = problems.length === 0 ? problemsText(0) : `${problemsText(problems.length)}, ${unseen} not seen`;
-  return html`<a class="side-link${open && " active"}" id="health-link" href="/health" title="${title}" data-change="${Math.max(0, ...c.health.changes.map((h) => h.id))}"${open && html` aria-current="page"`}>${icon(problems.length === 0 ? "check" : "cross")}Health<span class="side-count">${unseen || ""}</span></a>`;
+  return html`<a class="side-link${open && " active"}" id="health-link" href="${pageUrls.health.href()}" title="${title}" data-change="${Math.max(0, ...c.health.changes.map((h) => h.id))}"${open && html` aria-current="page"`}>${icon(problems.length === 0 ? "check" : "cross")}Health<span class="side-count">${unseen || ""}</span></a>`;
 }
 
 /**
@@ -166,7 +164,7 @@ function healthLink(c: Context, open: boolean): Html {
  * --claude` does. client.js disables the fields of the worker not
  * picked, so the form never sends them, and makes the title required for the Nexus agent.
  */
-function startDialog(c: Context, start: Shell["start"]): Html {
+function startDialog(c: ShellContext, start: Shell["start"]): Html {
   const { projects, nodes, image } = c;
   const chosen = projects.find((p) => p.id === start?.project) ?? projects[0];
   return html`<dialog id="start-dialog" class="modal" aria-labelledby="start-h"${start !== undefined && " data-autoopen"}>
@@ -222,7 +220,7 @@ ${nodeOptions(nodes)}
 
 const nodeOptions = (nodes: readonly NodeRecord[]) => nodes.map((n) => html`<option value="${n.name}">${n.name}${n.state === "offline" && ", offline"}</option>`);
 
-export const newProjectButton = html`<a class="btn btn-primary" href="/projects/new" data-new-project>New project</a>`;
+export const newProjectButton = html`<a class="btn btn-primary" href="${pageUrls.newProject.href()}" data-new-project>New project</a>`;
 
 /**
  * The fields `nexus project add` asks for. The node is `auto` unless changed to one of the known nodes, as `nexus
@@ -231,7 +229,7 @@ export const newProjectButton = html`<a class="btn btn-primary" href="/projects/
  * shared install's hint says that no pylon gets it, in the note the project's answer carries.
  * Nodes come from the control plane's config and change only with a restart, so the dialog is not refreshed with the page.
  */
-function projectDialog(c: Context, open: boolean): Html {
+function projectDialog(c: ShellContext, open: boolean): Html {
   const { nodes } = c;
   const { cpus, memoryGiB, diskGiB } = defaultProjectResources;
   return html`<dialog id="project-dialog" class="modal" aria-labelledby="project-h"${open && " data-autoopen"}>
@@ -260,10 +258,10 @@ ${nodeOptions(nodes)}
 </dialog>`;
 }
 
-export function notFound(c: Context, message: string): Html {
+export function notFound(c: ShellContext, message: string): Html {
   return layout(c, {
     title: "Not found",
     main: html`<header class="bar">${menu}<div class="crumb"><h1>Not found</h1></div></header>
-<div class="scroll"><div class="page"><p>${message}</p><p><a class="link" href="/">All threads</a></p></div></div>`,
+<div class="scroll"><div class="page"><p>${message}</p><p><a class="link" href="${pageUrls.home.href()}">All threads</a></p></div></div>`,
   });
 }

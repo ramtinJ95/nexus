@@ -8,6 +8,8 @@ import { runningPylon, testObservation } from "../../test-support/kit.ts";
 import { tailnet } from "../../test-support/people.ts";
 import { peopleOf } from "../people.ts";
 import { loginStore } from "../logins.ts";
+import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
+import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 
 const people = peopleOf({ [alice]: "admin" });
 
@@ -61,4 +63,33 @@ test("a one-person install opens Codex on the install's ChatGPT login, which the
   assert.equal(codex.body.code, "no-login");
   assert.match(codex.body.error, /project acme lacks the chatgpt login\. Add the login to the project, then start a new thread/);
   assert.equal((await bare.call("POST", `/v1/threads/${bare.thread.id}/sessions`, { harness: "pi" })).status, 201, "pi opens as it always did");
+});
+
+test("any shared harness whose signIn uses the chatgpt login enforces the same ChatGPT login checks as Codex", async (t) => {
+  const custom: HarnessDefinition = {
+    label: "Partner", menu: { text: "New Partner", place: 9 }, activity: "herdr",
+    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
+    session: { command: "partner", flags: [], oneTerminal: false, prompt: false },
+    setup: { files: [] }, shared: true, install: { kind: "none" },
+  };
+  const bare = await withThread(t, { project: { ...project, logins: [] }, harnesses: { partner: custom } });
+  observeRunning(bare, {});
+  const soloRefused = await bare.call("POST", `/v1/threads/${bare.thread.id}/sessions`, { harness: "partner" });
+  assert.equal(soloRefused.status, 409);
+  assert.equal(soloRefused.body.code, "no-login");
+  assert.match(soloRefused.body.error, /^a Partner session runs on the install's ChatGPT login/);
+
+  const logins = loginStore(join(dir, randomUUID()));
+  const shared = await testApi(t, { people, allowed: new Set(), whois: async () => callerOfAnswer(tailnet.alice), logins, harnesses: { partner: custom } });
+  await logins.set(alice, { kind: "claude", token: "sk-ant-oat01-alice-made-up" });
+  await logins.set(alice, { kind: "github", token: "ghp_aliceMadeUp", identity: { name: "Alice", email: "alice@example.com" } });
+  await seedApi(shared, sharedProject);
+  const started = await shared.call("POST", "/v1/threads", { project: "acme", title: "alice's work", claude: "fix it" });
+  assert.equal(started.status, 201);
+  const { pylonId } = started.body;
+  shared.registry.threads.ingested(testObservation(node, { pylons: [runningPylon(pylonId, { liveHash: shared.registry.threads.pylon(pylonId)!.liveHash, bootedFrom: { image: image.id, checkpoint: null } })] }), []);
+  const sharedRefused = await shared.call("POST", `/v1/threads/${started.body.id}/sessions`, { harness: "partner" });
+  assert.equal(sharedRefused.status, 409);
+  assert.equal(sharedRefused.body.code, "no-login");
+  assert.match(sharedRefused.body.error, /^a Partner session runs on your own ChatGPT login, and you have none/);
 });
