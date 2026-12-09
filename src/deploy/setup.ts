@@ -188,7 +188,6 @@ export interface Existing {
   origin?: string;
 }
 
-/** Whether this run writes a new control.json or a new deployer.json, which name the checkout's origin. */
 export const writesOrigin = (flags: Pick<Flags, "node">, existing: Pick<Existing, "control" | "deployer">): boolean =>
   (flags.node === undefined && existing.control === undefined) || existing.deployer === undefined;
 

@@ -20,14 +20,12 @@ import { startRelay } from "../pylon-vm/relay.ts";
 import { configSchema } from "../pylon-vm/contracts.ts";
 import { checkoutDir, servicesFile } from "../../images/pylon/nexus-contract.ts";
 
-/** Boot-policy time limits shared by the Docker and pylon-vm backends. */
 export const bootPolicyLimits = {
   setupMs: 20 * 60_000,
   hookMs: 120_000,
   resumeWaitMs: 10_000,
 } as const;
 
-/** Reads a template's manifest from `store` and ensures it belongs to `image`. */
 export async function requireTemplateManifest(
   store: Pick<ArtifactDirectory, "manifest">,
   template: TemplateId,

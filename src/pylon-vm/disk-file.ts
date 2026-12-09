@@ -36,7 +36,6 @@ function qcow2Header(diskPath: string): { virtualSize: bigint; backing: string |
 	}
 }
 
-/** A qcow2 image's virtual disk size, or null if the file is missing, unreadable, or not a qcow2 image. */
 export function qcow2VirtualSizeBytes(diskPath: string): bigint | null {
 	return qcow2Header(diskPath)?.virtualSize ?? null;
 }

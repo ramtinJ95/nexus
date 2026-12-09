@@ -37,7 +37,6 @@ export async function keepLogs(root: string, pylonId: string, logs: readonly str
   return dir;
 }
 
-/** Drops each keep older than the bounds' age, and the oldest past their count. */
 export async function pruneKeptLogs(root: string, now: number, bounds = keptLogBounds): Promise<void> {
   const names = await readdir(root).catch((err: unknown) => existsError(err, "ENOENT") ? [] : Promise.reject(err));
   const keeps = await Promise.all(names.map(async (name) => ({ name, at: (await stat(join(root, name))).mtimeMs })));

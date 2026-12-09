@@ -219,7 +219,6 @@ export const templateSetup = (inputs: Pick<TemplateBuildInputs, "repo" | "preSet
 /** Structured resume commands run on every boot from a disk (each wake and a template boot after its checkout). */
 export const resumeCommandSpecs: readonly GuestCommand[] = [asUserCmd("if test -e .nexus/resume; then ./.nexus/resume; fi", checkoutDir)];
 
-/** Every boot from a disk runs it, each wake and a template boot after its checkout, as root from the workspace (Docker). */
 export const resumeCommands: readonly string[] = resumeCommandSpecs.map(toShellCommand);
 
 /**
