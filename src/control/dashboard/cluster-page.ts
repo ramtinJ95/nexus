@@ -15,7 +15,8 @@ import { bytesText } from "../cleanup-model.ts";
 import { charts, ranges } from "./graph-data.ts";
 import { Html, html, menu, dot, icon, ago, localAt, type Part } from "./view.ts";
 import { duration } from "../wording.ts";
-import type { ClusterView, Context, NodeReading } from "./context.ts";
+import type { ClusterView, LifeContext, NodeReading, ShellContext } from "./context.ts";
+import { pageUrls } from "./contract.ts";
 import { layout, statusTone } from "./shell.ts";
 import { lifeOfThread, miniTrack } from "./lifecycle.ts";
 
@@ -25,7 +26,7 @@ const unknown = html`<span class="dim">unknown</span>`;
  * The node's newest sample as the registry recorded it, with the label the metrics API gives each pylon series, so the
  * graphs append what a reload would show, and nothing when this read was too soon after the last to be recorded.
  */
-function sampleAttribute(c: Context, sample: ClusterView["sample"]): Html | false {
+function sampleAttribute(c: ShellContext, sample: ClusterView["sample"]): Html | false {
   if (sample === null) return false;
   const labels = Object.keys(sample.values).flatMap((key) => {
     const s = seriesOf(key);
@@ -49,7 +50,7 @@ const graphs = (name: NodeName) => html`<section id="node-graphs" class="graphs"
 export const freedSpanMs = 24 * 3_600_000;
 
 /** One line of the space the cleanup freed on each node in the last day and when it last deleted, naming only nodes it freed space on. */
-function cleanupLine(c: Context, nodes: ClusterView["nodes"]): Html | false {
+function cleanupLine(c: ShellContext, nodes: ClusterView["nodes"]): Html | false {
   const freed = nodes.flatMap(({ node, freed }) => freed === null ? [] : [{ node: node.name, ...freed }]);
   if (freed.length === 0) return false;
   const parts = freed.map((f, i) => html`${i > 0 && (i === freed.length - 1 ? ", and " : ", ")}${bytesText(f.bytes)}${i === 0 && " freed"} on ${f.node}${i === 0 && ` in the last ${duration(freedSpanMs)}`}, last ${ago(f.last, c.now)}`);
@@ -94,18 +95,18 @@ const unread = (reading: Exclude<NodeReading, { kind: "read" }>) => reading.kind
   : html`<span class="dim" title="${reading.kind === "failed" ? reading.error : "Only a deployer reads a node's health"}">not read</span>`;
 
 /** A node's card: its state, what its probe read of its load, memory and disk, its pylons, release and open checks. */
-function nodeCard(c: Context, { node: n, reading, pylons: tallies }: ClusterView["nodes"][number], releases: ClusterView["release"]["nodes"], picked: boolean): Html {
+function nodeCard(c: ShellContext, { node: n, reading, pylons: tallies }: ClusterView["nodes"][number], releases: ClusterView["release"]["nodes"], picked: boolean): Html {
   const read = reading.kind === "read" ? reading : null;
   const disk = read?.disk;
   const problems = c.health.states.filter((s) => s.status !== "ok" && s.node === n.name);
   return html`<article class="node-card${picked && " picked"}" data-node="${n.name}" aria-labelledby="node-${n.name}-h">
-<header class="node-card-h"><span>${icon("server")}<a class="link" href="/nodes/${encodeURIComponent(n.name)}" id="node-${n.name}-h"${picked && html` aria-current="page"`} title="Health of ${n.name}">${n.name}</a>${dot(n.state === "online" ? "ok" : "muted")}${n.state === "offline" && html`<em>offline</em>`}${overcommitted(n.capacity) && html`<em>overcommitted</em>`}${lowDisks(n).length > 0 && html`<em title="${lowDisks(n).map(diskText).join("; ")}">disk low</em>`}</span>${memoryLine(n, tallies)}${releases.map((r) => html`<small title="${r.reason ?? ""}">${r.role}: ${r.commit?.slice(0, 12) ?? "unknown"} · ${r.state}</small>`)}</header>
+<header class="node-card-h"><span>${icon("server")}<a class="link" href="${pageUrls.node.href(n.name)}" id="node-${n.name}-h"${picked && html` aria-current="page"`} title="Health of ${n.name}">${n.name}</a>${dot(n.state === "online" ? "ok" : "muted")}${n.state === "offline" && html`<em>offline</em>`}${overcommitted(n.capacity) && html`<em>overcommitted</em>`}${lowDisks(n).length > 0 && html`<em title="${lowDisks(n).map(diskText).join("; ")}">disk low</em>`}</span>${memoryLine(n, tallies)}${releases.map((r) => html`<small title="${r.reason ?? ""}">${r.role}: ${r.commit?.slice(0, 12) ?? "unknown"} · ${r.state}</small>`)}</header>
 <dl class="meters">
 ${meter("Load", read?.load ?? null, read?.cpus ?? null, reading.kind !== "read" ? unread(reading) : reading.load === null ? unknown : `${reading.load.toFixed(2)} on ${reading.cpus} CPUs`)}
 ${meter("Memory", read?.memory === null || read === null ? null : read.memory.totalGiB - read.memory.availableGiB, read?.memory?.totalGiB ?? null, read?.memory == null ? unknown : `${gib(read.memory.availableGiB)} of ${gib(read.memory.totalGiB)} GiB free`)}
 ${meter("Disk", disk === undefined ? null : disk.totalGiB - disk.freeGiB, disk?.totalGiB ?? null, disk === undefined ? unknown : `${gib(disk.freeGiB)} of ${gib(disk.totalGiB)} GiB free`)}
 </dl>
-<p class="node-facts">${tallies === null ? html`<span class="dim">No observation yet</span>` : html`<span>${tallies.up.pylons} running</span><span>${tallies.paused.pylons} paused</span>${tallies.crashed.pylons > 0 && html`<span class="bad-text">${tallies.crashed.pylons} crashed</span>`}${tallies.stuck.length > 0 && html`<span class="bad-text" title="${tallies.stuck.map((p) => `${p.pylonId} ${p.doing} since ${p.since}`).join(", ")}">${tallies.stuck.length} stuck</span>`}`}<a class="link node-checks" href="/health">${problems.length === 0 ? "Every check ok" : `${problems.length} ${problems.length === 1 ? "check" : "checks"} failing`}</a></p>
+<p class="node-facts">${tallies === null ? html`<span class="dim">No observation yet</span>` : html`<span>${tallies.up.pylons} running</span><span>${tallies.paused.pylons} paused</span>${tallies.crashed.pylons > 0 && html`<span class="bad-text">${tallies.crashed.pylons} crashed</span>`}${tallies.stuck.length > 0 && html`<span class="bad-text" title="${tallies.stuck.map((p) => `${p.pylonId} ${p.doing} since ${p.since}`).join(", ")}">${tallies.stuck.length} stuck</span>`}`}<a class="link node-checks" href="${pageUrls.health.href()}">${problems.length === 0 ? "Every check ok" : `${problems.length} ${problems.length === 1 ? "check" : "checks"} failing`}</a></p>
 ${problems.length > 0 && html`<ul class="node-problems">${problems.map((p) => html`<li>${dot(statusTone[p.status], p.status)}<span>${p.name}</span></li>`)}</ul>`}
 </article>`;
 }
@@ -115,7 +116,7 @@ ${problems.length > 0 && html`<ul class="node-problems">${problems.map((p) => ht
  * the read this page made, and every other node's its newest recorded sample, which a reader that may read health
  * sees, so the page asks one probe.
  */
-export function clusterPage(c: Context, view: ClusterView): Html {
+export function clusterPage(c: LifeContext, view: ClusterView): Html {
   const { name, health, nodes } = view;
   const releases = Map.groupBy(view.release.nodes, (r) => r.node);
   const reading = html`<section aria-labelledby="node-health-h"><div class="ov-head"><h2 id="node-health-h">Health</h2></div>
@@ -134,7 +135,7 @@ ${health.pylons === null ? html`<p class="empty">This node's backend does not sa
 <thead><tr><th class="wide">Pylon</th><th>Thread</th><th class="wide">Processes</th><th>CPU</th><th>Resident</th></tr></thead>
 <tbody>${health.pylons.map((p) => {
   const of = view.pylonThreads.get(p.pylonId);
-  return html`<tr><td class="wide"><code>${p.pylonId}</code></td><td>${of === undefined ? html`<span class="dim">${p.pylonId}, not in the registry</span>` : html`<a class="link" href="/threads/${of.thread}" title="${p.pylonId}">${c.thread(of.thread)?.title ?? of.thread}</a>${of.builder && miniTrack(lifeOfThread(c, of.thread))}`}</td><td class="wide">${p.processes}</td><td>${p.cpuPercent.toFixed(1)}%</td><td>${gib(p.residentGiB)} GiB</td></tr>`;
+  return html`<tr><td class="wide"><code>${p.pylonId}</code></td><td>${of === undefined ? html`<span class="dim">${p.pylonId}, not in the registry</span>` : html`<a class="link" href="${pageUrls.thread.href(of.thread)}" title="${p.pylonId}">${c.thread(of.thread)?.title ?? of.thread}</a>${of.builder && miniTrack(lifeOfThread(c, of.thread))}`}</td><td class="wide">${p.processes}</td><td>${p.cpuPercent.toFixed(1)}%</td><td>${gib(p.residentGiB)} GiB</td></tr>`;
 })}</tbody>
 </table>`}
 <p class="dim small">CPU is the percent of one CPU a pylon's processes used over the second the probe sampled, so four busy CPUs read 400%.</p>
@@ -143,7 +144,7 @@ ${health.pylons === null ? html`<p class="empty">This node's backend does not sa
     title: `Cluster: ${name}`,
     nav: "cluster",
     page: "cluster",
-    main: html`<header class="bar">${menu}<div class="crumb"><a class="crumb-p" href="/cluster">Cluster</a><span class="sep" aria-hidden="true">/</span><h1>${name}</h1></div></header>
+    main: html`<header class="bar">${menu}<div class="crumb"><a class="crumb-p" href="${pageUrls.cluster.href()}">Cluster</a><span class="sep" aria-hidden="true">/</span><h1>${name}</h1></div></header>
 <div class="scroll"><div class="page page-cluster"><section class="cluster" id="cluster-nodes" aria-label="Nodes" data-live>
 <div class="ov-head"><h2>Nodes</h2><span class="count">${nodes.length}</span><span class="dim">Desired release ${view.release.desired?.commit.slice(0, 12) ?? "manual"}</span></div>
 ${cleanupLine(c, nodes)}

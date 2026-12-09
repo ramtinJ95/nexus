@@ -3474,3 +3474,34 @@ test("a non-Claude queued thread, pipeline item peek, and thread session row use
   assert.doesNotMatch(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t1"/, "the non-Claude worker's own session has no Close button");
   assert.match(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t2"/, "another session of the same harness still offers Close");
 });
+
+test("/usage performs none of the heavy per-thread detail reads that Home needs for its inbox cards", async (t) => {
+  const s = await seeded(t, landingOptions());
+  const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Failed work", claude: "fix it" })).text) as Thread;
+  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  const asked = await s.start("acme", "Needs judgment");
+  s.registry.questions.askQuestion({ kind: "judgment", id: "judgment:1", thread: asked.id, failure: 1, text: "The pylon failed.", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: Date.now() });
+
+  const heavy = [
+    ["previews", t.mock.method(s.registry.threads, "previews")],
+    ["outputs", t.mock.method(s.registry.threads, "outputs")],
+    ["sessions", t.mock.method(s.registry.threads, "sessions")],
+    ["judgments", t.mock.method(s.registry.judgments, "judgments")],
+    ["bootHold", t.mock.method(s.registry.threads, "bootHold")],
+    ["reviews", t.mock.method(s.registry.reviews, "reviews")],
+  ] as const;
+
+  const usage = await s.call("GET", "/usage");
+  assert.equal(usage.status, 200);
+  assert.equal(needsCount(usage.text), "2", "the sidebar still counts both needs");
+  assert.deepEqual(
+    Object.fromEntries(heavy.map(([name, mock]) => [name, mock.mock.callCount()])),
+    { previews: 0, outputs: 0, sessions: 0, judgments: 0, bootHold: 0, reviews: 0 },
+    "/usage reads no full thread detail or review list",
+  );
+
+  for (const [, mock] of heavy) mock.mock.resetCalls();
+  const homeRes = await s.call("GET", "/");
+  assert.equal(homeRes.status, 200);
+  assert.ok(heavy[0][1].mock.callCount() > 0 && heavy[3][1].mock.callCount() > 0, "Home loads thread details for its Needs you cards");
+});

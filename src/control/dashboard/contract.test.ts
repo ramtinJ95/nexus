@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { factsData, factsOf, growParts, keeping, noticeHash, noticeOf, storageKeys, unticked, type Facts, type Storage } from "./contract.ts";
+import { factsData, factsOf, foldHref, growParts, keeping, noticeHash, noticeOf, pageUrls, storageKeys, unticked, type Facts, type Storage } from "./contract.ts";
 import { ago, dataset, grows, growing, html, since } from "./view.ts";
 
 /** An element's `data-*` attributes as the browser's `dataset` reads them. */
@@ -62,4 +62,29 @@ test("kept storage reads back what was written, and a null write removes it", ()
   assert.deepEqual([read(storageKeys.review("th-0123456789ab")), [...items.keys()]], ["{}", ["nexus.review.th-0123456789ab"]]);
   write(storageKeys.review("th-0123456789ab"), null);
   assert.equal(read(storageKeys.review("th-0123456789ab")), null);
+});
+
+test("every page URL builder produces a path matched by its own pattern", () => {
+  const pathOf = (href: string) => decodeURIComponent(new URL(href, "http://nexus").pathname);
+  const samples: readonly [string, RegExp, string, string | null][] = [
+    ["home", pageUrls.home.pattern, pageUrls.home.href(), null],
+    ["newThread", pageUrls.newThread.pattern, pageUrls.newThread.href("acme"), null],
+    ["newProject", pageUrls.newProject.pattern, pageUrls.newProject.href(), null],
+    ["usage", pageUrls.usage.pattern, pageUrls.usage.href({ period: "7d", project: "acme" }), null],
+    ["pipeline", pageUrls.pipeline.pattern, pageUrls.pipeline.href(), null],
+    ["cluster", pageUrls.cluster.pattern, pageUrls.cluster.href(), null],
+    ["health", pageUrls.health.pattern, pageUrls.health.href(), null],
+    ["foldClosed", pageUrls.foldClosed.pattern, foldHref("closed", "acme", 2, "bug"), null],
+    ["foldQuiet", pageUrls.foldQuiet.pattern, foldHref("quiet", null), null],
+    ["thread", pageUrls.thread.pattern, pageUrls.thread.href("th-0123456789ab", "write"), "th-0123456789ab"],
+    ["threadStream", pageUrls.threadStream.pattern, pageUrls.threadStream.href("th-0123456789ab"), "th-0123456789ab"],
+    ["node", pageUrls.node.pattern, pageUrls.node.href("rj-firebat"), "rj-firebat"],
+    ["asset", pageUrls.asset.pattern, pageUrls.asset.href("client.js", "abc123"), "client.js"],
+  ];
+  assert.equal(samples.length, Object.keys(pageUrls).length);
+  for (const [name, pattern, href, param] of samples) {
+    const match = pattern.exec(pathOf(href));
+    assert.ok(match !== null, `${name}: ${href} matches ${pattern}`);
+    if (param !== null) assert.equal(match[1], param, name);
+  }
 });

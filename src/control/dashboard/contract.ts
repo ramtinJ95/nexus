@@ -60,6 +60,45 @@ export const narrow = "(max-width: 760px)";
 export const peekParam = "peek";
 export const peekHref = (key: string) => `/?${peekParam}=${encodeURIComponent(key)}`;
 
+/**
+ * Every dashboard page URL: its builder (`href`) and its route matcher (`pattern`), shared by the templates and
+ * `dashboard-routes.ts` so links and routes cannot drift apart.
+ */
+export const pageUrls = {
+  home: { pattern: /^\/$/, href: () => "/" },
+  newThread: {
+    pattern: /^\/threads\/new$/,
+    href: (project?: string | null) => project == null ? "/threads/new" : `/threads/new?project=${encodeURIComponent(project)}`,
+  },
+  newProject: { pattern: /^\/projects\/new$/, href: () => "/projects/new" },
+  usage: {
+    pattern: /^\/usage$/,
+    href: (query?: { period: string; project: string | null }) =>
+      query === undefined ? "/usage" : `/usage?period=${query.period}${query.project === null ? "" : `&project=${encodeURIComponent(query.project)}`}`,
+  },
+  pipeline: { pattern: /^\/pipeline$/, href: () => "/pipeline" },
+  cluster: { pattern: /^\/cluster$/, href: () => "/cluster" },
+  health: { pattern: /^\/health$/, href: () => "/health" },
+  foldClosed: { pattern: /^\/threads\/closed$/, href: () => "/threads/closed" },
+  foldQuiet: { pattern: /^\/threads\/quiet$/, href: () => "/threads/quiet" },
+  thread: {
+    pattern: /^\/threads\/([^/]+)$/,
+    href: (id: string, hash?: string) => hash === undefined ? `/threads/${id}` : `/threads/${id}#${hash}`,
+  },
+  threadStream: { pattern: /^\/threads\/([^/]+)\/stream$/, href: (id: string) => `/threads/${id}/stream` },
+  node: { pattern: /^\/nodes\/([^/]+)$/, href: (name: string) => `/nodes/${encodeURIComponent(name)}` },
+  asset: {
+    pattern: /^\/assets\/([\w.-]+)$/,
+    href: (file: string, version?: string) => version === undefined ? `/assets/${file}` : `/assets/${file}?v=${version}`,
+  },
+} as const;
+
+export type FoldKind = "quiet" | "closed";
+export const foldUrls = { quiet: pageUrls.foldQuiet, closed: pageUrls.foldClosed } as const;
+/** A fold's page of `project`'s threads, or of every project's when it is null, that match `query` when it is not empty. */
+export const foldHref = (kind: FoldKind, project: string | null, page = 1, query = "") =>
+  `${foldUrls[kind].href()}?${new URLSearchParams([...project === null ? [] : [["project", project]], ...page > 1 ? [["page", String(page)]] : [], ...query === "" ? [] : [["q", query]]])}`;
+
 /** When a thread was last active: its creation, human or agent activity, or latest reply. */
 export const lastActive = (t: { createdAt: number; lastHumanActivityAt?: number | null; lastAgentActivityAt?: number | null; lastReplyAt?: number | null }) =>
   Math.max(t.createdAt, t.lastHumanActivityAt ?? 0, t.lastAgentActivityAt ?? 0, t.lastReplyAt ?? 0);

@@ -2,7 +2,7 @@
 import { checkKey, healthView, worst } from "../doctor-model.ts";
 import type { DoctorReport } from "../../contract/reports.ts";
 import { Html, html, dot, localAt, menu, state } from "./view.ts";
-import type { Context } from "./context.ts";
+import type { ShellContext } from "./context.ts";
 import { layout, statusTone as tone } from "./shell.ts";
 import { checkName, problemsText } from "../plain-wording.ts";
 import { changesKept, doctorSchedule } from "../wording.ts";
@@ -14,7 +14,7 @@ const at = (iso: string) => localAt(Date.parse(iso));
  * recorded, and every change kept, newest first. `data-health-through` names the newest problem shown, which the page
  * marks seen once the person looks at it.
  */
-export function healthPage(c: Context, latest: DoctorReport | null): Html {
+export function healthPage(c: ShellContext, latest: DoctorReport | null): Html {
   const view = healthView(latest, c.health.states);
   const open = new Map(view.problems.map((p) => [checkKey(p), p]));
   const shown = latest?.checks ?? view.problems;

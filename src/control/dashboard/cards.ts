@@ -13,7 +13,8 @@ import type { ClaudeQuestion, HoldsQuestion, JudgmentQuestion, ProposalQuestion,
 import type { judgmentOptions } from "../judgment.ts";
 import type { proposalOptions } from "../planning.ts";
 import { Html, html, act, ago, short } from "./view.ts";
-import type { LandRefusal, Context } from "./context.ts";
+import type { LandRefusal, ThreadContext } from "./context.ts";
+import { pageUrls } from "./contract.ts";
 import { prose } from "./markdown.ts";
 import { landingTrack } from "./lifecycle.ts";
 import { notConfigured } from "../not-configured.ts";
@@ -54,7 +55,7 @@ const offerOf = <Q extends Exclude<Question, ClaudeQuestion>>(q: Q, option: stri
  * Above the questions, each judgment of the thread's failed pylon: what failed, the verdict and who gave it, and what
  * Nexus did, with what the judgment was asked and what it answered. A question it asks is the question card below.
  */
-export function judgmentCards(c: Context, d: ThreadDetail): Html[] {
+export function judgmentCards(c: ThreadContext, d: ThreadDetail): Html[] {
   return d.judgments.map((j) => {
     const did = j.outcome !== null ? `Nexus ${j.outcome}.` : j.question !== null ? "It waits for your answer below." : j.verdict === null ? "Nexus acts on its answer." : "Nexus acts on it now.";
     return html`<section class="landing judgment" data-judgment="${j.failure}" aria-label="Judgment of a failure">
@@ -72,11 +73,11 @@ ${j.brief !== null && html`<details><summary>What the judgment was asked and ans
  * ones as a line saying what the answer was. A Claude worker's open ask is a form, and an answered one shows in the
  * conversation instead. As with landing, the page says up front when the answer route would refuse this device.
  */
-export function questionCards(c: Context, d: ThreadDetail): Html[] {
+export function questionCards(c: ThreadContext, d: ThreadDetail): Html[] {
   return d.questions.filter((q) => q.kind !== "ask" || q.answer === null).map((q) => questionCard(c, q));
 }
 
-export function questionCard(c: Context, q: Question): Html {
+export function questionCard(c: ThreadContext, q: Question): Html {
   if (q.kind === "ask") return askCard(c, q);
   if (q.withdrawn !== undefined) {
     return html`<section class="landing question answered" data-question="${q.id}" aria-label="Withdrawn question"><div class="question-text">${prose(q.text)}</div>
@@ -106,7 +107,7 @@ export function questionCard(c: Context, q: Question): Html {
  * takes several, each option's preview, an answer of the person's own, and notes. client.js sends it as the answer's
  * choices. The terminal's dialog stays open meanwhile, and whichever answers first is the answer.
  */
-function askCard(c: Context, q: ClaudeQuestion): Html {
+function askCard(c: ThreadContext, q: ClaudeQuestion): Html {
   const asked = q.ask.questions;
   const refusal = c.answerRefusal(q);
   // Each field has an ID, so a swap of the region keeps the focus in it.
@@ -139,7 +140,7 @@ export const holdsList = (holds: readonly { text: string }[]): Html => html`<ul 
  * the pull request, which its head and strip say, and folds what the person need not read to decide. `lands` is whether
  * the thread's project lands its reviews on its own.
  */
-export function landing(c: Context, d: ServerDetail, lands: boolean, place: Place = "page"): Html | null {
+export function landing(c: ThreadContext, d: ServerDetail, lands: boolean, place: Place = "page"): Html | null {
   const r = d.review;
   if (r == null) return null;
   const card = place === "inbox";
@@ -157,7 +158,7 @@ ${top(title)}
 <ol class="land-steps">${track.steps.map(({ step, label, state }) => html`<li class="land-step land-${state}"${state === "now" && html` aria-current="step"`}>${label}${state === "skipped" && (step === "verifying" ? unverified : " (nothing to deploy)")}</li>`)}</ol>
 ${phase.kind === "quoting" ? html`<p class="land-note">The reviewer quotes, from the description as it is now, what could not be checked live at ${short(r.rounds.at(-1)!.head)}, then .nexus/check runs there.</p>`
   : phase.kind === "checking" ? html`<p class="land-note">.nexus/check runs at ${short(r.rounds.at(-1)!.head)}, unless it passed there already.</p>`
-  : phase.kind === "verifying" ? html`<p class="land-note">${phase.thread === null && phase.refused !== undefined ? html`No node can take the verify pylon yet: ${phase.refused}` : html`.nexus/verify runs at ${short(r.rounds.at(-1)!.head)} in a verify pylon${phase.thread !== null && html`, <a href="/threads/${phase.thread}">${phase.thread}</a>`}.`}</p>`
+  : phase.kind === "verifying" ? html`<p class="land-note">${phase.thread === null && phase.refused !== undefined ? html`No node can take the verify pylon yet: ${phase.refused}` : html`.nexus/verify runs at ${short(r.rounds.at(-1)!.head)} in a verify pylon${phase.thread !== null && html`, <a href="${pageUrls.thread.href(phase.thread)}">${phase.thread}</a>`}.`}</p>`
   : phase.kind === "merging" && phase.waiting !== undefined ? html`<p class="land-note">Waiting while ${phase.waiting}, since landings deploy one at a time, then merging ${short(r.rounds.at(-1)!.head)}.</p>`
   : phase.kind === "merging" && phase.checks !== undefined ? html`<p class="land-note">Waiting for the pull request's GitHub checks to pass, then merging ${short(r.rounds.at(-1)!.head)}. Failed checks, or checks still running an hour after the wait began, come to you.</p>`
   : phase.kind === "merging" ? html`<p class="land-note">Checking the merge policy again with what GitHub says now, then merging ${short(r.rounds.at(-1)!.head)}.</p>`
@@ -223,7 +224,7 @@ ${moved !== null ? html`<p class="land-note">The PR watch last read the pull req
  * One that merged or closed outside the review has nothing left to review. Cancelling it ends it for the person, who
  * then owns the pull request, and archives its reviewer.
  */
-function heldReview(c: Context, d: ServerDetail, r: Review, pr: ReturnType<typeof reviewPr>, land: boolean, place: Place, named: (title: string) => Html, top: (title: string) => Html | false): Html {
+function heldReview(c: ThreadContext, d: ServerDetail, r: Review, pr: ReturnType<typeof reviewPr>, land: boolean, place: Place, named: (title: string) => Html, top: (title: string) => Html | false): Html {
   const card = place === "inbox";
   const outside = pr === undefined || pr.state === "open" ? null : pr.state;
   const refusal = land || c.landRefusal === "no review loop" ? c.landRefusal : null;
@@ -232,7 +233,7 @@ function heldReview(c: Context, d: ServerDetail, r: Review, pr: ReturnType<typeo
   const title = outside === "merged" ? "Merged outside its review" : outside === "closed" ? "Closed outside its review" : needLabels["held-review"];
   return html`<section class="landing held-review" ${named(title)}>
 ${top(title)}
-<p class="land-meta">${card ? "Reviewer" : `Ended in ${roundOf(r)} · reviewer`} <a href="/threads/${r.reviewer}">${r.reviewer}</a> on ${r.models.reviewer} (${r.reviewerKind})${r.second?.kind === "worker" && html` · second reviewer <a href="/threads/${r.second.thread}">${r.second.thread}</a> on ${r.second.model}`}</p>
+<p class="land-meta">${card ? "Reviewer" : `Ended in ${roundOf(r)} · reviewer`} <a href="${pageUrls.thread.href(r.reviewer)}">${r.reviewer}</a> on ${r.models.reviewer} (${r.reviewerKind})${r.second?.kind === "worker" && html` · second reviewer <a href="${pageUrls.thread.href(r.second.thread)}">${r.second.thread}</a> on ${r.second.model}`}</p>
 ${reviewersNote(r) !== null && html`<p class="land-note">${reviewersNote(r)}</p>`}
 ${r.phase.kind === "needs-person" && holdsList(r.phase.holds)}
 ${outside === "merged" ? html`<p class="land-note">Pull request #${r.pr.number} merged on GitHub outside this review, so nothing is left to review or land.${c.deploys(r) && " Nexus deploys only what it lands, so deploy the merge commit with nexus deploy if it should run."} Cancel the review once nothing more is needed.</p>`
@@ -255,7 +256,7 @@ export function resumeCard(t: Thread, why: string, place: Place = "page"): Html 
   return html`<section class="landing nudge" aria-labelledby="${id("resume-h")}">
 <div class="land-top"><h2 id="${id("resume-h")}">${needLabels.resume}</h2></div>
 <p class="land-note">${why} Write to it to resume it.</p>
-<div class="land-act need-act"><a class="btn btn-primary" href="/threads/${t.id}#write" data-write>Write to it</a></div>
+<div class="land-act need-act"><a class="btn btn-primary" href="${pageUrls.thread.href(t.id, "write")}" data-write>Write to it</a></div>
 </section>`;
 }
 
@@ -268,6 +269,6 @@ export function nudgeCard(t: Thread, place: Place = "page"): Html {
   return html`<section class="landing nudge" aria-labelledby="${id("nudge-h")}">
 <div class="land-top"><h2 id="${id("nudge-h")}">${needLabels.nudge}</h2></div>
 <p class="land-note">${stoppedShort}, so Nexus stopped nudging it. Write to it to say what to do next: your message makes the thread yours, and Nexus leaves it alone from then on.</p>
-<div class="land-act need-act"><a class="btn btn-primary" href="/threads/${t.id}#write" data-write>Write to it</a></div>
+<div class="land-act need-act"><a class="btn btn-primary" href="${pageUrls.thread.href(t.id, "write")}" data-write>Write to it</a></div>
 </section>`;
 }

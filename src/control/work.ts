@@ -45,3 +45,20 @@ export function needsOf(w: Work, detail: (thread: Thread) => ServerDetail): Inbo
   ].sort((a, b) => a.since - b.since);
   return [...cards, ...held];
 }
+
+/** How many items wait on the person, counted without building full thread details (for the sidebar badge). */
+export function needsCount(w: Work): number {
+  let count = 0;
+  const carded = new Set<ThreadId>();
+  for (const t of w.threads) {
+    const needs = personNeeds(w.registry, t, w.now);
+    if (needs.length === 0) continue;
+    count += needs.length;
+    carded.add(t.id);
+  }
+  const holds = (id: ThreadId) => w.stage(id).phase.kind === "held";
+  count += w.items.filter((item) => item.phase.kind === "held").length;
+  count += w.registry.projects.projects().flatMap((p) => w.queuedIn(p.id)).filter((q) => holds(q.id)).length;
+  count += w.threads.filter((t) => isOpenStatus(t.status) && !carded.has(t.id) && holds(t.id)).length;
+  return count;
+}

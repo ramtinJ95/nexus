@@ -5,11 +5,11 @@
  */
 import type { Thread } from "../thread-store.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
-import { peekHref } from "./contract.ts";
+import { pageUrls, peekHref } from "./contract.ts";
 import type { Project, PipelineItem } from "../../contract/projects.ts";
 import { needKind, needLabels, roundOf } from "../wording.ts";
 import { Html, html, act, since, dot, icon, ago, state, actualBadge, threadState, dims, type Part, type Tone } from "./view.ts";
-import type { Context, Latest, Peek } from "./context.ts";
+import type { FoldContext, HomeContext, Latest, Peek } from "./context.ts";
 import type { HeldWork } from "../work.ts";
 import { span } from "./elapsed.ts";
 import { prose } from "./markdown.ts";
@@ -26,7 +26,7 @@ import type { Person } from "../../foundation/ids.ts";
  * lists' Mine switch hides. Undefined on a solo install, whose rows stay as they were.
  */
 type Owned = { person: Person; theirs: boolean } | undefined;
-export const ownedBy = (c: Context, person: Person): Owned => !c.shared ? undefined : { person, theirs: c.viewer !== null && person !== c.viewer };
+export const ownedBy = (c: Pick<FoldContext, "shared" | "viewer">, person: Person): Owned => !c.shared ? undefined : { person, theirs: c.viewer !== null && person !== c.viewer };
 export const ownerAttrs = (o: Owned): Part => o !== undefined && html` data-owner="${o.person}"${o.theirs && " data-theirs"}`;
 /** The owner's login before its `@`, as a company tailnet's logins share their domain, with the whole login as its title. */
 export const ownerName = (o: NonNullable<Owned>): Html => html`<span class="owner" title="${o.person}">${o.person.split("@")[0]}</span>`;
@@ -45,22 +45,22 @@ export const itemActions = (i: PipelineItem, p: Project): Part => i.thread === n
  */
 export interface Line { key: string; title: string; project: string; life: Life; state: readonly [string, Tone]; when: Part; dim: boolean; order: number; carded?: true; owned?: Owned }
 
-const threadLine = (c: Context, t: Thread): Line => {
+const threadLine = (c: HomeContext, t: Thread): Line => {
   const r = c.row(t);
   return {
     key: t.id, title: t.title, project: t.project, life: lifeOfThread(c, t.id), state: threadState(r, c.now), dim: dims(r), order: -lastActive(t), owned: ownedBy(c, t.owner),
     when: t.working && t.workingSince !== undefined ? since(t.workingSince, c.now) : span(lastActive(t), c.now) ?? "now",
   };
 };
-const queuedLine = (c: Context, q: QueuedThread): Line => ({ key: q.id, title: q.title, project: q.project, life: lifeOfThread(c, q.id), state: queuedLook(q), when: "queued", dim: false, order: 0, owned: ownedBy(c, q.owner) });
-const itemLine = (c: Context, i: PipelineItem): Line => ({ key: i.id, title: i.title, project: i.project, life: lifeOfItem(c, i), state: [i.phase.kind, phaseTone[i.phase.kind]], when: "item", dim: false, order: i.addedAt });
+const queuedLine = (c: HomeContext, q: QueuedThread): Line => ({ key: q.id, title: q.title, project: q.project, life: lifeOfThread(c, q.id), state: queuedLook(q), when: "queued", dim: false, order: 0, owned: ownedBy(c, q.owner) });
+const itemLine = (c: HomeContext, i: PipelineItem): Line => ({ key: i.id, title: i.title, project: i.project, life: lifeOfItem(c, i), state: [i.phase.kind, phaseTone[i.phase.kind]], when: "item", dim: false, order: i.addedAt });
 
 /**
  * Every piece of work once, at its stage: items not yet threads, queued threads, and open builder threads, and an
  * archived one only once it landed, for `deployedForMs` after its archive. A review's reviewer and check threads show
  * on their builder's line.
  */
-export function flightLines(c: Context): Map<Stage, Line[]> {
+export function flightLines(c: HomeContext): Map<Stage, Line[]> {
   const recent = (t: Thread) => isOpenStatus(t.status) || (t.status === "archived" && t.archivedAt !== undefined && c.now - t.archivedAt < deployedForMs);
   const lines = [
     ...c.items.filter((i) => i.thread === null).map((i) => itemLine(c, i)),
@@ -85,7 +85,7 @@ export function flightRows(placed: Map<Stage, Line[]>, cards: ReadonlySet<string
 }
 
 /** Work held for the person, as a line of the stack would show it. */
-export const heldLine = (c: Context, w: HeldWork): Line => w.kind === "item" ? itemLine(c, w.item) : w.kind === "queued" ? queuedLine(c, w.q) : threadLine(c, w.thread);
+export const heldLine = (c: HomeContext, w: HeldWork): Line => w.kind === "item" ? itemLine(c, w.item) : w.kind === "queued" ? queuedLine(c, w.q) : threadLine(c, w.thread);
 
 
 /** A line of the stack, a link to its preview, which for work in Needs you is its card there. */
@@ -121,7 +121,7 @@ const mineOf = (lines: readonly Line[]) => lines.filter((l) => l.owned?.theirs !
 /** The key a preview goes by, which its close link and the stack's lines name. */
 export const peekKey = (p: Peek) => p.kind === "thread" ? p.d.thread.id : p.kind === "queued" ? p.q.id : p.item.id;
 
-const close = html`<a class="icon-btn peek-close" href="/" data-peek="" aria-label="Close the preview" title="Close (Esc)">${icon("cross")}</a>`;
+const close = html`<a class="icon-btn peek-close" href="${pageUrls.home.href()}" data-peek="" aria-label="Close the preview" title="Close (Esc)">${icon("cross")}</a>`;
 
 /** What moves the work on next, said once: what of it waits on the person, or what the step it is on does next, or what is given in its place. */
 function next(life: Life, said?: Html): Html {
@@ -140,7 +140,7 @@ function latest({ reply, asked }: Latest, now: number): Html {
 }
 
 /** What an item waits to start after and its brief, which its preview and its Needs you card show. */
-export function itemBrief(c: Context, i: PipelineItem): Html {
+export function itemBrief(c: HomeContext, i: PipelineItem): Html {
   // An item that became a thread previews as that thread, so one that waits on the person leads to its card.
   const after = i.after.map((id) => {
     const x = c.pipeline.get(id);
@@ -151,14 +151,14 @@ ${i.brief === null ? html`<p class="empty">No brief.</p>` : html`<div class="pee
 }
 
 /** The preview: where the work is, what moves it on, its latest reply, and the way to its page. */
-export function peekView(c: Context, p: Peek | null): Html | false {
+export function peekView(c: HomeContext, p: Peek | null): Html | false {
   if (p === null) return false;
   if (p.kind === "item") {
     const i = p.item;
     const project = c.projects.find((x) => x.id === i.project);
     const life = lifeOfItem(c, i);
     return html`<section class="peek" aria-labelledby="peek-h" data-peek-key="${i.id}">
-<header class="peek-head"><span class="peek-proj">${i.project}<span class="dim"> item </span><code>${i.id}</code></span><h2 id="peek-h">${dot(phaseTone[i.phase.kind], i.phase.kind)}<span>${i.title}</span></h2>${i.thread !== null && html`<a class="btn btn-xs" href="/threads/${i.thread}">Open thread</a>`}${close}</header>
+<header class="peek-head"><span class="peek-proj">${i.project}<span class="dim"> item </span><code>${i.id}</code></span><h2 id="peek-h">${dot(phaseTone[i.phase.kind], i.phase.kind)}<span>${i.title}</span></h2>${i.thread !== null && html`<a class="btn btn-xs" href="${pageUrls.thread.href(i.thread)}">Open thread</a>`}${close}</header>
 ${lifeTrack(life, false)}
 ${next(life)}
 ${itemBrief(c, i)}
@@ -171,7 +171,7 @@ ${project !== undefined && itemActions(i, project)}
     const life = lifeOfThread(c, q.id);
     const [label, tone] = queuedLook(q);
     return html`<section class="peek" aria-labelledby="peek-h" data-peek-key="${q.id}">
-<header class="peek-head"><span class="peek-proj">${q.project}</span><h2 id="peek-h">${dot(tone, label)}<span>${q.title}</span></h2><a class="btn btn-xs" href="/threads/${q.id}">Open thread</a>${close}</header>
+<header class="peek-head"><span class="peek-proj">${q.project}</span><h2 id="peek-h">${dot(tone, label)}<span>${q.title}</span></h2><a class="btn btn-xs" href="${pageUrls.thread.href(q.id)}">Open thread</a>${close}</header>
 ${lifeTrack(life, false)}
 ${next(life, q.waits.every((w) => w.state === "landed") ? undefined : html`<ul class="peek-waits">${q.waits.map((w) => html`<li>${state(w.state, w.state === "landed" ? "ok" : w.state === "blocked" ? "bad" : "idle")} <a class="link" href="${peekHref(w.thread)}" data-peek="${w.thread}">${c.title(w.thread)}</a>: ${w.why}</li>`)}</ul>`)}
 <p class="peek-meta">Starts on ${q.node} with ${q.resources.cpus} CPUs, ${q.resources.memoryGiB} GiB of memory and ${q.resources.diskGiB} GiB of disk.</p>
@@ -185,7 +185,7 @@ ${next(life, q.waits.every((w) => w.state === "landed") ? undefined : html`<ul c
   const r = d.review;
   const pr = d.pullRequests.find((x) => x.state === "open") ?? d.pullRequests.at(-1);
   return html`<section class="peek" aria-labelledby="peek-h" data-peek-key="${t.id}">
-<header class="peek-head"><span class="peek-proj">${t.project}</span><h2 id="peek-h">${dot(tone, label)}<span>${t.title}</span></h2><a class="btn btn-xs btn-primary" href="/threads/${t.id}">Open thread</a>${close}</header>
+<header class="peek-head"><span class="peek-proj">${t.project}</span><h2 id="peek-h">${dot(tone, label)}<span>${t.title}</span></h2><a class="btn btn-xs btn-primary" href="${pageUrls.thread.href(t.id)}">Open thread</a>${close}</header>
 ${role === "builder" ? html`${lifeTrack(life!, false)}
 ${next(life!)}` : roleLine(c, t.id, role)}
 <dl class="peek-facts">
