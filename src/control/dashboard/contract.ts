@@ -61,6 +61,7 @@ export const peekParam = "peek";
 export const peekHref = (key: string) => `/?${peekParam}=${encodeURIComponent(key)}`;
 
 const threadPattern = /^\/threads\/([^/]+)$/;
+const homeHref = (hash?: `#${string}`) => hash === undefined ? "/" : `/${hash}`;
 
 /**
  * Every dashboard page URL: its builder (`href`) and its route matcher (`pattern`), shared by the templates,
@@ -69,9 +70,9 @@ const threadPattern = /^\/threads\/([^/]+)$/;
 export const pageUrls = {
   home: {
     pattern: /^\/$/,
-    href: (hash?: string) => hash === undefined ? "/" : `/#${hash.replace(/^#/, "")}`,
-    needsYou: () => "/#needs-you",
-    inFlight: () => "/#in-flight",
+    href: homeHref,
+    needsYou: () => homeHref("#needs-you"),
+    inFlight: () => homeHref("#in-flight"),
   },
   newThread: {
     pattern: /^\/threads\/new$/,

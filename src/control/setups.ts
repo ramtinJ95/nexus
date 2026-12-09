@@ -120,7 +120,8 @@ export function setupStore(dir: string): SetupStore {
   const bundlesOf = (person: Person) => join(dir, `${encodeURIComponent(person)}.bundles`);
   const archiveOf = (person: Person, id: BundleId) => join(bundlesOf(person), bundleFileName(id));
   const locks = keyedReadWriteLock<Person>();
-  const prefixCache = new Map<Person, { stamp: string; ok: true; prefixes: PromptPrefixes | null } | { stamp: string; ok: false; error: Error }>();
+  type PrefixOutcome = { ok: true; prefixes: PromptPrefixes | null } | { ok: false; error: Error };
+  const prefixCache = new Map<Person, { stamp: string; load: Promise<PrefixOutcome> }>();
 
   const read = async (person: Person) => storedNow(await readPersonJson<Stored | OldStored>(personJsonPath(dir, person), "the setup", person, () => ({ files: {}, leftOut: [] })));
   async function archive(person: Person, id: BundleId): Promise<Buffer | null> {
@@ -157,25 +158,30 @@ export function setupStore(dir: string): SetupStore {
         }
         stamp = `stat:${code ?? "unknown"}`;
         const cached = prefixCache.get(person);
-        if (cached !== undefined && !cached.ok && cached.stamp === stamp) throw cached.error;
+        if (cached !== undefined && cached.stamp === stamp) {
+          const outcome = await cached.load;
+          if (outcome.ok) return outcome.prefixes;
+          throw outcome.error;
+        }
         const error = new Error(`the setup of ${person} cannot be read: ${code ?? "unknown"}`);
-        prefixCache.set(person, { stamp, ok: false, error });
+        prefixCache.set(person, { stamp, load: Promise.resolve({ ok: false, error }) });
         throw error;
       }
       const cached = prefixCache.get(person);
+      let load: Promise<PrefixOutcome>;
       if (cached !== undefined && cached.stamp === stamp) {
-        if (cached.ok) return cached.prefixes;
-        throw cached.error;
+        load = cached.load;
+      } else {
+        // Share the in-flight read across concurrent callers seeing the same stamp so a malformed file fails with one Error.
+        load = read(person).then(
+          (stored): PrefixOutcome => ({ ok: true, prefixes: stored.promptPrefix ?? null }),
+          (err): PrefixOutcome => ({ ok: false, error: err instanceof Error ? err : new Error(String(err)) }),
+        );
+        prefixCache.set(person, { stamp, load });
       }
-      try {
-        const prefixes = (await read(person)).promptPrefix ?? null;
-        prefixCache.set(person, { stamp, ok: true, prefixes });
-        return prefixes;
-      } catch (err) {
-        const error = err instanceof Error ? err : new Error(String(err));
-        prefixCache.set(person, { stamp, ok: false, error });
-        throw error;
-      }
+      const outcome = await load;
+      if (outcome.ok) return outcome.prefixes;
+      throw outcome.error;
     },
     frozen: (person) => locks.read(person, async () => {
       const { files, bundle, promptPrefix } = await read(person);

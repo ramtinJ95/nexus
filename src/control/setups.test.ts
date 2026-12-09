@@ -178,6 +178,16 @@ test("promptPrefixes returns stored prefixes alone, caches them by file state, a
   await assert.rejects(async () => { try { await store.promptPrefixes(alice); } catch (e) { err3 = e; throw e; } }, /cannot be read: not JSON/);
   assert.notEqual(err3, err1, "changed damaged file produces a fresh failure");
 
+  // Concurrent reads of a fresh unchanged damaged file share one in-flight read and reject with the same Error.
+  await writeFile(file, "{bad-concurrent");
+  await utimes(file, 1_700_000_004, 1_700_000_004);
+  const settled = await Promise.allSettled(Array.from({ length: 10 }, () => store.promptPrefixes(alice)));
+  const errors = settled.map((r) => {
+    assert.equal(r.status, "rejected");
+    return r.reason;
+  });
+  assert.equal(new Set(errors).size, 1, "concurrent reads of one malformed file share one Error instance");
+
   await rm(file);
   assert.equal(await store.promptPrefixes(alice), null, "removed file clears the cache");
 });

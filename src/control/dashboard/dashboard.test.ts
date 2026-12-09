@@ -3651,10 +3651,13 @@ test("an unreadable setup file leaves dashboard pages answering 200 and logs onc
   t.mock.method(console, "error", (msg: unknown) => { logged.push(String(msg)); });
   const s = await seeded(t, { setups: setupStore(dir) });
 
-  const first = await s.call("GET", "/");
-  assert.equal(first.status, 200, "home answers 200 even with a damaged setup file");
-  assert.match(first.text, /Sent directly to Claude Code as its first prompt/, "renders without a prefix hint");
-  assert.equal(logged.length, 1, "logs the setup read failure once");
+  // Concurrent initial renders against the same damaged setup file all answer 200 and log the failure once.
+  const burst = await Promise.all(Array.from({ length: 6 }, () => s.call("GET", "/")));
+  for (const res of burst) {
+    assert.equal(res.status, 200, "home answers 200 even with a damaged setup file");
+    assert.match(res.text, /Sent directly to Claude Code as its first prompt/, "renders without a prefix hint");
+  }
+  assert.equal(logged.length, 1, "logs the setup read failure once across concurrent renders");
   assert.match(logged[0]!, /cannot be read: not JSON/);
 
   const second = await s.call("GET", "/");
