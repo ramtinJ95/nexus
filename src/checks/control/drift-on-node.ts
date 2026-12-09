@@ -22,12 +22,15 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PylonId } from "../../foundation/ids.ts";
+import { CliError } from "../../cli/errors.ts";
+import { projectRoutes } from "../../contract/projects.ts";
+import { threadRoutes, type Thread } from "../../contract/threads.ts";
 import type { JobStatus } from "../../protocol/jobs.ts";
 import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 
-const { probeConfig, stateRoot, host, serveJson, routes, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3], opens: "previews", resolvesToProbe: true });
+const { probeConfig, stateRoot, host, serveJson, routes, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ probeJson: process.argv[2], image: process.argv[3], opens: "previews", resolvesToProbe: true });
 
 const serveBefore = await serveJson();
 const routesBefore = await routes();
@@ -39,18 +42,20 @@ await refuseServedPorts(defaultPreviewPorts, { exceptGateway: true });
 async function plane(dir: string) {
   const controlPlane = await startPlane(planeConfig(dir));
   const api = apiClient(host, () => controlPlane.port);
-  const { call, expect, detail, runTool } = api;
+  const { request, detail, runTool } = api;
   const reaches = (threadId: string, state: string, timeoutMs: number) => api.reaches(threadId, state, timeoutMs, `${threadId}'s pylon`);
 
   /** A thread whose pylon runs and publishes a preview of web, and that preview's port once it is ready. */
   async function threadWithPreview(title: string): Promise<{ threadId: string; pylonId: PylonId; httpsPort: number }> {
-    if (!(await expect(200, "GET", "/projects") as { id: string }[]).some((p) => p.id === "drift-check")) {
-      await expect(201, "POST", "/projects", {
-        id: "drift-check", repoUrl: "https://github.com/octocat/Spoon-Knife.git", defaultBranch: "main", defaultNode: probeConfig.node,
-        resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+    if (!(await request(projectRoutes.list, {})).some((p) => p.id === "drift-check")) {
+      await request(projectRoutes.add, {
+        body: {
+          id: "drift-check", repoUrl: "https://github.com/octocat/Spoon-Knife.git", defaultBranch: "main", defaultNode: probeConfig.node,
+          resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+        },
       });
     }
-    const thread = await expect(201, "POST", "/threads", { project: "drift-check", title });
+    const thread = await request(threadRoutes.start, { body: { project: "drift-check", title } }) as Thread;
     started.push({ threadId: thread.id, pylonId: thread.pylonId, dir });
     await reaches(thread.id, "running", 10 * 60_000);
     await runTool(thread.id, `msg:${title}-preview`, declarePreview);
@@ -60,15 +65,18 @@ async function plane(dir: string) {
 
   /** Deletes the thread, if it is not deleted yet, and waits until the node has neither its pylon nor a route to it. */
   async function remove(threadId: string) {
-    const res = await call("DELETE", `/threads/${threadId}`);
-    if (res.status !== 200 && res.status !== 409) throw new Error(`DELETE /threads/${threadId}: HTTP ${res.status}: ${JSON.stringify(res.body)}`);
+    try {
+      await request(threadRoutes.delete, { thread: threadId });
+    } catch (err) {
+      if (!(err instanceof CliError && err.status === 409)) throw err;
+    }
     const s = started.find((s) => s.threadId === threadId)!;
     await reaches(threadId, "absent", 5 * 60_000);
     await until(`no port routes to ${s.pylonId}`, 2 * 60_000, async () => [...(await routes()).values()].some((r) => r.pylonId === s.pylonId) ? undefined : true);
     s.gone = true;
   }
 
-  return { controlPlane, expect, detail, reaches, threadWithPreview, remove, close: () => controlPlane.close() };
+  return { controlPlane, request, detail, reaches, threadWithPreview, remove, close: () => controlPlane.close() };
 }
 
 const declarePreview = `mkdir -p .nexus && cat > .nexus/services.yaml <<'YAML'
@@ -118,7 +126,7 @@ try {
   const t1 = await a.threadWithPreview("drift-t1");
   assert.ok(!routesBefore.has(t1.httpsPort), `T1 got port ${t1.httpsPort}, which the node already routed`);
   assert.deepEqual((await routes()).get(t1.httpsPort), { pylonId: t1.pylonId, service: "web" });
-  await a.expect(200, "POST", `/threads/${t1.threadId}/archive`);
+  await a.request(threadRoutes.archive, { thread: t1.threadId });
   await a.reaches(t1.threadId, "paused", 5 * 60_000);
   assert.deepEqual((await routes()).get(t1.httpsPort), { pylonId: t1.pylonId, service: "web" }, "a paused pylon keeps its route");
   pass(`T1 ${t1.threadId} published port ${t1.httpsPort} and paused, keeping it`);
