@@ -1,29 +1,41 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { ConversationId, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import type { RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
 import { streamedAnswer } from "../../control/harness/test-fixture.ts";
 import { verifyWatchedStreamEvents, type TimedWatchEvent } from "./stream-check-kit.ts";
+
+const thread = "th-000000000001";
+const liveEvent = (partial: string | null): RunLiveEvent => ({ type: "live", thread, queued: [], tools: [], partial, retry: null });
+const stateEvent = (): ThreadStateEvent => ({
+  type: "state", thread, status: "active", run: "idle", parkedTasks: 0, queued: 0, pylon: "running", failed: null, ports: [],
+});
+const entryEvent = (text: string): Extract<WatchEvent, { type: "entry" }> => {
+  const entry: EntryRecord = { id: 1 as EntryId, conversationId: 1 as ConversationId, kind: "pi.assistant" };
+  return { type: "entry", thread, entry, text };
+};
 
 function makeStream(words: number, { stepMs = 200, firstDelayMs = 100, clearedBeforeEntry = false, partialAfterEntry = false } = {}): { lines: TimedWatchEvent[]; sentAt: number } {
   const answer = streamedAnswer(words);
   const parts = answer.split(" ");
   const sentAt = 1_000;
   const lines: TimedWatchEvent[] = [
-    { at: 100, event: { type: "reset" } },
-    { at: 110, event: { type: "state" } },
-    { at: 120, event: { type: "live", partial: null } },
+    { at: 100, event: { type: "reset", thread, entries: [] } },
+    { at: 110, event: stateEvent() },
+    { at: 120, event: liveEvent(null) },
   ];
   let at = sentAt + firstDelayMs;
   for (let i = 1; i < parts.length; i++) {
-    lines.push({ at, event: { type: "live", partial: parts.slice(0, i).join(" ") } });
+    lines.push({ at, event: liveEvent(parts.slice(0, i).join(" ")) });
     at += stepMs;
   }
   if (clearedBeforeEntry) {
-    lines.push({ at, event: { type: "live", partial: null } });
-    lines.push({ at: at + 10, event: { type: "entry", entry: { kind: "pi.assistant" }, text: answer } });
+    lines.push({ at, event: liveEvent(null) });
+    lines.push({ at: at + 10, event: entryEvent(answer) });
   } else {
-    lines.push({ at, event: { type: "entry", entry: { kind: "pi.assistant" }, text: answer } });
-    if (partialAfterEntry) lines.push({ at: at + 5, event: { type: "live", partial: answer } });
-    lines.push({ at: at + 10, event: { type: "live", partial: null } });
+    lines.push({ at, event: entryEvent(answer) });
+    if (partialAfterEntry) lines.push({ at: at + 5, event: liveEvent(answer) });
+    lines.push({ at: at + 10, event: liveEvent(null) });
   }
   return { lines, sentAt };
 }
