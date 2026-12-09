@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
+import { harnessLogins, workerNames } from "../../protocol/harnesses.ts";
+import { defaultClaudeModel } from "../../protocol/models.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
 import { type Command, type Io, str, strs, resourcesOf, resourceOptions } from "../command.ts";
@@ -37,11 +39,18 @@ const autoReviewText = (project: Project) => {
   return mode === "yolo" ? `auto review and land, waiving holds, for ${setting.enabledBy}` : mode === "land" ? `auto review and land, for ${setting.enabledBy}` : `auto review, set by ${setting.enabledBy}`;
 };
 
+const defaultClaudeModelLabel = defaultClaudeModel.replace(
+  /^([a-z]+)-([a-z]+)-(\d+)-(\d+)$/,
+  (_, family: string, tier: string, major: string, minor: string) =>
+    `${family[0]!.toUpperCase()}${family.slice(1)} ${tier[0]!.toUpperCase()}${tier.slice(1)} ${major}.${minor}`,
+);
+const loginChoices = harnessLogins.join("|");
+
 const secondReviewText = (p: Project) => {
   const rule = p.secondReview;
   if (rule == null) return "no second reviewer";
   const prs = rule.always ? "every pull request" : `a pull request with ${[...rule.reserved ? ["a reserved path hold"] : [], ...rule.lines === null ? [] : [`at least ${rule.lines} changed lines`]].join(" or ")}`;
-  return `an independent second reviewer for ${prs}, on Claude Opus 5.5 unless a seat names another model`;
+  return `an independent second reviewer for ${prs}, on ${defaultClaudeModelLabel} unless a seat names another model`;
 };
 function secondReviewOf(flag: string): SecondReview | null {
   if (flag === "off") return null;
@@ -66,7 +75,7 @@ function seatOf(flag: string, value: string, named: Readonly<Record<string, Revi
 const seatText = (seat: ReviewerSeat | null) => seat === null ? "none"
   : "rule" in seat ? "another model family than the builder's"
   : seat.agent === "nexus" ? "the Nexus agent"
-  : `${seat.agent === "claude-code" ? "Claude Code" : seat.agent}${seat.model === undefined ? "" : ` on ${seat.model}`}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`}`;
+  : `${workerNames(seat.agent).label}${seat.model === undefined ? "" : ` on ${seat.model}`}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`}`;
 /** The project's own seats, or none when the install's apply. */
 const seatsOf = ({ roles }: Project) => [
   ...roles?.reviewer === undefined ? [] : [`reviewer ${seatText(roles.reviewer)}`],
@@ -138,12 +147,12 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
   "project edit": {
     help: [
       "  nexus project edit <id> [--node N|auto] [--branch B] [--cpus n] [--memory GiB] [--disk GiB]",
-      "    [--allow-host HOST]... [--login claude|chatgpt]... [--secret NAME:HOST[,HOST]...]...",
+      `    [--allow-host HOST]... [--login ${loginChoices}]... [--secret NAME:HOST[,HOST]...]...`,
       "    [--clear-hosts] [--clear-logins] [--clear-secrets] [--git-name NAME --git-email EMAIL | --clear-git-identity]",
       "    [--template-input PATH]... [--clear-template-inputs]   repository files, such as package-lock.json, that key the project's templates with .nexus/setup",
       "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer",
       "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own",
-      "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on Claude Opus 5.5 unless a seat names another model",
+      `    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on ${defaultClaudeModelLabel} unless a seat names another model`,
       "    [--reviewer-agent nexus|AGENT[:MODEL]|other-family|default]   who reviews the project's PRs: any harness whose worker can run, such as claude-code; default takes the install's seat",
       "    [--second-reviewer-agent claude-code[:MODEL]|none|default]   who the second reviewer is; none seats no second reviewer",
       "    [--rules-file PATH|- | --clear-rules]   the standing rules from a file, or - for stdin, or none",
@@ -205,7 +214,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
   "project add": {
     help: [
       "  nexus project add <id> (<repo-url> | --scratch) [--node N|auto] [--branch B] [--cpus n] [--memory GiB] [--disk GiB]",
-      "                    [--allow-host HOST]... [--login claude|chatgpt]... [--secret NAME:HOST[,HOST]...]... [--rules-file PATH|-]",
+      `                    [--allow-host HOST]... [--login ${loginChoices}]... [--secret NAME:HOST[,HOST]...]... [--rules-file PATH|-]`,
       "                    [--auto-review off|review|land|yolo]",
     ],
     args: [1, 2],

@@ -65,7 +65,7 @@ function stopped(d: ThreadDetail, since: Since): Ending | null {
   if (d.attention === "failed") return { outcome: "failed", text: `It failed: ${(d.pylon.failed ?? d.worker?.message ?? "no reason given").split("\n")[0]}` };
   const asked = d.questions.some((q) => q.answer === null && q.withdrawn === undefined && !since.questions.some((old) => old.id === q.id));
   if (asked) return { outcome: "waiting", text: `It asks you a question, which \`nexus show ${d.thread.id}\` shows` };
-  if (d.worker !== undefined && d.thread.sessionWaiting === true) return { outcome: "waiting", text: `Claude waits for your input in its terminal${d.thread.sessionWaitingMessage === undefined ? "" : `: ${d.thread.sessionWaitingMessage}`}` };
+  if (d.worker !== undefined && d.thread.sessionWaiting === true) return { outcome: "waiting", text: `${workerName(d)} waits for your input in its terminal${d.thread.sessionWaitingMessage === undefined ? "" : `: ${d.thread.sessionWaitingMessage}`}` };
   const parked = d.agent?.parkedTasks ?? 0;
   if (parked > 0) return { outcome: "parked", text: `${parked} parked tasks hold the run, which \`nexus retry ${d.thread.id}\` retries` };
   return null;
@@ -97,7 +97,7 @@ function deathEnding(d: ThreadDetail, died: NonNullable<ThreadDetail["thread"]["
  */
 function afterRun(d: ThreadDetail): Ending | null {
   const limit = d.thread.usageLimit;
-  if (limit !== undefined) return { outcome: "waiting", text: `Claude stopped on its usage limit${limit.resetsAt === null ? "" : `, which resets ${when(limit.resetsAt)}`}. Send it "continue" after the reset` };
+  if (limit !== undefined) return { outcome: "waiting", text: `${workerName(d)} stopped on its usage limit${limit.resetsAt === null ? "" : `, which resets ${when(limit.resetsAt)}`}. Send it "continue" after the reset` };
   if (d.thread.turnDied !== undefined) return deathEnding(d, d.thread.turnDied, 0);
   return d.attention === "decision" ? { outcome: "waiting", text: `It replied, and waits on your decision, which \`nexus show ${d.thread.id}\` says` } : { outcome: "replied", text: "It replied." };
 }
@@ -183,8 +183,9 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
     if (transcript === null) return null;
     if (transcript === "none") return { working: d.thread.sessionTurnRunning === true, live: { type: "live", thread: id, queued: [], tools: [], partial: null, retry: null } };
     const frame = claudePrinted(transcript);
+    const label = workerLabel(d);
     const claudeRendered = (entry: WorkerEntry): RenderedWorkerEntry => ({
-      entry, text: entry.kind === "result" && entry.isError ? `[tool error] ${clip(entry.output, 400)}` : claudeEntryText(entry, pullRequests),
+      entry, text: entry.kind === "result" && entry.isError ? `[tool error] ${clip(entry.output, 400)}` : claudeEntryText(entry, pullRequests, undefined, label),
     });
     if (frame?.reset === true) {
       pullRequests = new Set();
@@ -400,8 +401,9 @@ function lastOf<E>(entries: readonly E[], text: (e: E) => string, reply: (e: E) 
 }
 const repliedIn = (entry: EntryRecord) => (entry.model ?? []).some((m) => m.role === "assistant" && m.content.some((part) => part.type === "text" && part.text !== ""));
 
-/** The short label of the thread's worker's definition, which a worker command naming no harness takes as Claude Code's. */
+/** The short and full labels of the thread's worker's definition, which a worker command naming no harness takes as Claude Code's. */
 const workerName = (d: Pick<ThreadDetail, "worker">) => workerNames(d.worker?.harness ?? "claude-code").short;
+const workerLabel = (d: Pick<ThreadDetail, "worker">) => workerNames(d.worker?.harness ?? "claude-code").label;
 
 export const watchCommands: Readonly<Record<string, Command>> = {
   conversation: {
@@ -423,7 +425,8 @@ export const watchCommands: Readonly<Record<string, Command>> = {
       }
       if (served.kind === "worker") {
         const pullRequests = new Set<string>();
-        const picked = lastOf(served.view.entries, (e) => claudeEntryText(e, pullRequests), (e) => e.kind === "reply", last);
+        const label = workerNames(served.view.harness ?? "claude-code").label;
+        const picked = lastOf(served.view.entries, (e) => claudeEntryText(e, pullRequests, undefined, label), (e) => e.kind === "reply", last);
         return { json: { ...served.view, entries: picked.entries }, text: picked.text };
       }
       const picked = lastOf(served.view.entries, entryText, repliedIn, last);

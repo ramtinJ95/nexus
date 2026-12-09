@@ -1,6 +1,6 @@
 import { ownRoutes } from "../../contract/own.ts";
 import { maxBundleBodyChars, maxSetupBytes, setupRoutes, type BundleLeftOut, type PromptPrefixes, type SetupStored } from "../../contract/setup.ts";
-import { harnessIdPattern } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIdPattern, skillFolders } from "../../protocol/harnesses.ts";
 import { setupFiles } from "../../setup-files.ts";
 import { bundleSummary, largestFiles, skillHarnesses, skillLabel } from "../../setup-bundle.ts";
 import { promptPrefixFault, scrubSetup } from "../../setup-scrub.ts";
@@ -12,6 +12,7 @@ import { strs, type Command } from "../command.ts";
 import { table } from "../format.ts";
 
 const listHelp = setupFiles.map((file) => `      ~/${file.path}${"folder" in file ? "/**/*.md" : ""}: ${file.what}`);
+const homeFolders = (paths: readonly string[]) => paths.map((p) => `~/${p}`).join(" and ");
 
 const leftOutLine = (l: BundleLeftOut) => `  ${l.path === undefined ? l.what : `${l.path} of ${l.what}`}: ${l.why}`;
 
@@ -66,8 +67,8 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       ...listHelp,
       "    On a shared install, a secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set);",
       "    any other secret refuses the upload.",
-      "    It also packs the Claude Code plugins you enabled, the skills in ~/.claude/skills, and the Codex skills in",
-      "    ~/.codex/skills and ~/.agents/skills into one bundle, which your pylons enable beside the image's own. It reads",
+      `    It also packs the ${harnesses["claude-code"].label} plugins you enabled, the skills in ${homeFolders(skillFolders["claude-code"].read)}, and the ${harnesses.codex.label} skills in`,
+      `    ${homeFolders(skillFolders.codex.read)} into one bundle, which your pylons enable beside the image's own. It reads`,
       "    ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills' folders. A file",
       "    that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too.",
       "    The plugins and skills that leaveOut in the CLI config names stay out, beside Nexus's own clients.",

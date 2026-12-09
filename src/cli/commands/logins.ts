@@ -1,7 +1,11 @@
-import { antigravityRedirect, chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type Logins, type TokenKind } from "../../contract/logins.ts";
+import {
+  antigravityRedirect, chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds,
+  type GithubSignIn, type GithubSignInPoll, type Logins, type TokenKind,
+} from "../../contract/logins.ts";
+import { loginTable, type LoginEntryId } from "../../util/logins.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { request, type Api } from "../client.ts";
-import type { Command } from "../command.ts";
+import type { Command, Io, Result } from "../command.ts";
 import { table } from "../format.ts";
 import { pollUntil } from "../wait.ts";
 
@@ -29,6 +33,118 @@ const stateOf = (l: Logins, kind: string) => {
 };
 const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], Object.keys(l.set).map((kind) => [kind, stateOf(l, kind)]))}`;
 
+type LoginFlowKind = "token" | "browser-paste" | "device-poll";
+
+interface TokenSpec { readonly kind: "token" }
+interface BrowserPasteSpec {
+  readonly kind: "browser-paste";
+  readonly start: (api: Api) => Promise<{ url: string; endsAt: string }>;
+  readonly prompt: (url: string, endsAt: string) => string;
+  readonly missing: (endsAt: string) => string;
+  readonly finish: (api: Api, value: string) => Promise<Result>;
+}
+interface DevicePollSpec {
+  readonly kind: "device-poll";
+  readonly start: (api: Api) => Promise<GithubSignIn>;
+  readonly poll: (api: Api) => Promise<GithubSignInPoll>;
+  readonly fallback: (err: CliError) => boolean;
+  readonly prompt: (started: GithubSignIn) => string;
+  readonly expired: (expiresAt: string) => string;
+  readonly stopped: string;
+  readonly done: (logins: Logins) => Result;
+}
+type ProviderSpec = TokenSpec | BrowserPasteSpec | DevicePollSpec;
+
+/** Sign-in flow specification for every entry of `loginTable` in `src/util/logins.ts`. */
+const providers: Readonly<Record<LoginEntryId, ProviderSpec>> = {
+  claude: { kind: "token" },
+  github: {
+    kind: "device-poll",
+    start: (api) => request(api, loginRoutes.startGithub, {}),
+    poll: (api) => request(api, loginRoutes.pollGithub, {}),
+    fallback: (err) => err.code === "no-github-app" || err.status === 404,
+    prompt: (started) => `Open this URL in a browser and enter the code:\n\n  ${started.verificationUri}\n  Code: ${started.userCode}\n\nWaiting for GitHub approval (before ${started.expiresAt})...\n`,
+    expired: (expiresAt) => `GitHub sign-in expired at ${expiresAt}. Run nexus login github to start again`,
+    stopped: "Stopped waiting for GitHub sign-in.",
+    done: (logins) => ({ json: logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` }),
+  },
+  chatgpt: {
+    kind: "browser-paste",
+    start: (api) => request(api, loginRoutes.startChatgpt, {}),
+    prompt: (url, endsAt) => `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${chatgptRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`,
+    missing: (endsAt) => `nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`,
+    finish: async (api, url) => {
+      const logins = await request(api, loginRoutes.finishChatgpt, { body: { url } });
+      return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
+    },
+  },
+  antigravity: {
+    kind: "browser-paste",
+    start: (api) => request(api, loginRoutes.startAntigravity, {}),
+    prompt: (url, endsAt) => `Open this link in a browser and sign in with Google:\n\n  ${url}\n\nThe browser then lands on ${antigravityRedirect}, which shows a code. Paste it here before ${endsAt}:\n`,
+    missing: (endsAt) => `nexus login antigravity read no code. The sign-in stays pending until ${endsAt}, and nexus login antigravity starts it again`,
+    finish: async (api, code) => {
+      const login = await request(api, loginRoutes.finishAntigravity, { body: { code } });
+      return { json: login, text: "Signed in to Google for Antigravity. The control plane keeps the login, refreshes it, and hands its token to every probe." };
+    },
+  },
+};
+
+const flows: { [K in LoginFlowKind]: (api: Api, kind: string, spec: Extract<ProviderSpec, { kind: K }>, io: Io) => Promise<Result> } = {
+  async token(api, kind, _spec, io) {
+    const { readPipedSecret } = await import("../prompt.ts");
+    const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isLoginKind(kind) ? "token" : "key");
+    const logins = await request(api, loginRoutes.set, { kind, body: { token } });
+    return { json: logins, text: `Stored your ${heldBy(kind)}.\n${loginsText(logins)}` };
+  },
+  async "browser-paste"(api, _kind, spec, io) {
+    const { readLine } = await import("../prompt.ts");
+    const { url, endsAt } = await spec.start(api);
+    const pasted = await readLine({ input: io.stdin, output: io.stderr }, spec.prompt(url, endsAt));
+    if (pasted === null || pasted.trim() === "") throw new UsageError(spec.missing(endsAt));
+    return await spec.finish(api, pasted.trim());
+  },
+  async "device-poll"(api, kind, spec, io) {
+    if (io.stdin.isTTY !== true) return await flows.token(api, kind, { kind: "token" }, io);
+    let started: GithubSignIn;
+    try {
+      started = await spec.start(api);
+    } catch (err) {
+      if (err instanceof CliError && spec.fallback(err)) {
+        return await flows.token(api, kind, { kind: "token" }, io);
+      }
+      throw err;
+    }
+    io.stderr.write(spec.prompt(started));
+    const parsedDeadline = Date.parse(started.expiresAt);
+    const deadlineMs = Number.isFinite(parsedDeadline) ? Math.max(0, parsedDeadline - Date.now()) : 15 * 60_000;
+    let intervalMs = Math.max(0, started.intervalSeconds * 1000);
+    const logins = await pollUntil({
+      deadlineMs,
+      everyMs: () => intervalMs,
+      delayFirst: true,
+      tolerateUnreachable: true,
+      tolerateStatus: [503],
+      timedOut: () => new CliError("failed", spec.expired(started.expiresAt)),
+      shown: {
+        to: io.stderr,
+        state: () => undefined,
+        stopped: () => spec.stopped,
+      },
+    }, async () => {
+      const polled = await spec.poll(api);
+      if (polled.status === "complete") return polled.logins;
+      intervalMs = Math.max(0, polled.intervalSeconds * 1000);
+      return undefined;
+    });
+    return spec.done(logins);
+  },
+};
+
+function runFlow(api: Api, kind: string, spec: ProviderSpec, io: Io): Promise<Result> {
+  return (flows[spec.kind] as (api: Api, kind: string, spec: ProviderSpec, io: Io) => Promise<Result>)(api, kind, spec, io);
+}
+
 export const loginsCommands: Readonly<Record<string, Command>> = {
   login: {
     help: [
@@ -45,62 +161,10 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     ],
     args: [1, 1],
     async run(api, [arg], _, __, { io }) {
-      if (arg === "antigravity") {
-        const { readLine } = await import("../prompt.ts");
-        const { url, endsAt } = await request(api, loginRoutes.startAntigravity, {});
-        const code = await readLine({ input: io.stdin, output: io.stderr }, `Open this link in a browser and sign in with Google:\n\n  ${url}\n\nThe browser then lands on ${antigravityRedirect}, which shows a code. Paste it here before ${endsAt}:\n`);
-        if (code === null || code.trim() === "") throw new UsageError(`nexus login antigravity read no code. The sign-in stays pending until ${endsAt}, and nexus login antigravity starts it again`);
-        const login = await request(api, loginRoutes.finishAntigravity, { body: { code: code.trim() } });
-        return { json: login, text: "Signed in to Google for Antigravity. The control plane keeps the login, refreshes it, and hands its token to every probe." };
-      }
-      const kind = await loginOf(api, arg!);
-      if (kind === "chatgpt") {
-        const { readLine } = await import("../prompt.ts");
-        const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});
-        const pasted = await readLine({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${chatgptRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
-        if (pasted === null || pasted.trim() === "") throw new UsageError(`nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`);
-        const logins = await request(api, loginRoutes.finishChatgpt, { body: { url: pasted.trim() } });
-        return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
-      }
-      if (kind === "github" && io.stdin.isTTY === true) {
-        let started;
-        try {
-          started = await request(api, loginRoutes.startGithub, {});
-        } catch (err) {
-          if (err instanceof CliError && (err.code === "no-github-app" || err.status === 404)) {
-            const { readPipedSecret } = await import("../prompt.ts");
-            await readPipedSecret(io.stdin, `nexus login ${kind}`, "token");
-          }
-          throw err;
-        }
-        io.stderr.write(`Open this URL in a browser and enter the code:\n\n  ${started.verificationUri}\n  Code: ${started.userCode}\n\nWaiting for GitHub approval (before ${started.expiresAt})...\n`);
-        const parsedDeadline = Date.parse(started.expiresAt);
-        const deadlineMs = Number.isFinite(parsedDeadline) ? Math.max(0, parsedDeadline - Date.now()) : 15 * 60_000;
-        let intervalMs = Math.max(0, started.intervalSeconds * 1000);
-        const logins = await pollUntil({
-          deadlineMs,
-          everyMs: () => intervalMs,
-          delayFirst: true,
-          tolerateUnreachable: true,
-          tolerateStatus: [503],
-          timedOut: () => new CliError("failed", `GitHub sign-in expired at ${started.expiresAt}. Run nexus login github to start again`),
-          shown: {
-            to: io.stderr,
-            state: () => undefined,
-            stopped: () => "Stopped waiting for GitHub sign-in.",
-          },
-        }, async () => {
-          const polled = await request(api, loginRoutes.pollGithub, {});
-          if (polled.status === "complete") return polled.logins;
-          intervalMs = Math.max(0, polled.intervalSeconds * 1000);
-          return undefined;
-        });
-        return { json: logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
-      }
-      const { readPipedSecret } = await import("../prompt.ts");
-      const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isLoginKind(kind) ? "token" : "key");
-      const logins = await request(api, loginRoutes.set, { kind, body: { token } });
-      return { json: logins, text: `Stored your ${heldBy(kind)}.\n${loginsText(logins)}` };
+      const known = Object.hasOwn(loginTable, arg!) ? arg as LoginEntryId : null;
+      const kind = known !== null && !loginTable[known].person ? known : await loginOf(api, arg!);
+      const spec: ProviderSpec = known !== null ? providers[known] : { kind: "token" };
+      return await runFlow(api, kind, spec, io);
     },
   },
   logout: {
