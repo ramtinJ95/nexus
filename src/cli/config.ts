@@ -23,7 +23,6 @@ export async function readConfig(file: string): Promise<Config> {
   }
 }
 
-/** Nexus's own leave-outs, then each entry of `leaveOut` in the CLI config that `env` locates. */
 export async function configuredLeaveOuts(env: Io["env"]): Promise<readonly LeaveOut[]> {
   try {
     return await readConfiguredLeaveOuts(env);

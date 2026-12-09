@@ -1,9 +1,6 @@
 export interface PollOptions {
-  /** Maximum total wait time in milliseconds before returning null. */
   timeoutMs: number;
-  /** Delay between checks in milliseconds. */
   intervalMs: number;
-  /** Optional abort signal to stop polling early. */
   signal?: AbortSignal;
   /** Injectable clock in milliseconds (defaults to `Date.now`). */
   now?: () => number;

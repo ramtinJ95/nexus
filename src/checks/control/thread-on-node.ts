@@ -73,7 +73,6 @@ function conversationSection(html: string): string {
   return conversation;
 }
 
-/** Runs the real CLI against this check's control plane, directly on the tailnet. */
 const nexus = (...args: string[]) => api.runCli(args);
 
 /**

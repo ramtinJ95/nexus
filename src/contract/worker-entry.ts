@@ -45,12 +45,12 @@ export interface TranscriptImage { offset: number; bytes: number; sha256: string
 /** `resetsAt` is in Unix milliseconds, null when Claude Code did not say. */
 interface UsageLimit { resetsAt: number | null }
 
-/** What `GET /v1/threads/<id>/conversation` answers for a Claude worker thread. */
+/** What `GET /v1/threads/<id>/conversation` answers for a worker thread. */
 export interface WorkerConversation {
   kind: "worker";
   /** The worker's harness. Absent when omitted by an older control plane, where it is Claude Code. */
   harness?: HarnessId;
-  /** The worker's Claude Code session, null until its launch names one. */
+  /** The worker's session, null until its launch names one. */
   session: string | null;
   /** The newest entries, at most maxEntries. */
   entries: readonly WorkerEntry[];

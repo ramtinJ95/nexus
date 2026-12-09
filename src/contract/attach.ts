@@ -28,7 +28,7 @@ export const defaultTerm = "xterm-256color";
 
 /**
  * The opening size and TERM of the terminal. Both go in the URL, because Herdr Core's client needs a size before it
- * starts. `terminal` is the address of the Core terminal it shows, in place of the Claude worker's.
+ * starts. `terminal` is the address of the Core terminal it shows, in place of the worker's.
  */
 export interface AttachRequest { size: TerminalSize; term: string; terminal?: string }
 

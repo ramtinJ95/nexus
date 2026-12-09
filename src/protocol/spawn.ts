@@ -98,7 +98,6 @@ export interface LiveSpec {
   previews: readonly PreviewAssignment[];
   overlay: readonly OverlayFile[];
 }
-/** sha256 of the LiveSpec with sorted keys, so equal specs hash equally however they were built. */
 export function liveHashOf(live: LiveSpec): LiveHash {
   return canonicalSha256(live) as LiveHash;
 }

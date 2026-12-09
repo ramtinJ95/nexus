@@ -61,7 +61,7 @@ interface Link { readonly ws: WebSocket; attached: boolean }
  * Resolves when Core's client exits 0, which is its own detach, and throws a CliError on every other end. A link that drops,
  * or ends with an unreachable error, such as the control plane stopping for a deploy, links again while the terminal
  * stays raw, dropping the keys typed in between. Raw mode starts at the first `attached`, so Ctrl-C still quits while
- * the pylon wakes. `connect` gives a paused WebSocket to the API, as transport.upgrade does.
+ * the pylon wakes. `connect` gives a paused WebSocket to the API, as `upgrade` in http.ts does.
  */
 export async function attachTerminal(connect: (path: string) => Promise<WebSocket>, thread: string, tty: Tty, retries = retry): Promise<void> {
   const { input, output } = tty;

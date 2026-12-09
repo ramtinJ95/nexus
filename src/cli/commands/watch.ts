@@ -105,7 +105,7 @@ function afterRun(d: ThreadDetail): Ending | null {
 /**
  * The conversation is pi-durable's active context, not the full history: a new head marker, a compaction or a delete can reorder or drop entries.
  * So the first print shows the context whole, a later one that only appends prints each new entry, and any other
- * change prints it whole again. A Claude worker's transcript streams instead, and prints the same way, whole first
+ * change prints it whole again. A worker's transcript streams instead, and prints the same way, whole first
  * and when it was replaced. Then the thread's state and the run in flight, when they changed. Every print comes
  * from the latest of both sources, so an answer's entry is printed before the live event that drops its partial.
  * An unreachable or failing control plane is reported once and retried through, so a live pane survives a restart
@@ -127,7 +127,6 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   let detailReads = 0;
   let streamed: View | null = null;
   let transcript: Transcript | "none" | null = null;
-  /** What of the transcript is printed, so each entry prints once across reconnects. */
   const claudePrinted = workerFrames();
   /** The pull requests printed since the last whole print of the transcript, which Claude Code names again and again. */
   let pullRequests = new Set<string>();

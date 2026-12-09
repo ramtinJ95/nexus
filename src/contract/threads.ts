@@ -106,7 +106,7 @@ export interface ClaudeStop {
 }
 
 /**
- * Nexus resuming a Claude worker whose turn died (resume.ts). `turn` is the `turnDied.at` of the turn it answers, and
+ * Nexus resuming a worker whose turn died (resume.ts). `turn` is the `turnDied.at` of the turn it answers, and
  * `count` the resumes in a row that turn makes. `from` is when Nexus began to wait on that death, which its pylon's hold
  * counts from. A resume `waiting` goes at `due`, one `sending` is saved before it is first sent at `since`, and one
  * `resumed` went at `at`. A death the person wrote to the thread after is `answered`, as Nexus found at `at`, and gets
@@ -165,7 +165,7 @@ export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, Claud
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
   sessionWaitingMessage?: string;
-  /** A harness turn or a session's turn runs, such as a Claude worker's. */
+  /** A harness turn or a session's turn runs, such as a worker's. */
   working: boolean;
   /** The earliest known start of a running harness or session turn. Absent when none runs or no start is known. */
   workingSince?: number;
@@ -214,11 +214,11 @@ export interface WatchedPr extends PullRequest {
 
 export interface ThreadDetail {
   /**
-   * `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
+   * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
    */
   worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string; handoff?: HandoffView };
-  /** Nexus resuming the Claude worker after its turns died, or null. */
+  /** Nexus resuming the worker after its turns died, or null. */
   resume?: ClaudeResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
   noChange: string | null;
@@ -302,7 +302,7 @@ export interface ListeningPort { port: number; service: string | null; preview: 
 /** `pullRequestNumbers` are the numbers of the pull requests linked to the thread, in the order they were linked. */
 export type ThreadRow = Thread & { attention: Attention; desired: DesiredPhase; pylon: Pick<ThreadDetail["pylon"], "node" | "actualState" | "failed">; pullRequestNumbers: number[] };
 
-/** What a send answers: the harness's submission, or what typing into the Claude worker's session did. */
+/** What a send answers: the harness's submission, or what sending to the worker's session did. */
 export type Sent = { submission: Submission["id"] } | { worker: ClaudeSent };
 
 export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "worker"; view: WorkerConversation };
@@ -393,7 +393,7 @@ export const threadRoutes = {
   archive: route<Thread | QueuedThread>()("POST", "/v1/threads/{thread}/archive"),
   unarchive: route<Thread | QueuedThread>()("POST", "/v1/threads/{thread}/unarchive"),
   activity: route<null, z.input<typeof activitySchema>>()("POST", "/v1/threads/{thread}/activity"),
-  /** A Claude worker's message waits for the pylon to type it in. */
+  /** A worker's message waits for the pylon to deliver it. */
   message: route<Sent, z.input<typeof messageSchema>>()("POST", "/v1/threads/{thread}/messages", undefined, pylonWaitMs),
   abort: route<null>()("POST", "/v1/threads/{thread}/abort"),
   retry: route<null>()("POST", "/v1/threads/{thread}/retry"),

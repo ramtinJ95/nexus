@@ -53,7 +53,7 @@ export interface ViewFrame {
   busy?: Busy;
 }
 
-/** The most entries a Claude worker's transcript keeps: the newest, which its stream sends and watch keeps too. */
+/** The most entries a worker's transcript keeps: the newest, which its stream sends and watch keeps too. */
 export const maxEntries = 3000;
 
 /**
@@ -80,7 +80,7 @@ export function queuedOf(entries: readonly WorkerEntry[]): Extract<WorkerEntry, 
 export interface WorkerFrame { reset: boolean; session: string | null; entries: readonly WorkerEntry[]; dropped: number; working: boolean }
 
 /**
- * The frames of one client of a Claude worker's transcript stream, or null when no entry came and `working` held.
+ * The frames of one client of a worker's transcript stream, or null when no entry came and `working` held.
  * The CLI's watch passes the frames it gets through one too, so the whole transcript that each reconnect sends
  * prints only what it has not printed.
  */

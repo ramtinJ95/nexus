@@ -9,7 +9,6 @@ import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 
 export type Coding = "br" | "gzip";
-/** A body's compressed form in a coding. */
 export type Encode = (coding: Coding) => Promise<Buffer>;
 
 /** Below this a compressed body saves less than its round trip costs. */

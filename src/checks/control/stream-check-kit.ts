@@ -35,13 +35,10 @@ export interface WatchStreamStats {
 export interface WatchStreamCheckOptions {
   /** Base URL of the control plane (e.g. `http://127.0.0.1:12345`). */
   url: string;
-  /** Thread ID to watch and send the streamed prompt to. */
   threadId: string;
   /** Typed CLI API function used to send the prompt through `threadRoutes.message`. */
   api: Api;
-  /** Duration in seconds for the scripted answer. */
   seconds: number;
-  /** Request ID for the `stream: <words>` message. */
   requestId: string;
   /** Optional exact initial event types to assert before sending (e.g. `["reset", "state", "live"]`). */
   expectInitialTypes?: readonly string[];
@@ -55,7 +52,6 @@ export interface WatchStreamCheckOptions {
   quietMs?: number;
   /** Called once the streamed answer assertions pass, before any quiet wait. */
   onStreamPassed?: (stats: WatchStreamStats) => void;
-  /** Called once the quiet wait passes. */
   onQuietPassed?: () => void;
   /** How to wire child stderr (`"pipe"` captures for error messages; `"inherit"` forwards directly). */
   stderr?: "pipe" | "inherit";

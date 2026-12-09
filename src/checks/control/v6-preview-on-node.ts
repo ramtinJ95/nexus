@@ -73,7 +73,6 @@ const startServers = [
   `setsid nohup node -e "require('http').createServer((q,r)=>r.end('named')).listen(${named},'localhost')" </dev/null >/tmp/named.log 2>&1 &`,
   "sleep 2; echo started",
 ].join("\n");
-/** Stops the ::1 server and binds its port on 0.0.0.0 as soon as it is gone, printing the bind's outcome. */
 /** The kernel's LISTEN entry for [::1]:port in /proc/net/tcp6, as listening.ts reads it. */
 const v6Listener = (port: number) => `00000000000000000000000001000000:${port.toString(16).toUpperCase().padStart(4, "0")} [0-9A-F]+:[0-9A-F]{4} 0A `;
 /**

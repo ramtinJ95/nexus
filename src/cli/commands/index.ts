@@ -177,7 +177,6 @@ export const commandModules: Readonly<Record<string, { readonly names: readonly 
     ]),
   );
 
-/** The single declarative registry passed into help, config and main. */
 export const registry: CommandRegistry = {
   globalFlags,
   sections,
@@ -199,5 +198,4 @@ export async function loadCommands(names: Iterable<string>): Promise<Commands> {
   return Object.fromEntries(commandNames.filter((name) => wanted.has(name)).map((name) => [name, loaded[name]!]));
 }
 
-/** Every command, for what lists them all: help and shell completion. */
 export const allCommands = (): Promise<Commands> => loadCommands(commandNames);
