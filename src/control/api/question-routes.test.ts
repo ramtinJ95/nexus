@@ -1,12 +1,12 @@
 /** Questions a thread asks, and a Claude worker's AskUserQuestion. */
-import { operator } from "./people.ts";
+import { operator } from "../people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ThreadDetail } from "../contract/threads.ts";
-import type { Question } from "../contract/reviews.ts";
-import type { ReviewLoop } from "./review.ts";
-import type { TailnetNodeId } from "../foundation/ids.ts";
-import { node, laptop, phone, claudeSession, testApi, withThread, deployment, withClaude, seedApi } from "../test-support/api-kit.ts";
+import type { ThreadDetail } from "../../contract/threads.ts";
+import type { Question } from "../../contract/reviews.ts";
+import type { ReviewLoop } from "../review.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
+import { node, laptop, phone, claudeSession, testApi, withThread, deployment, withClaude, seedApi } from "../../test-support/api-kit.ts";
 
 test("a person answers a question, a deployer question needs a deployer, and no node or pylon answers one", async (t) => {
   const s = await withThread(t, { deployment });

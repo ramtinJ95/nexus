@@ -2,14 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { startImageRollout } from "./image-rollout.ts";
-import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
-import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
-import { parseProbeConfig } from "../probe/config.ts";
-import { tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
+import { startImageRollout } from "../image-rollout.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../../image/recipe.ts";
+import { imageIdOf, type ImageRecipe } from "../../protocol/images.ts";
+import { parseProbeConfig } from "../../probe/config.ts";
+import { tempDir, testCapacity, testObservation } from "../../test-support/kit.ts";
 import { join } from "node:path";
-import type { ImageId, TailnetNodeId } from "../foundation/ids.ts";
-import { node, laptop, project, image, testApi, deployment, admitStep } from "../test-support/api-kit.ts";
+import type { ImageId, TailnetNodeId } from "../../foundation/ids.ts";
+import { node, laptop, project, image, testApi, deployment, admitStep } from "../../test-support/api-kit.ts";
 
 test("a thread cannot start before an image is current", async (t) => {
   const s = await testApi(t);
@@ -46,7 +46,7 @@ test("POST /v1/images records a new image, answers an identical one the same way
 
 test("an image is recorded exactly when a probe's Docker backend can name it", async (t) => {
   const s = await testApi(t);
-  const probe = JSON.parse(await readFile(new URL("../../deploy/probe.example.json", import.meta.url), "utf8"));
+  const probe = JSON.parse(await readFile(new URL("../../../deploy/probe.example.json", import.meta.url), "utf8"));
   const parses = (parse: () => unknown) => { try { parse(); return true; } catch { return false; } };
   for (const id of ["img-0123456789ab", "img-custom", "img-Custom", "img-", "img-a.b", `img-${"0".repeat(41)}`]) {
     const named = parses(() => parseProbeConfig(JSON.stringify({ ...probe, backend: { kind: "docker", images: { [id]: "nexus-pylon:test" } } })));
