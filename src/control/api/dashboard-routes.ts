@@ -317,7 +317,7 @@ export function dashboardRoutes(
       return ok(usagePage(c, { period, project, report: registry.usage.usageReport({ since: periodStart(period, c.now), project, by: offeredBreakdowns(kit.shared) }) }));
     }],
     // The pipeline's items show on the home page's work in flight now, and on their threads.
-    ["GET", pageUrls.pipeline.pattern, anyAllowed, () => ({ status: 303, headers: { location: "/#in-flight" }, body: "" })],
+    ["GET", pageUrls.pipeline.pattern, anyAllowed, () => ({ status: 303, headers: { location: pageUrls.home.inFlight() }, body: "" })],
     ["GET", pageUrls.cluster.pattern, anyAllowed, async (_, r) => {
       const first = registry.nodes.nodes()[0];
       if (first === undefined) return { ...ok(notFound(await shellContext(r), "No nodes yet.")), status: 404 };

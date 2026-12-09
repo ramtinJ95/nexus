@@ -17,7 +17,7 @@ import "./actions.js";
 import "./keys.js";
 import { startRows } from "./rows.js";
 import { pageModules } from "./pages.js";
-import { kept, storageKeys } from "./contract.ts";
+import { kept, pageUrls, storageKeys } from "./contract.ts";
 import { focused } from "./browser.js";
 const pageModule = pageModules[main?.dataset.page];
 if (pageModule !== undefined) void chunk(pageModule());
@@ -69,10 +69,10 @@ document.addEventListener("visibilitychange", () => {
 
 // On a phone the link is in the drawer, which a jump within the page would leave open over the inbox.
 document.addEventListener("click", (event) => {
-  if (event.target instanceof Element && event.target.closest('a[href^="/#needs-you"]') !== null) setOpen(null);
+  if (event.target instanceof Element && event.target.closest(`a[href^="${pageUrls.home.needsYou()}"]`) !== null) setOpen(null);
 });
 
-const currentThread = () => /^\/threads\/([^/]+)$/.exec(location.pathname)?.[1] ?? null;
+const currentThread = () => pageUrls.thread.idOf(location.pathname);
 // Loaded now, before the page's first poll, so it reads the newest change the page showed.
 const checks = import("./health.js");
 const showRow = (row, raises, quiet = false) => {
@@ -84,7 +84,7 @@ const showRow = (row, raises, quiet = false) => {
 const notifications = coordinator((row) => void showRow(row, !focused() && raises(row)));
 const health = (change) => void checks.then((m) => m.showHealth(change));
 const caughtUp = (hand) => void checks.then((m) => m.caughtUp(hand));
-if (location.pathname === "/health") void checks.then((m) => m.markHealthSeen());
+if (pageUrls.health.pattern.test(location.pathname)) void checks.then((m) => m.markHealthSeen());
 const permission = el("button", { type: "button", className: "btn side-add", disabled: true });
 document.querySelector("aside")?.append(permission);
 void checks.then((m) => m.permissionControl(permission));

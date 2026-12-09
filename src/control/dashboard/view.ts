@@ -9,8 +9,7 @@ import type { ThreadId } from "../../foundation/ids.ts";
 import { limitText } from "../wording.ts";
 import { utc } from "../../contract/usage.ts";
 import { agoText, clock } from "./elapsed.ts";
-import { storageKeys } from "./contract.ts";
-import { grow } from "./contract.ts";
+import { grow, pageUrls, storageKeys } from "./contract.ts";
 import type { Action } from "../actions.ts";
 
 interface Page { status: number; headers: Record<string, string>; body: string }
@@ -92,7 +91,7 @@ const iconPaths = {
 type IconName = keyof typeof iconPaths;
 export const icon = (name: IconName) => html`<svg class="i i-${name}" viewBox="0 0 16 16" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`;
 /** Every page's way to the sidebar, and on a phone, where the sidebar is a drawer, to what waits on the person. */
-export const menu = html`<button type="button" class="icon-btn menu" data-open="side" aria-label="Threads">☰</button><a class="icon-btn phone-only" href="/#needs-you" aria-label="Needs you" title="Needs you">${icon("inbox")}</a>`;
+export const menu = html`<button type="button" class="icon-btn menu" data-open="side" aria-label="Threads">☰</button><a class="icon-btn phone-only" href="${pageUrls.home.needsYou()}" aria-label="Needs you" title="Needs you">${icon("inbox")}</a>`;
 /** Each shortcut's keys on a Mac and elsewhere, as dialogs.js takes them. style.css shows the platform's by `data-platform`. */
 const shortcuts = { send: ["⌘↵", "Ctrl+↵"], queue: ["⌥↵", "Alt+↵"] } as const;
 export const shortcut = (name: keyof typeof shortcuts) => html`<kbd><span class="k-mac">${shortcuts[name][0]}</span><span class="k-other">${shortcuts[name][1]}</span></kbd>`;

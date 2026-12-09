@@ -87,4 +87,10 @@ test("every page URL builder produces a path matched by its own pattern", () => 
     assert.ok(match !== null, `${name}: ${href} matches ${pattern}`);
     if (param !== null) assert.equal(match[1], param, name);
   }
+  assert.equal(pageUrls.home.href("needs-you"), "/#needs-you");
+  assert.equal(pageUrls.home.href("#needs-you:th-1:decision"), "/#needs-you:th-1:decision");
+  assert.equal(pageUrls.home.needsYou(), "/#needs-you");
+  assert.equal(pageUrls.home.inFlight(), "/#in-flight");
+  assert.equal(pageUrls.thread.idOf("/threads/th-0123456789ab"), "th-0123456789ab");
+  assert.equal(pageUrls.thread.idOf("/health"), null);
 });

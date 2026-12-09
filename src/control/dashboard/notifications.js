@@ -1,10 +1,10 @@
 import { needsPerson } from "../attention.ts";
 import { attentionLabels } from "../plain-wording.ts";
-import { noticeHash, noticeOf } from "./contract.ts";
+import { noticeHash, noticeOf, pageUrls } from "./contract.ts";
 
 export const noticeText = (row) => attentionLabels[row.attention];
 /** A notice opens the inbox's card for what the thread waits on. A reply waits on no one, so it opens the thread. */
-export const noticeUrl = (row) => row.attention === "reply" ? `/threads/${row.id}` : `/${noticeHash(row.id, row.attention)}`;
+export const noticeUrl = (row) => row.attention === "reply" ? pageUrls.thread.href(row.id) : pageUrls.home.href(noticeHash(row.id, row.attention));
 /** The cards a notice's hash names, best first: the thread's card for that attention, then any of the thread's. */
 export function needSelectors(hash) {
   const notice = noticeOf(hash);

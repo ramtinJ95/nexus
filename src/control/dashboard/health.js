@@ -5,6 +5,7 @@ import { checkName } from "../plain-wording.ts";
 import { statuses } from "../../contract/reports.ts";
 import { notificationChannel, noticeText, noticeUrl } from "./notifications.js";
 import { focused } from "./browser.js";
+import { pageUrls } from "./contract.ts";
 
 const refresh = async () => (await import("./page.js")).refreshNow();
 
@@ -16,7 +17,7 @@ export function healthNotice(change) {
   const check = checkName(change);
   const worse = statuses.indexOf(change.status) > statuses.indexOf(change.from);
   const title = worse ? `${check}: ${change.status}` : change.status === "ok" ? `${check} recovered` : `${check}: ${change.status}, better than ${change.from}`;
-  return { key: JSON.stringify([change.node, change.name]), title, body: change.text, url: "/health", quiet: !worse };
+  return { key: JSON.stringify([change.node, change.name]), title, body: change.text, url: pageUrls.health.href(), quiet: !worse };
 }
 
 /** The seen mark a Health page owes for the newest problem it shows, or null when it marked that one or shows none. */
@@ -153,7 +154,7 @@ export function showHealth(change, refreshed = refresh) {
   if (!fresh(change)) return;
   const n = healthNotice(change);
   void shown.get(n.key)?.then((close) => close());
-  const page = location.pathname === "/health" ? "health" : null;
+  const page = pageUrls.health.pattern.test(location.pathname) ? "health" : null;
   const secure = window.isSecureContext && "Notification" in window;
   const channel = n.quiet ? (focused() && page === null ? "toast" : null) : notificationChannel(focused(), page, "health", secure, secure ? Notification.permission : "unavailable");
   shown.set(n.key, notice(channel, n.title, n.body, n.url));
