@@ -56,7 +56,7 @@ const entryDigests = new WeakMap<readonly unknown[], string>();
 const entriesDigest = (entries: readonly unknown[]) => entryDigests.get(entries) ?? entryDigests.set(entries, digest(JSON.stringify(entries))).get(entries)!;
 
 /**
- * Each Claude transcript entry's digest of the entries up to it, from the digest of those before it. A watched
+ * Each worker transcript entry's digest of the entries up to it, from the digest of those before it. A watched
  * transcript's next entries array keeps the entries before as the same objects, so a new array digests only the
  * entries it added, however long the transcript is. Its first entry's digest stands for the entries before it, also
  * those dropped since, and the drop count and the length in the key say which of them the array holds.
@@ -74,7 +74,7 @@ function chainDigest(entries: readonly object[]): string {
 
 /**
  * Which view a conversation region shows, from what `convo` renders of it, so a poll from a page whose stream shows
- * it can say so without rendering it. A watched Claude transcript keeps one entries array until an entry changes, and
+ * it can say so without rendering it. A watched worker transcript keeps one entries array until an entry changes, and
  * so does a harness conversation's while pi-durable keeps it mounted, so each array is digested once.
  */
 export function shownKey(read: AgentView, model: string | null): string {

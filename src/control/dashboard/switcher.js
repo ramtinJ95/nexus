@@ -65,7 +65,6 @@ if (dialog !== null) {
   });
 }
 
-/** Opens the switcher over `listed`, or closes it when it is open. */
 export function toggle(listed) {
   if (dialog === null) return;
   rows = listed;

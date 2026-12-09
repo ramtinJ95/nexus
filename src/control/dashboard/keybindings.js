@@ -60,5 +60,4 @@ export function shortcutKey(id, event, { mac = isMac(), doc = globalThis.documen
   return key;
 }
 
-/** Whether `event` triggers shortcut `id`. */
 export const matchesShortcut = (id, event, opts) => shortcutKey(id, event, opts) !== null;

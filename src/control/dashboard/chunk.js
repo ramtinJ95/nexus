@@ -3,7 +3,6 @@
 
 let outdated = false;
 
-/** Whether the page has already offered a reload for a newer client. */
 export const isOutdated = () => outdated;
 
 /** Says the page runs an older client than the control plane serves, as when a chunk it asked for did not load. */
