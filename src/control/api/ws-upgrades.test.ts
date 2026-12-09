@@ -1,20 +1,20 @@
 /** The attach route, which carries a terminal over a WebSocket. */
-import { claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { claudeWorkerAt } from "../../test-support/registry-kit.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PassThrough } from "node:stream";
-import { maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
-import type { AttachTiming } from "./attach.ts";
-import type { Thread } from "./thread-store.ts";
-import { processStream } from "../backends/process-stream.ts";
-import { encodeMessage } from "../contract/attach.ts";
-import { terminalSize } from "../contract/attach.ts";
-import { defaultBootedAt, runningPylon, testObservation, until } from "../test-support/kit.ts";
-import type { TailnetNodeId } from "../foundation/ids.ts";
-import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
-import { node, laptop, phone, streamsAs, claudeSession, withThread, observeRunning, attachTo, attachPathOf } from "../test-support/api-kit.ts";
-import { attachScript } from "../guest-contract.ts";
+import { maxStreams, maxStreamsPerCaller } from "./sse.ts";
+import type { AttachTiming } from "../attach.ts";
+import type { Thread } from "../thread-store.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { encodeMessage } from "../../contract/attach.ts";
+import { terminalSize } from "../../contract/attach.ts";
+import { defaultBootedAt, runningPylon, testObservation, until } from "../../test-support/kit.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
+import type { ByteStream, StreamEnd } from "../../protocol/streams.ts";
+import { node, laptop, phone, streamsAs, claudeSession, withThread, observeRunning, attachTo, attachPathOf } from "../../test-support/api-kit.ts";
+import { attachScript } from "../../guest-contract.ts";
 
 const fastAttach: AttachTiming = { pingMs: 60_000, waitMs: 5_000, pollMs: 20, hangUpMs: 5_000 };
 

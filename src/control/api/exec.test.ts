@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import { processStream } from "../backends/process-stream.ts";
-import { withThread, observeRunning, attachTo, streamsAs, laptop } from "../test-support/api-kit.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { withThread, observeRunning, attachTo, streamsAs, laptop } from "../../test-support/api-kit.ts";
 
 const execPath = (thread: string, line: string) => `/v1/threads/${thread}/exec?line=${encodeURIComponent(line)}`;
 

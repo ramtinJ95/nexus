@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { request as tlsRequest } from "node:https";
-import { callText, until } from "../test-support/kit.ts";
-import { dir, testApi, withThread } from "../test-support/api-kit.ts";
-import { testCertificate } from "../test-support/test-certificate.ts";
+import { callText, until } from "../../test-support/kit.ts";
+import { dir, testApi, withThread } from "../../test-support/api-kit.ts";
+import { testCertificate } from "../../test-support/test-certificate.ts";
 
 const allowed = [{}, { "sec-fetch-site": "none" }, { "sec-fetch-site": "same-origin" }];
 const refused = [{ "sec-fetch-site": "same-site" }, { "sec-fetch-site": "cross-site" }];
