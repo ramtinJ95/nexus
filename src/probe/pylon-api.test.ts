@@ -40,8 +40,8 @@ function setup(guest: Partial<Guest>, deps: Partial<PylonApiDeps> = {}) {
       return new Map([...served].map((port) => [port, url(port)]));
     },
     ports: {
-      async link(_pylonId, port, title) {
-        const service = await pylon.linkPort(port, title);
+      async link(_pylonId, port) {
+        const service = await pylon.linkPort(port);
         relinked.push(service);
         return service;
       },
@@ -108,10 +108,10 @@ test("a body that is not a request this API takes is refused with 400", async ()
 
 test("preview links the port, reports the change at once, and answers with the URL once a spawn publishes it", async () => {
   const linked: unknown[] = [];
-  const t = setup({ async linkPort(port, title) { linked.push([port, title]); return "storybook"; } });
+  const t = setup({ async linkPort(port) { linked.push(port); return "storybook"; } });
   const reply = t.call({ op: "preview", port: 6006, title: "Storybook" });
   await until("the call waits for the URL", () => t.changes() === 1);
-  assert.deepEqual(linked, [[6006, "Storybook"]]);
+  assert.deepEqual(linked, [6006]);
   assert.equal(t.changes(), 1, "the control plane hears of the new service before the wait");
   assert.deepEqual(t.relinked, ["storybook"], "spawns may route it again after an earlier unpreview");
   t.publish([{ service: "storybook", httpsPort: 10102 }]);

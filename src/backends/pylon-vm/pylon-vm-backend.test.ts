@@ -697,14 +697,14 @@ test("service facts come from the controller's supervisor, a list starts nothing
   assert.deepEqual(await guest.services("ensure"), { services: [web] });
   assert.deepEqual(await guest.services("list"), { services: [web] });
   assert.deepEqual(await guest.services("logs", "web", 50), { services: [web], logs: "listening on 8000\n" });
-  assert.equal(await guest.linkPort(6006, "Storybook"), "port-6006");
+  assert.equal(await guest.linkPort(6006), "port-6006");
   assert.deepEqual(await guest.startService("web", { command: "npm run dev", port: 8000, preview: true }), [web]);
   assert.deepEqual(actions.map(({ name: _, ...a }) => a), [
     { action: "services", op: "ensure" },
     { action: "services", op: "status" },
     { action: "logs", service: "web", lines: 50 },
     { action: "services", op: "status", service: "web" },
-    { action: "preview", port: 6006, title: "Storybook" },
+    { action: "preview", port: 6006 },
     { action: "service-start", service: "web", command: "npm run dev", cwd: ".", port: 8000, env: {}, preview: true, previews: [], timeoutMs: 30000 },
   ]);
 });

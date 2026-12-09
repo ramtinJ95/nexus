@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import type { Action, BootSpec, SandboxRecord } from "../pylon-vm/contracts.ts";
 
-export { lifecycleQueue, NotRunning, readIntent } from "../pylon-vm/runtime.ts";
+export { NotRunning, readIntent } from "../pylon-vm/runtime.ts";
 
 export class SandboxRuntime {
 	retired = false;

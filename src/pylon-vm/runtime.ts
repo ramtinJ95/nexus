@@ -26,7 +26,6 @@ import { startRelay } from "./relay.ts";
 import { GuestServices } from "./services.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 import { saveJson } from "../node-base/json-file.ts";
-import { serialQueue } from "../util/single-flight.ts";
 import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
@@ -327,12 +326,6 @@ export const serialConsole = (write: (line: string) => void): NonNullable<VMOpti
 
 /** One script that runs each command in a login shell, and stops at the first that fails with its exit code. */
 const chained = (commands: readonly string[]) => commands.map((cmd) => `/bin/sh -lc ${q(cmd)} || exit $?`).join("\n");
-
-/**
- * The controller's lifecycle queue. Every action that `actions` in contracts.ts does not run beside it runs on it, one at a time and in order, so that none races
- * another's changes to the VM or its services. A failed action does not stop the next.
- */
-export const lifecycleQueue = serialQueue;
 
 /** The guest user that services and streams run as. */
 const guestUser = "user";

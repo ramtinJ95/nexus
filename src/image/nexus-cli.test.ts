@@ -45,7 +45,7 @@ async function probe(t: TestContext, guest: Partial<Guest> = {}, deps: Partial<P
     ...base,
     async services(op, name, lines) { calls.push(["services", op, name, lines]); return { services: [web], logs: "line 1\nline 2\n" }; },
     async startService(name, decl) { calls.push(["startService", name, decl]); return [{ ...web, name, declared: false }]; },
-    async linkPort(p, title) { calls.push(["linkPort", p, title]); return `port-${p}`; },
+    async linkPort(p) { calls.push(["linkPort", p]); return `port-${p}`; },
     async unlinkPort(p) { calls.push(["unlinkPort", p]); return null; },
     ...guest,
   };
@@ -56,7 +56,7 @@ async function probe(t: TestContext, guest: Partial<Guest> = {}, deps: Partial<P
     changed() {},
     previewUrls: async () => new Map(),
     ports: {
-      link: (_pylonId, p, title) => pylon.linkPort(p, title),
+      link: (_pylonId, p) => pylon.linkPort(p),
       async unlink(_pylonId, p) {
         const refused = await pylon.unlinkPort(p);
         if (refused === null) calls.push(["withdraw", `port-${p}`]);
@@ -150,7 +150,7 @@ test("preview without a URL in time prints nothing on stdout, says why on stderr
   assert.equal(code, 1);
   assert.equal(stdout, "");
   assert.match(stderr, /no preview URL for port-6006 yet.*Port 6006 stays published, and `nexus preview 6006 --wait` waits for its URL\n$/);
-  assert.deepEqual(calls, [["linkPort", 6006, "Storybook"]]);
+  assert.deepEqual(calls, [["linkPort", 6006]]);
   assert.deepEqual(await nexus(["preview", "6006", "--json"]), { code: 0, stdout: `${JSON.stringify({ service: "port-6006", port: 6006, url: null }, null, 2)}\n`, stderr: "" });
 });
 

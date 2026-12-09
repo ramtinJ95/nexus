@@ -139,8 +139,8 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 			start: (service, decl) => run({ action: "service-start", name, service, ...decl }),
 		}),
 
-		async linkPort(port, title) {
-			return (await run({ action: "preview", name, port, ...(title === undefined ? {} : { title }) })).service;
+		async linkPort(port) {
+			return (await run({ action: "preview", name, port })).service;
 		},
 
 		async unlinkPort(port) {
