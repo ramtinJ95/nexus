@@ -40,7 +40,7 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHookSpecs, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bootHookSpecs, diskSetup, diskSetupSpecs, ownerBundleParts, resumeCommands, resumeCommandSpecs, setupRemoved, templateSetup, templateSetupSpecs } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
@@ -79,6 +79,8 @@ export interface PylonVmBackendOptions {
   warmDaemons?: number;
   /** Maximum number of air-gapped pre-booted QEMU standby template VMs to keep ready (0 disables; probe defaults to 2). */
   standbyVms?: number;
+  /** Controller action runner override for tests. */
+  sandbox?: Sandbox;
 }
 
 /**
@@ -266,7 +268,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     (error: unknown) => console.error("scratch sweep failed:", error),
   );
   let prunedAt = -Infinity;
-  const sandbox: Sandbox = async (action, signal) => {
+  const sandbox: Sandbox = options.sandbox ?? (async (action, signal) => {
     await swept;
     // On the backend's first action and then at most hourly, so a probe that runs for weeks still drops expired logs.
     if (Date.now() - prunedAt >= keptLogsPruneMs) {
@@ -274,7 +276,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       void pruneKeptLogs(stateFiles(stateRoot).keptLogs, prunedAt).catch((error: unknown) => console.error("kept logs prune failed:", error));
     }
     return run(stateRoot, action, signal, options.retryStop, warmPool);
-  };
+  });
   const store = artifactDirectory(options.artifacts, tarCodec);
   const statuses: StatusCache = new Map();
   const shells: ShellFlights = new Map();
@@ -368,6 +370,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       ssh,
       files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
       ...bootHookSpecs(boot),
+      // Carry structured setup/resume into the live runtime via BootSpec while record.json keeps rollback-compatible strings.
+      ...boot.source.kind === "resume" ? {} : { setup: diskSetupSpecs({ ...boot, source: boot.source }).commands },
+      resume: [...resumeCommandSpecs],
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
       ...githubGuardOf(boot),
@@ -729,7 +734,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
         config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
         // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
-        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null, ...github },
+        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], beforeSetupHooks: [], besideSetupHooks: [], setup: templateSetupSpecs(inputs), publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
       // So the first start from the template claims a booted standby, as later ones do, instead of booting cold. A template

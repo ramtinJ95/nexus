@@ -43,23 +43,7 @@ export async function reportResume(
 	waitMs: number,
 	log: (line: string) => void,
 ): Promise<boolean> {
-	const follow = async (timeoutMs: number) => {
-		const result = await processes.status(pid, timeoutMs);
-		if (result.output) log(result.output);
-		if (result.running) return true;
-		const code = result.exitCode!;
-		// The process supervisor reports a death by signal N as 128 + N.
-		log(`resume: exited ${code}${code > 128 ? ` (signal ${code - 128})` : ""}`);
-		return false;
-	};
-	if (!(await follow(waitMs))) return false;
-	log(`resume: continues in the background as ${pid}`);
-	void (async () => {
-		while (await follow(60000));
-	})().catch((error: unknown) =>
-		log(`resume: no outcome, because ${error instanceof Error ? error.message : String(error)}`),
-	);
-	return true;
+	return (await runResumeSteps({ launch: async () => pid, status: (p, ms) => processes.status(p, ms) }, ["resume"], "/", waitMs, log)) !== undefined;
 }
 
 /**
@@ -489,7 +473,7 @@ export class SandboxRuntime {
 	private network: NetworkBundle | undefined;
 	private mutableNetwork: MutableNetwork | undefined;
 	/** `running` adopts a VM that already runs, its services and its network, instead of booting one, so a test can drive it. */
-	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle }) {
+	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle; state?: "running" | "standby"; mutableNetwork?: MutableNetwork }) {
 		this.dir = dir;
 		this.record = record;
 		this.spec = spec;
@@ -499,7 +483,8 @@ export class SandboxRuntime {
 			this.settleMs = running.settleMs;
 			this.managed = running.services;
 			this.network = running.network;
-			this.state = "running";
+			this.mutableNetwork = running.mutableNetwork;
+			this.state = running.state ?? "running";
 		}
 	}
 	private inspection() {
@@ -641,7 +626,7 @@ export class SandboxRuntime {
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
 		this.failures = done?.setupError ? [{ kind: "setup", message: done.setupError }] : [];
-		const setup = done === null ? config.setup : [];
+		const setup = done === null ? (this.spec.setup ?? config.setup) : [];
 		const runSetup = async () => {
 			if (!setup.length) return;
 			const deadline = Date.now() + setupSeconds * 1000;
@@ -677,7 +662,7 @@ export class SandboxRuntime {
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume. A repo
 		// without .nexus/resume has nothing to resume, so no guest command starts for it. It is read after the hooks and
 		// setup, either of which may make it, as a dotfiles install that a symlinked resume points into.
-		const resumeSteps = resume ? config.resume : [];
+		const resumeSteps = resume ? (this.spec.resume ?? config.resume) : [];
 		if (resumeSteps.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
 		} else if (resumeSteps.length) {

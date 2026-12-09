@@ -100,6 +100,10 @@ export const bootSchema = z.strictObject({
 	beforeSetupHooks: z.array(guestStepSchema),
 	/** Run on every boot: beside a retryable setup (template checkout), or after beforeSetupHooks otherwise. */
 	besideSetupHooks: z.array(guestStepSchema),
+	/** Structured setup steps for this boot, overriding persisted string config.setup while keeping record.json rollback-compatible. */
+	setup: z.array(guestStepSchema).optional(),
+	/** Structured resume steps for this boot, overriding persisted string config.resume while keeping record.json rollback-compatible. */
+	resume: z.array(guestStepSchema).optional(),
 	/** Each service's PUBLIC_URL, the https address the probe publishes it at. A service without one has no PUBLIC_URL. */
 	publicUrls: z.record(serviceName, z.url({ protocol: /^https$/ })),
 	/** The probe's socket, which the guest's requests to http://nexus.pylon are forwarded to (host-bridge.ts). Null for a template build, which no pylon owns. */
