@@ -54,10 +54,10 @@ const reservedPaths: readonly { case: ReservedCase; matches(path: string, patch:
     // Files Nexus has none of, which npm reads in place of the lockfile or for its settings once a pull request adds one.
     || /^(npm-shrinkwrap\.json|\.npmrc)$/.test(p) },
   { case: "egress", matches: (p, patch) => ["src/pylon-vm/host-bridge.ts", "src/pylon-vm/runtime.ts"].includes(p) || names(p, /network|egress|allowlist/i)
-    || ((["src/control/project.ts", "src/control/overlay.ts", "src/control/threads.ts", "src/control/live.ts"].includes(p) || shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/")) && changes(patch, egressWords)) },
+    || ((["src/control/project.ts", "src/control/overlay.ts", "src/control/threads.ts", "src/control/live.ts", "src/backends/guest-services.ts"].includes(p) || shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/")) && changes(patch, egressWords)) },
   { case: "auth", matches: (p, patch) => ["src/control/api/server.ts", "src/control/login.ts", "src/control/attach.ts", "src/control/policy.ts", "src/control/holds.ts", "src/control/review.ts", "src/control/review-model.ts", "src/control/gate.ts", "src/control/landing.ts", "src/control/github.ts", "src/control/prompts.ts", "src/contract/reserved.ts", "src/contract/reviews.ts", "src/contract/reviews-parse.ts", "src/protocol/http.ts", "src/protocol/routes.ts", "src/control/api/access.ts", "src/control/api/kit.ts", "src/control/api/pylon-access.ts", "src/probe/config.ts", "src/probe/server.ts", "src/deploy/control-plane.ts", "src/deploy/http.ts"].includes(p) || names(p, /auth|login|whois/i)
     || ((["src/control/main.ts", "src/control/releases.ts", "src/protocol/deploy.ts", "src/protocol/harnesses.ts"].includes(p) || shipsFrom(p, "src/control/api/", "src/probe/", "src/deploy/")) && changes(patch, authWords))
-    || (shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/") && changes(patch, modeWords)) },
+    || ((p === "src/backends/guest-services.ts" || shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/")) && changes(patch, modeWords)) },
   { case: "tailnet", matches: (p) => names(p, /tailnet|tailscale/i) },
   { case: "image-rebuild", matches: (p) => p.startsWith("images/") || p === "src/image/agent-setup.ts" },
   { case: "irreversible", matches: (p, patch) => p === "src/control/schema.ts" && (patch === "" || /^@@.*\bmigrations\b|^\+.*\b(CREATE|ALTER|DROP) (TABLE|INDEX)\b/im.test(patch)) },
