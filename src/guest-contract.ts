@@ -21,6 +21,19 @@ export const secretsProfile = "/etc/profile.d/nexus-secrets.sh";
 /** What a boot hook exits with to fail the boot, after a last line that says why. Any other exit is logged and the boot goes on. */
 export const hookFailsBoot = 78;
 
+/**
+ * Boot policy timeouts shared by the pylon VM controller and the Docker backend.
+ * Setup, hook and resume waits match across backends; only the grace past each backend's guest watchdog differs
+ * (the VM waits 30 s for its guest command worker to write its outcome; Docker waits 10 s past `timeout`).
+ */
+export const bootPolicyLimits = {
+  setupMs: 20 * 60_000,
+  hookMs: 120_000,
+  resumeWaitMs: 10_000,
+  vmCommandEndGraceMs: 30_000,
+  dockerExecGraceMs: 10_000,
+} as const;
+
 /** How long one ordinary guest exec may take. */
 export const callTimeoutMs = 10_000;
 
@@ -87,12 +100,15 @@ export const coreAttach = "hc";
  */
 export const coreViewer = "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?";
 
+/** Herdr Core terminal label naming the harness Nexus opened in a terminal. */
+export const harnessLabel = "nexus.harness";
+
 /**
  * Prints the terminal of this machine to attach to, from a `terminal.list` reply, which lists live ones: `$1` when
  * listed, else the first a Nexus session runs in, else the first. It prints nothing when none is listed, and fails
  * when the reply cannot be read.
  */
-const attachTarget = `jq -rn --arg t "$1" 'input|[.result.terminals[]|select(.address|test("/")|not)]|(map(select(.address==$t))+map(select(.parent==null and .labels."nexus.harness"))+.)[0].address//empty'`;
+const attachTarget = `jq -rn --arg t "$1" 'input|[.result.terminals[]|select(.address|test("/")|not)]|(map(select(.address==$t))+map(select(.parent==null and .labels."${harnessLabel}"))+.)[0].address//empty'`;
 /**
  * The shell command a human's terminal runs in the pylon to attach to its core, which it starts first as a boot does
  * when none runs, and fails without. Its first argument, when not empty, is the terminal it attaches to, such as a

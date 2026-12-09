@@ -8,7 +8,7 @@ import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
 import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, pausedSessionsIn, sendToClaude } from "./guest/sessions.ts";
 import { acpDriver } from "./guest/acp-driver.ts";
-import { createClaudeSessionLocks, pauseSessions, relaunchAfterWake, type ClaudeSessionLocks } from "./guest/session-wake.ts";
+import { createClaudeSessionLocks, finishRelaunch, pauseSessions, type ClaudeSessionLocks } from "./guest/session-wake.ts";
 import { type Guest, type PauseSessions, type SecretSource, type VmBackend } from "../backends/backend.ts";
 import { refuseShortDisk } from "../disk-space.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
@@ -69,7 +69,7 @@ export interface ProbeDeps {
   secrets: SecretSource;
   serve: TailscaleServe;
   ports: PortLinks;
-  initialLaunches?: InitialLaunches;
+  initialLaunches: InitialLaunches;
   /** Per-probe worker session lock table, shared by job wakes, initial launches and pylon commands. */
   sessionLocks: ClaudeSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
@@ -100,19 +100,14 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         // A pylon that is up already holds its overlay.
         if (deps.backend.storage !== null && ["absent", "stopped"].includes(await deps.backend.state(job.pylonId))) await refuseShortDisk(deps.backend.storage, job.boot.resources.diskGiB);
         await deps.backend.ensureRunning(job.boot, job.live, signal);
-        if (job.relaunch !== false && deps.backend.sessionWake !== undefined) {
-          const { log, mark } = deps.backend.sessionWake(job.pylonId);
-          if (await mark.pending()) {
-            await relaunchAfterWake(job.pylonId, deps.backend.guest(job.pylonId), log, deps.sessionLocks(job.pylonId));
-            await mark.clear();
-          }
-        }
-        if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches?.start(job.pylonId, job.initialSession);
+        const { log, mark } = deps.backend.sessionWake(job.pylonId);
+        await finishRelaunch(job.pylonId, deps.backend.guest(job.pylonId), log, mark, job.relaunch !== false, deps.sessionLocks(job.pylonId));
+        if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches.start(job.pylonId, job.initialSession);
         await deps.serve.converge(job.pylonId, job.live.previews, signal);
         return;
       case "pause":
         // Previews stay published, so a hit on a paused pylon reaches the gateway, which reports it and shows a waking page.
-        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry, probePauseSessions);
+        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry ?? false, probePauseSessions);
         return;
       case "delete":
         await deps.serve.converge(job.pylonId, [], signal);

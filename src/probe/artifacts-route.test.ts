@@ -14,6 +14,7 @@ import { artifactDirectory, bundleArchive, fileCodec, type ArtifactDirectory } f
 import { connectProbe } from "../protocol/client.ts";
 import { envelope } from "../control/reconcile.ts";
 import { tempDir } from "../test-support/kit.ts";
+import { noSessionWake } from "../test-support/session-hooks.ts";
 import type { VmBackend } from "../backends/backend.ts";
 import type { BundleManifest } from "../protocol/images.ts";
 import type { JobStatus } from "../protocol/jobs.ts";
@@ -45,7 +46,7 @@ async function storeBackend(t: TestContext, prefix: string) {
   const fail = (): never => { throw new Error("no pylon here"); };
   const held = new Map<PortableArtifactId, ReturnType<typeof gate>>();
   const backend: VmBackend = {
-    ensureRunning: fail, ensurePaused: fail, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
+    ensureRunning: fail, ensurePaused: fail, sessionWake: noSessionWake, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
     list: async () => [], state: async () => "absent", updateSecret: async () => [],
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
     artifacts: {

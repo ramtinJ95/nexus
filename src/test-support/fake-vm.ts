@@ -19,6 +19,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import type { VM } from "@earendil-works/gondolin";
+import { commandMark } from "../pylon-vm/guest.ts";
 
 export type WritePhase = "queued" | "sending" | "blocked" | "answering";
 
@@ -101,7 +102,7 @@ export function fakeVm(hold: (path: string) => WritePhase | undefined = () => un
 							if (error instanceof Error) reject(error);
 							else accept();
 						};
-						hanging.set(answer, options?.env?.NEXUS_GUEST_COMMAND);
+						hanging.set(answer, options?.env?.[commandMark]);
 					});
 				if (killed) return { exitCode: 137, signal: 9, stdout: "", stderr: "" };
 				if (shell === undefined && argv[2]?.includes("/environ")) {

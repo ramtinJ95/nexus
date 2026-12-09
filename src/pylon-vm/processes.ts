@@ -5,7 +5,7 @@ import type { VM } from "@earendil-works/gondolin";
 import { z } from "zod";
 import { execOutputMaxBytes, type GuestStep } from "../guest-contract.ts";
 import { pollUntil } from "../util/poll-until.ts";
-import { direct, directChecked, readGuestFile } from "./guest.ts";
+import { commandMark, direct, directChecked, readGuestFile } from "./guest.ts";
 
 /** Every boot makes it empty and private (runtime.ts), so a handle's directory and the worker never outlive the boot. */
 export const commandsRoot = "/var/lib/pi-sandbox/commands";
@@ -143,7 +143,7 @@ const worker = [
  * directory, drops the launch's guest command mark so a reap of a timed-out launch leaves the worker running, and starts
  * the worker under `python3 -S` (no site.py scan) in its own session at PID $!.
  */
-const launcher = 'mkdir -m 700 "$1" || exit $?; shift; env -u NEXUS_GUEST_COMMAND setsid python3 -S "$@" </dev/null >/dev/null 2>&1 & echo $!';
+const launcher = `mkdir -m 700 "$1" || exit $?; shift; env -u ${commandMark} setsid python3 -S "$@" </dev/null >/dev/null 2>&1 & echo $!`;
 
 type Command = {
 	path: string;

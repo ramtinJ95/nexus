@@ -38,6 +38,7 @@ const ownConnection = new Agent().compose((dispatch) => (options, handler) => di
 const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
 import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../test-support/fake-guest.ts";
+import { noSessionWake } from "../test-support/session-hooks.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";
@@ -85,19 +86,17 @@ function fakeBackend(guest: Guest | null = null) {
       if (pylons.get(b.pylonId)?.vm === "stopped") pendingRelaunch.add(b.pylonId);
       pylons.set(b.pylonId, { pylonId: b.pylonId, vm: "running", checkpoint: null, image: b.image, bootedAt: "2027-01-01T00:00:00Z" });
     },
-    ...(guest === null ? {} : {
-      sessionWake: (id: PylonId) => ({
-        log: async () => {},
-        mark: {
-          pending: async () => {
-            const isPending = pendingRelaunch.has(id);
-            relaunches.push(isPending);
-            return isPending;
-          },
-          clear: async () => { pendingRelaunch.delete(id); },
-          lastRecorded: async () => null,
+    sessionWake: guest === null ? noSessionWake : (id: PylonId) => ({
+      log: async () => {},
+      mark: {
+        pending: async () => {
+          const isPending = pendingRelaunch.has(id);
+          relaunches.push(isPending);
+          return isPending;
         },
-      }),
+        clear: async () => { pendingRelaunch.delete(id); },
+        lastRecorded: async () => null,
+      },
     }),
     async ensurePaused(id, checkpoint, signal) {
       await held(signal);
@@ -111,7 +110,16 @@ function fakeBackend(guest: Guest | null = null) {
     async state(id) { return pylons.get(id)?.vm ?? "absent"; },
     async buildTemplate(id) { calls.push(`build-template ${id}`); },
     async buildImage(id, _recipe, on) { calls.push(`build-image ${id} on ${on}`); },
-    guest: () => { if (guest === null) throw new Error("this test has no guest"); return guest; },
+    guest: () => guest ?? {
+      exec: () => Promise.reject(new Error("this test has no guest")),
+      stream: () => Promise.reject(new Error("this test has no guest")),
+      writeFiles: () => Promise.reject(new Error("this test has no guest")),
+      services: () => Promise.reject(new Error("this test has no guest")),
+      startService: () => Promise.reject(new Error("this test has no guest")),
+      linkPort: () => Promise.reject(new Error("this test has no guest")),
+      unlinkPort: () => Promise.reject(new Error("this test has no guest")),
+      previewOrigin: () => { throw new Error("this test has no guest"); },
+    },
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
     async updateSecret(name, only) {
       secretUpdates.push([name, only]);
@@ -2364,9 +2372,9 @@ test("a drain for the node's shutdown records every running pylon before its fir
   fake.pylons.set(pylonE, { pylonId: pylonE, vm: "broken", checkpoint: "ckpt-e-1", image, detail: "qcow2 header unreadable", cause: "controller" });
   const recordAtPauses: unknown[] = [];
   const pause = fake.backend.ensurePaused;
-  fake.backend.ensurePaused = async (id, checkpoint, signal) => {
+  fake.backend.ensurePaused = async (id, checkpoint, signal, retry, sessions) => {
     recordAtPauses.push(await recordIn(file));
-    return pause(id, checkpoint, signal);
+    return pause(id, checkpoint, signal, retry, sessions);
   };
   const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
@@ -2541,8 +2549,8 @@ test("the next boot's probe marks for a wake each pylon the shutdown paused, say
   fake.pylons.set(pylonB, up(pylonB));
   fake.pylons.set(pylonC, down(pylonC, "ckpt-c-1"));
   const pause = fake.backend.ensurePaused;
-  fake.backend.ensurePaused = async (id, checkpoint, signal) => {
-    if (id !== pylonB) return pause(id, checkpoint, signal);
+  fake.backend.ensurePaused = async (id, checkpoint, signal, retry, sessions) => {
+    if (id !== pylonB) return pause(id, checkpoint, signal, retry, sessions);
     fake.pylons.set(pylonB, { pylonId: pylonB, vm: "broken", checkpoint: null, image, detail: "The VM stopped outside a completed pause", cause: "controller" });
     throw new JobFailure("checkpoint-failed", `${pylonB}: qemu refused the checkpoint`);
   };

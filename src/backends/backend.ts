@@ -43,7 +43,7 @@ export interface RelaunchMark {
  */
 export interface PauseSessions {
   record(guest: Guest, log: PylonLog, mark: RelaunchMark): Promise<readonly PausedSession[] | null>;
-  fromStoppedFile?(content: string): readonly PausedSession[];
+  fromStoppedFile(content: string): readonly PausedSession[];
 }
 
 export interface VmBackend {
@@ -51,16 +51,16 @@ export interface VmBackend {
   ensureRunning(boot: BootInputs, live: LiveSpec, signal: AbortSignal): Promise<void>;
   /**
    * Stop services, close terminals, checkpoint the disk, stop the VM. Already stopped: no-op.
-   * When `sessions` is given, records the running guest's sessions before stopping; retry bounds that read to 3 seconds
+   * Records the running guest's sessions before stopping via `sessions`; `retry` bounds that read to 3 seconds
    * so an unresponsive guest cannot prevent stopping its controller. A disk with a failed setup is never checkpointed:
    * a VM with no checkpoint is removed, and one with a checkpoint is refused.
    */
-  ensurePaused(pylonId: PylonId, checkpoint: CheckpointId, signal: AbortSignal, retry?: boolean, sessions?: PauseSessions): Promise<void>;
+  ensurePaused(pylonId: PylonId, checkpoint: CheckpointId, signal: AbortSignal, retry: boolean, sessions: PauseSessions): Promise<void>;
   /**
    * The backend's durable relaunch mark and pylon log, so the probe's job runner can relaunch sessions after
-   * ensureRunning. Optional for backends and test doubles that do not persist sessions across wakes.
+   * ensureRunning.
    */
-  sessionWake?(pylonId: PylonId): { log: PylonLog; mark: RelaunchMark };
+  sessionWake(pylonId: PylonId): { log: PylonLog; mark: RelaunchMark };
   /** Remove the VM, its disk and its logs. Already absent: no-op. */
   ensureDeleted(pylonId: PylonId, signal: AbortSignal): Promise<void>;
   /** Boot the image, clone, preSetup, `.nexus/setup` as user, stop, publish. A setup failure publishes nothing. Published already: no-op. */

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { tempDir } from "../../test-support/kit.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
-import { codexModel, launchers } from "./launchers.ts";
+import { codexModel, harnessLoginCommand } from "../../protocol/harnesses.ts";
 
 const run = promisify(execFile);
 
@@ -25,7 +25,7 @@ test("Codex's boot login writes its provider, trust and session hook between mar
   const file = join(home, ".codex", "config.toml");
   await mkdir(join(home, ".codex"));
   await writeFile(file, 'model = "o3"\napproval_policy = "never"\n\n[projects."/home/user/workspace/repo"]\ntrust_level = "untrusted"\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n');
-  const login = () => run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const login = () => run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   assert.match((await login()).stdout, /codex: its model provider sends NEXUS_CHATGPT_TOKEN/);
   const once = await readFile(file, "utf8");
   await login();
@@ -49,7 +49,7 @@ test("pi's boot login trusts the checkout in trust.json, keeps every other decis
   const file = join(home, ".pi", "agent", "trust.json");
   await mkdir(join(home, ".pi", "agent"), { recursive: true });
   await writeFile(file, JSON.stringify({ "/elsewhere": false, [checkoutDir]: false }));
-  const login = () => run("bash", ["-c", launchers.pi!.login!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const login = () => run("bash", ["-c", harnessLoginCommand("pi")!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   assert.match((await login()).stdout, /pi: trusts the checkout/);
   const once = await readFile(file, "utf8");
   assert.deepEqual(JSON.parse(once), { "/elsewhere": false, [checkoutDir]: true }, "the checkout is trusted and another path's decision stays");
@@ -61,7 +61,7 @@ test("Codex's boot login has Codex read only a config.toml that changed and hold
   const home = await tempDir("nexus-codex-login-", t);
   const path = await stubCodex(home);
   const file = join(home, ".codex", "config.toml");
-  const login = () => run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const login = () => run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   assert.match((await login()).stdout, /codex: its model provider sends NEXUS_CHATGPT_TOKEN/);
   assert.equal(await codexRuns(home), 0, "a file of Nexus's part alone is not read");
   await writeFile(file, `${await readFile(file, "utf8")}\n[mcp_servers.docs]\ncommand = "docs-mcp"\n`);
@@ -75,7 +75,7 @@ test("Codex's boot login has Codex read only a config.toml that changed and hold
 
 test("Codex's SessionStart hook labels its terminal with the session it reads on its stdin, and does nothing outside a Herdr Core terminal", async (t) => {
   const home = await tempDir("nexus-codex-hook-", t);
-  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: await stubCodex(home), NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  await run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...process.env, HOME: home, PATH: await stubCodex(home), NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   const hook = /^command = '''(.*)'''$/m.exec(await readFile(join(home, ".codex", "config.toml"), "utf8"))![1]!;
   assert.ok(!hook.includes("node"), "the hook starts no Node");
   await writeFile(join(home, "bin", "herdr-core"), `#!/bin/sh\necho "$*" > ${join(home, "labelled")}\n`, { mode: 0o755 });
@@ -89,7 +89,7 @@ test("Codex's SessionStart hook labels its terminal with the session it reads on
 test("Codex's boot login leaves config.toml as it is when the pylon has no ChatGPT grant", async (t) => {
   const home = await tempDir("nexus-codex-login-", t);
   const { NEXUS_CHATGPT_TOKEN: _, ...env } = process.env;
-  const failed = await run("bash", ["-c", launchers.codex!.login!], { env: { ...env, HOME: home } }).then(() => null, (err: { code: number; stdout: string }) => err);
+  const failed = await run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...env, HOME: home } }).then(() => null, (err: { code: number; stdout: string }) => err);
   assert.equal(failed?.code, 1);
   assert.match(failed!.stdout, /NEXUS_CHATGPT_TOKEN is not set, so ~\/\.codex\/config\.toml is left as it is/);
 });
@@ -113,7 +113,7 @@ test("Codex's boot login reads config.toml as TOML: a commented or quoted table,
     "",
   ].join("\n"));
   const path = await stubCodex(home);
-  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  await run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   const written = await readFile(file, "utf8");
   assert.ok(!written.includes('"model" = "o3"'), "a quoted key Nexus owns is dropped");
   assert.ok(written.includes(instructions), "a multi-line string is kept whole, with the lines inside it");
@@ -128,7 +128,7 @@ test("Codex's boot login puts config.toml back as it was when Codex refuses the 
   await mkdir(join(home, ".codex"));
   const before = 'approval_policy = "never"\n';
   await writeFile(join(home, ".codex", "config.toml"), before);
-  const failed = await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } }).then(() => null, (err: { code: number; stdout: string }) => err);
+  const failed = await run("bash", ["-c", harnessLoginCommand("codex")!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } }).then(() => null, (err: { code: number; stdout: string }) => err);
   assert.equal(failed?.code, 1);
   assert.match(failed!.stdout, /Codex refuses ~\/\.codex\/config\.toml with Nexus's part in it, so the file is left as it was/);
   assert.equal(await readFile(join(home, ".codex", "config.toml"), "utf8"), before);

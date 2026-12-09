@@ -30,7 +30,7 @@ export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (p
     const run = () => runCommand(pylonId, command, deps, sends);
     const session = typeof policy.lock === "function" ? policy.lock(command) : undefined;
     const claimed = command.kind === "open-session" && command.prompt !== undefined && command.resume !== undefined
-      ? deps.initialLaunches?.claim(pylonId, command.resume)
+      ? deps.initialLaunches.claim(pylonId, command.resume)
       : undefined;
     const running = claimed ?? (session !== undefined ? sessionLocks(pylonId)([session], run) : run());
     if (policy.remembered && "requestId" in command && command.requestId !== undefined) remember(pylonId, command.requestId, running);
