@@ -27,7 +27,7 @@ import { call as httpCall, follow } from "../../cli/http.ts";
 import { apiIdleMs } from "../../contract/route.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { composeControlPlane } from "../../control/compose.ts";
-import { soloPolicy } from "../../control/install-policy.ts";
+import { installPolicy } from "../../control/install-policy.ts";
 import { solo } from "../../control/people.ts";
 import { scriptedModel, scriptedModels } from "../../control/harness/test-fixture.ts";
 import { loginStore } from "../../control/logins.ts";
@@ -104,7 +104,7 @@ const composed = await composeControlPlane({
   registry,
   probes: new Map(),
   people: solo,
-  policy: soloPolicy,
+  policy: installPolicy(solo),
   logins: loginStore(join(dir, "people")),
   setups: setupStore(join(dir, "setups")),
   harness: threads,
