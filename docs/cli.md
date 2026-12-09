@@ -412,9 +412,9 @@ Each TypeScript block on this page is the declarations it shows, copied with the
 
 The sessions, previews and ports in `ThreadDetail` have these shapes:
 
-<!-- types: src/control/thread-store.ts Session src/protocol/observations.ts TerminalStatus src/contract/pylon.ts OpenedSession src/control/thread-store.ts Preview src/control/wire.ts ListeningPort src/contract/pylon.ts Listing changesBases ChangesBase ChangesBaseAt changeStatuses ChangeStatus ChangedFile Changes Diff -->
+<!-- types: src/contract/threads.ts Session src/protocol/observations.ts TerminalStatus src/contract/pylon.ts OpenedSession Preview src/contract/threads.ts ListeningPort src/contract/pylon.ts Listing changesBases ChangesBase ChangesBaseAt changeStatuses ChangeStatus ChangedFile Changes Diff -->
 ```ts
-// src/control/thread-store.ts
+// src/contract/threads.ts
 /**
  * A session of a pylon. `id` names it, and is what closes it: the address of its Herdr Core terminal, such as `t7`,
  * or for a failed session in no terminal the address it was recorded at. A `paused` session comes back when its pylon
@@ -441,7 +441,6 @@ type TerminalStatus = "working" | "idle" | "blocked" | "done" | "unknown";
 // src/contract/pylon.ts
 /** A session the route opened, which `nexus session open` prints. Its observed state shows in ThreadDetail.sessions. */
 interface OpenedSession { terminal: string; harness: HarnessId; title: string }
-// src/control/thread-store.ts
 /**
  * `url` is what the data model calls a preview's URL, on its node's tailnet name. `failed` says why the preview
  * cannot answer while its node's last observation reports its service failed or its port without a route into the
@@ -452,7 +451,7 @@ interface OpenedSession { terminal: string; harness: HarnessId; title: string }
  * fixed for the thread's life, and `url` is `https://<node's MagicDNS name>:<httpsPort>/`, which a client uses as it is.
  */
 interface Preview { pylon: PylonId; service: string; httpsPort: number; ready: boolean; failed: string | null; url: string }
-// src/control/wire.ts
+// src/contract/threads.ts
 /**
  * A TCP port in the pylon that a preview can reach. `service` is the service the port belongs to: declared, ad hoc, or
  * `port-<port>` once it is linked, and null for a process no service runs. `preview` is
@@ -602,9 +601,9 @@ Then `nexus conversation <thread> --last` prints only the reply. A failure of th
 
 `ThreadDetail` adds `prWatch: { enabled: boolean; stopped: boolean; error: string | null }` and `pullRequests`, a `WatchedPr` for each linked PR:
 
-<!-- types: src/control/github.ts PullRequest src/control/pr-watch-store.ts WatchedPr -->
+<!-- types: src/contract/threads.ts PullRequest WatchedPr -->
 ```ts
-// src/control/github.ts
+// src/contract/threads.ts
 interface PullRequest {
   /** owner/repository. */
   repo: string;
@@ -618,7 +617,6 @@ interface PullRequest {
   /** Null until GitHub knows. */
   conflict: boolean | null;
 }
-// src/control/pr-watch-store.ts
 /** A PR as the PR watch last read it. `url` is empty until its first read. */
 interface WatchedPr extends PullRequest {
   /** The head commit at that read, which the review loop compares with the head it reviewed. */
@@ -677,9 +675,9 @@ The `image` commands build the pylon image and make it current, as [the deploy g
 
 The control plane runs one image operation at a time. It is stored in the registry and advanced every 2 seconds, so it carries on across a control plane restart:
 
-<!-- types: src/control/image-store.ts ImageOperation ImageStep Outcome src/control/image-rollout.ts ImagesView ImageEntry src/control/image-store.ts RecordedImage ImageFetch src/protocol/images.ts ImageManifest -->
+<!-- types: src/contract/release.ts ImageOperation ImageStep Outcome ImagesView ImageEntry RecordedImage ImageFetch src/protocol/images.ts ImageManifest -->
 ```ts
-// src/control/image-store.ts
+// src/contract/release.ts
 /**
  * A build has one step, on the image build node, and keeps the release whose recipe it sent, which a control plane
  * deployed while it runs must not record in its place. A rollout has one step per registry node.
@@ -707,7 +705,6 @@ interface ImageStep {
   reason: string | null;
 }
 type Outcome = { state: "running" } | { state: "done"; finishedAt: number } | { state: "failed"; finishedAt: number; reason: string };
-// src/control/image-rollout.ts
 /**
  * `previous` is the image current before the last rollout, which rollback makes current again. `images` are newest
  * build first, and `operation` is the running operation, or the last one. `fetches` are the copies of the current image
@@ -716,7 +713,6 @@ type Outcome = { state: "running" } | { state: "done"; finishedAt: number } | { 
 interface ImagesView { current: ImageId | null; previous: ImageId | null; images: ImageEntry[]; operation: ImageOperation | null; fetches: ImageFetch[] }
 /** A recorded image, and the registry nodes whose last observation lists it, online or not. */
 type ImageEntry = RecordedImage & { nodes: NodeName[] };
-// src/control/image-store.ts
 /**
  * An image's manifest and `release`, the full commit of the control plane release whose recipe built it. Null when that is
  * unknown, as for a build from a dev checkout or an image recorded through POST /v1/images.
@@ -771,9 +767,9 @@ On a shared install, one whose `control.json` names `people`, a template is buil
 
 `Thread.setup` records the path, and is absent from a thread started before 0.23.0:
 
-<!-- types: src/control/templates.ts ThreadSetup -->
+<!-- types: src/contract/threads.ts ThreadSetup -->
 ```ts
-// src/control/templates.ts
+// src/contract/threads.ts
 /** How a thread's pylon got its setup, decided once when the thread starts. */
 type ThreadSetup =
   | { how: "template"; template: TemplateId; builtAt: number; commit: string } // commit: the full ID the pylon checks out over the template
@@ -790,9 +786,9 @@ A project's `defaultNode` may be `auto`, and then `start` without `--node` place
 
 `Thread.placement` records the choice, and is absent from a thread started before 0.20.0:
 
-<!-- types: src/control/placement-model.ts Placement Weighed Room -->
+<!-- types: src/contract/threads.ts Placement Weighed Room -->
 ```ts
-// src/control/placement-model.ts
+// src/contract/threads.ts
 /**
  * The node a thread's pylon boots on, and why. An `auto` placement keeps every node it weighed: the room a node that
  * could run the pylon has left once it boots there, or why the node could not.
@@ -815,9 +811,9 @@ When auto placement refuses every node for room, its error ends with the nearest
 
 Committed CPUs and memory count every VM on the node whose controller is alive: running and booting pylons, check and reviewer threads, and orphaned VMs that the registry has not placed there. `NodeSummary.overcommitted` is true when the probe's committed memory exceeds the node's memory, and false for a node never observed or whose probe predates the count. `NodeSummary.pylons` sorts the pylons in the node's latest observation by what they hold, and is null for a node never observed:
 
-<!-- types: src/control/placement.ts Tally NodePylons StuckPylon -->
+<!-- types: src/contract/reports.ts Tally NodePylons StuckPylon -->
 ```ts
-// src/control/placement.ts
+// src/contract/reports.ts
 interface Tally { pylons: number; cpus: number; memoryGiB: number }
 /**
  * The pylons in a node's latest observation, by what they hold. One that is up, in any phase but stopped, or broken by
@@ -880,9 +876,9 @@ Since 0.45.0 `review --cancel` ends the thread's running review, and prints it. 
 
 `Review` is a builder's latest review as the control plane stores it, and as the review routes answer it. `GET /v1/threads/<thread>` sends none of it, and serves its public facts as `ThreadDetail.reviewView`, described below:
 
-<!-- types: src/control/review-model.ts Review Talk Outbox SecondReviewer LandRequest Round LiveCheck HeldAt Waiver Phase GateRun Behind Refused HoldCause ModelFailure -->
+<!-- types: src/contract/reviews.ts Review Talk Outbox SecondReviewer LandRequest Round LiveCheck HeldAt Waiver Phase GateRun Behind Refused HoldCause ModelFailure -->
 ```ts
-// src/control/review-model.ts
+// src/contract/reviews.ts
 /**
  * The review's own conversation is with the builder and the first reviewer, since only one of them owes an answer at
  * a time, and its outbox names which one its message is for.
@@ -1104,9 +1100,9 @@ Since 0.48.0 a turn that ends because the agent's model failed is not a turn wit
 
 `ThreadDetail.reviewView` is the thread's latest review as a builder, or null: its public facts, never its `expect` token, `asked` or outbox, and what the merge policy makes of it now, so a client shows it without running the policy. `round` counts the rounds against `maxRounds` as `show` prints `round <n> of <max>`, so it is below the number of `rounds` when an approval was carried to a new head or repeated at the same head. `question` may have been asked at an earlier head than `head`, between a push and the loop's next pass, and Land on it is refused then, so a client that offers it compares the two:
 
-<!-- types: src/control/review-view.ts ReviewView src/control/holds.ts HoldRule src/control/policy.ts LandPress -->
+<!-- types: src/contract/reviews.ts ReviewView src/contract/reserved.ts HoldRule src/contract/reviews.ts LandPress -->
 ```ts
-// src/control/review-view.ts
+// src/contract/reviews.ts
 interface ReviewView {
   id: string;
   /** The number of the pull request it reviews. */
@@ -1134,10 +1130,10 @@ interface ReviewView {
    */
   question: { id: string; head: string; holds: readonly Hold[] } | null;
 }
-// src/control/holds.ts
+// src/contract/reserved.ts
 /** Whether a hold meets every landing of the same approved head again, and whether the person may waive it, and why. */
 interface HoldRule { holdsAgain: boolean; waivable: boolean; why: string }
-// src/control/policy.ts
+// src/contract/reviews.ts
 /**
  * What the person's Land press does now, the one rule the land route and the dashboard both follow. It is `stuck` on
  * the holds that meet every landing of the approved head again and that the person may not waive, which no press gets
@@ -1153,18 +1149,18 @@ type LandPress = { kind: "stuck"; holds: Hold[] } | { kind: "lands"; waives: Hol
 
 `unreviewed` is a head the pull request moved to after the review's last round, which no round of it reviewed. A held review whose head moved gets it once no round is left, or when the loop had already given up on it with changes the reviewer requested, and its reasons then name that head. A review whose rounds ran out gets none for a head whose change is its last round's on the same base: its latest round's verdict carries to that head, and its reasons stay as they were. Such a review offers nothing to land, so `land` refuses it. A held review that would land as it is, one held after an approval only for a failed check, a failed live check or a conflict the builder did not answer with a push, while it has rounds left and no label, and one that stopped at approval, get a new round on the new head instead, and `show` prints `a new round reviews <head>, since the pull request's head moved from <head> after its approval` under the review line while that round is the latest. A landing whose pull request was retargeted since its approval gets a new round at the same head too, and `show` prints `a new round reviews <head> against <base>, since the pull request's base changed from <base> after its approval`. A control plane that sends no `unreviewed` has none.
 
-<!-- types: src/control/review-model.ts Label -->
+<!-- types: src/contract/reviews.ts Label -->
 ```ts
-// src/control/review-model.ts
+// src/contract/reviews.ts
 /** The "needs human review" label on the PR, which only a review whose rounds ran out gets. `why` is GitHub's answer. */
 type Label = { state: "adding" } | { state: "added" } | { state: "failed"; why: string };
 ```
 
 `holds` is the same list as `reasons`, one per reason in the same order, each with the code that decides whether the person may waive it, which [the merge policy](merge-policy.md#what-the-person-may-waive) lists. A waiver's `codes` are the codes of the holds it names in `holds`, and the landing matches a waiver by code at its head, so a waiver keeps covering its hold if the hold's wording changes. `reasons` and a waiver's `holds` stay the texts the person reads, and the Land route still takes `waive` as those texts. Both fields are additive: a control plane without them sends neither, and one with them reads a review stored before them with codes worked out from its texts.
 
-<!-- types: src/control/holds.ts Hold HoldCode src/contract/reserved.ts ReservedCase reservedCases -->
+<!-- types: src/contract/reserved.ts Hold HoldCode ReservedCase reservedCases -->
 ```ts
-// src/control/holds.ts
+// src/contract/reserved.ts
 interface Hold { code: HoldCode; text: string }
 /**
  * What a hold is, which decides its rule, and its text, which only the person reads. A reserved case the reviewer
@@ -1177,16 +1173,15 @@ type HoldCode =
   | "same-model" | "not-approved" | "open-findings" | "unanswered" | "check-failed" | "live-failed" | "github-checks"
   | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "worker-approved" | "check-changed"
   | "verify-changed" | "no-second-reviewer" | `reserved:${ReservedCase}` | `reserved-path:${ReservedCase}` | "stale-head" | "waiver-not-carried" | "loop";
-// src/contract/reserved.ts
 type ReservedCase = typeof reservedCases[number];
 const reservedCases = ["secrets", "egress", "auth", "tailnet", "destructive-migration", "image-rebuild", "cli-breaking", "irreversible"] as const;
 ```
 
 A round's `base` is the branch its head was reviewed against. A round with `carried` is the reviewer's verdict on head `from` carried to the round's head, whose change against the same base is the same, so no reviewer round ran and it counts against no limit. It is an approval, except with `held: true`, in a review whose rounds ran out, which carries whatever verdict it was held with, and its hold, and runs nothing at the new head. Its `check` and `live` are its own. A waiver's `change` is the change at the head the person pressed Land at, `null` until the landing reads it, and `from` is that head once the waiver carried to a later one with the same change, which `head` then names. A waiver from a control plane before them has neither, and holds at its own head alone. When it does not carry, the review's first hold, `waiver-not-carried`, says why: the files whose patches differ, or why the changes could not be compared. `show` prints `approval carried from <head> to <head>: same change after a rebase`, or `hold carried` for a review whose rounds ran out, under the review line while the carried round is the latest, and `(carried from <head>)` after a carried waiver's head. `events --kind review.approval-carried` and `--kind review.waiver-carried` follow each carry of an approval or a waiver with both heads, and a carried hold has neither.
 
-<!-- types: src/control/review-model.ts Change -->
+<!-- types: src/contract/reviews.ts Change -->
 ```ts
-// src/control/review-model.ts
+// src/contract/reviews.ts
 /**
  * A pull request's change at a head against branch `base`, identified as `git patch-id --stable` would: one SHA-256 per
  * changed file, of its path, its path before a rename, its modes before and after, and its patch without the hunk
@@ -1761,11 +1756,10 @@ The control plane records every model call the agents of its threads make, one r
 
 `usage` prints the tokens spent since `--since`, in all and by each breakdown. `--since` is `today` (since midnight UTC), `7d` or `30d` (today and the 6 or 29 UTC days before it), `all`, or the UTC day to start at, such as `2026-10-01`, and `7d` when it is not given, as the dashboard's Usage page defaults to. `--project P` counts only that project's threads. `--by` prints only that breakdown, or those named, comma-separated, and every one when it is not given: `model`, `project`, `kind` (the agent), `role`, and `day`, a UTC day. The text starts with the period and when counting started, then the backfill's line, then a table of the totals, then a table per breakdown, each count shortened, such as `1.2M`. With `--json` it prints the report as the API answers it, every count exact:
 
-<!-- types: src/control/agent-usage.ts Tokens src/contract/usage.ts UsageTotals UsageRow UsageReport Breakdown breakdowns -->
+<!-- types: src/contract/usage.ts Tokens UsageTotals UsageRow UsageReport Breakdown breakdowns -->
 ```ts
-// src/control/agent-usage.ts
-interface Tokens { input: number; output: number; cacheWrite: number; cacheRead: number }
 // src/contract/usage.ts
+interface Tokens { input: number; output: number; cacheWrite: number; cacheRead: number }
 interface UsageTotals extends Tokens { total: number; calls: number }
 /** `key` is the owner's tailnet login, the model, project, agent kind, thread role, or UTC day as YYYY-MM-DD. */
 type UsageRow = UsageTotals & { key: string };
@@ -2043,9 +2037,9 @@ The dashboard's home page shows each item with no thread yet at its phase in the
 
 Pipeline items need the queue, so without the control plane's GitHub token the item routes answer 409 `pipeline items need the control plane's GitHub token (github.tokenFile), which is not configured`.
 
-<!-- types: src/control/pipeline.ts PipelineItem ItemPhase -->
+<!-- types: src/contract/projects.ts PipelineItem ItemPhase -->
 ```ts
-// src/control/pipeline.ts
+// src/contract/projects.ts
 /** The API's view of an item, which `nexus items`, `nexus item show` and the dashboard's pipeline page show. */
 interface PipelineItem {
   /** `it-` and 12 hex. */
@@ -2118,9 +2112,9 @@ A failure is the `thread.failed` event that the pylon's failure appended, the on
 
 `ThreadDetail.judgments` lists the thread's judgments, oldest failure first. Each is a `JudgmentView`:
 
-<!-- types: src/control/judgment.ts JudgmentView src/control/judgment-store.ts Phase Verdict Answer answers Outcome -->
+<!-- types: src/contract/judgment.ts JudgmentView Phase Verdict Answer answers Outcome -->
 ```ts
-// src/control/judgment.ts
+// src/contract/judgment.ts
 /** A judgment as `nexus show` and the thread page show it. */
 interface JudgmentView {
   /** The failure's thread.failed event ID. */
@@ -2142,7 +2136,6 @@ interface JudgmentView {
   /** The judgment's reply, at most its last 8,000 characters. */
   reply: string | null;
 }
-// src/control/judgment-store.ts
 type Phase =
   /** The brief is saved, and once it is sent the answer is due at `deadline`. */
   | { kind: "judging"; deadline: number | null }
@@ -2194,9 +2187,9 @@ The control plane puts a guide before the thread's first message, the one `--mes
 
 Each item has a `key`, unique in the block, a `title` and a `brief`. `after` lists keys of earlier items in the same block, or IDs of pipeline items, whose pull requests must merge first. A block with another token, JSON that does not parse, or an item that breaks these rules is not read. Every 15 seconds the control plane reads the replies of each planning thread whose turn ended since it last read them, and asks one question per item of every block it reads, in the block's order. Each question has the ID `plan:<thread>:<block>:<nn>`, where `<block>` is a hash of the block's items and `<nn>` the item's place, its `text` is the title, the brief in full and what it waits on, its `options` are `"accept"` and `"reject"`, its `answerer` is `person`, and its `proposal` is the item. A block read again, in a later pass or after a restart, asks nothing new. A revised block is another block, with its own questions.
 
-<!-- types: src/control/questions.ts Proposal -->
+<!-- types: src/contract/reviews.ts Proposal -->
 ```ts
-// src/control/questions.ts
+// src/contract/reviews.ts
 /**
  * One item of a planning thread's block, as Question.proposal holds it. `block` is 12 hex characters, a hash of the
  * block's items, and `index` its place in the block, from 1. `after` holds keys of earlier items of the block, or
@@ -2297,9 +2290,9 @@ The reply takes about a second, for the CPU sample. Only a deployer may read it,
 
 Since 0.56.0 the control plane reads every online node's health once a minute, whether or not anyone watches, and keeps every health read it makes, that one, the Cluster page's, `node`'s and a failure judgment's, as a sample of the node, at most one per node every 4 seconds, for 31 days. So a node's history has a gap only where the node or the control plane was down, and the Cluster page, which reads the health of the node it shows every 5 seconds while it is open, adds a sample with each read. Its card for every other node shows that node's newest sample, or no reading when it has none from the last 5 minutes. The once-a-minute read skips a node whose last read has not answered until it does, and a slow node holds up no other. It keeps each sample whole for 2 hours, and as buckets of min, sum, max and count per minute for 7 hours, per 2 minutes for 25 hours, per 15 minutes for 8 days and per hour for 31 days. `GET /v1/nodes/<name>/metrics?from=<ms>&to=<ms>` serves the samples from `from` to `to`, in milliseconds since the epoch, with `to` now when it is left out, for the dashboard's Cluster page to graph, and the CLI does not call it. It reads the registry only, never the node. It serves the range from the coarsest tier that still holds `from` and fits, in buckets wide enough that no series has more than 1,000 points, so the Cluster page's 15 minutes and hour come whole, 6 hours by the minute, 24 hours by 2 minutes, 7 days by 15 minutes and 30 days by the hour. The 8 pylons with the highest CPU peak in the range have series of their own, and the rest are summed into `otherPylonsCpu` and `otherPylonsResident`, labelled such as `12 other pylons, summed`, which `otherPylons` names. Each of their points is the pylons' combined use averaged over the bucket's reads, a pylon not running counting 0, and its `min` and `max` are its `avg`, since a combined min or max cannot be told from each pylon's. Memory, swap and disk are in GiB, a pylon's CPU in percent of one CPU, and temperatures in °C.
 
-<!-- types: src/control/node-metrics.ts NodeMetrics MetricSeries Series TierName Tier tiers -->
+<!-- types: src/contract/reports.ts NodeMetrics MetricSeries Series TierName Tier tiers -->
 ```ts
-// src/control/node-metrics.ts
+// src/contract/reports.ts
 /**
  * `GET /v1/nodes/<name>/metrics`: the node's series over `from` to `to`, in ms since the epoch. `sampledAt`: the newest
  * sample the points hold, null when none, so a reader that appends later samples counts none twice. `otherPylons`: the
@@ -2371,9 +2364,9 @@ An install whose `control.json` names `antigravityClientFile` has one more contr
 
 `--json` prints the report:
 
-<!-- types: src/control/doctor-model.ts DoctorReport statuses Status Check Verdict NodeCheckName ControlCheckName -->
+<!-- types: src/contract/reports.ts DoctorReport statuses Status Check Verdict NodeCheckName ControlCheckName -->
 ```ts
-// src/control/doctor-model.ts
+// src/contract/reports.ts
 interface DoctorReport {
   /** The ISO time the checks ran. */
   at: string;
@@ -2393,9 +2386,9 @@ type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "antigra
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.
 
-<!-- types: src/control/doctor-model.ts HealthChange HealthView -->
+<!-- types: src/contract/reports.ts HealthChange HealthView -->
 ```ts
-// src/control/doctor-model.ts
+// src/contract/reports.ts
 /**
  * A check's status changed, as two passes in a row confirmed it: `at` is the ISO time of the pass that confirmed it,
  * `from` what it was, and `text` what the pass that set `status` found, or "no longer checked". `seenAt` is when the
