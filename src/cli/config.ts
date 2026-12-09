@@ -63,13 +63,15 @@ export function outdated(url: URL, v: Versions): OutdatedControl | null {
 
 /**
  * What a person at a terminal should do about the skew, if anything: pull the CLI up to a newer control plane, or
- * upgrade one too old, which `deploy`, `release`, `doctor` and `connect` still run against.
+ * upgrade one too old, which the `anyVersion` commands in `allowed` still run against.
  */
-export function skewNote(url: URL, v: Versions): string | undefined {
+export function skewNote(url: URL, v: Versions, allowed: readonly string[]): string | undefined {
   const parts = versionParts(v.control);
   if (parts !== null && !atLeast(versionParts(v.cli)!, parts)) return `nexus: the control plane runs Nexus ${v.control}, newer than this CLI's ${v.cli}. Run git pull in the nexus checkout, then deploy/mac/install`;
   const old = outdated(url, v);
-  return old === null ? undefined : `nexus: ${old.message}. Until then, only deploy, release, doctor and connect run against it`;
+  if (old === null) return undefined;
+  const list = allowed.length < 2 ? allowed.join("") : `${allowed.slice(0, -1).join(", ")} and ${allowed.at(-1)}`;
+  return `nexus: ${old.message}. Until then, only ${list} run against it`;
 }
 
 export function socksOf(v: Values, config: Config, env: Io["env"]): HostPort | null {

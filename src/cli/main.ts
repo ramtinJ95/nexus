@@ -14,8 +14,8 @@ import { globalOptions, type Io, type Values, type Versions } from "./command.ts
 import { systemRoutes } from "../contract/system.ts";
 import { threadOf } from "./refs.ts";
 import { outdated, settings, skewNote, versionsOf } from "./config.ts";
-import { groups, helpNamesOf, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
-import { allCommands, commandNames, loadCommands } from "./commands/index.ts";
+import { groupsOf, helpNamesOf, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
+import { allCommands, loadCommands, registry } from "./commands/index.ts";
 
 /**
  * What a run asks for, read from its words before a command parses its flags. `help` with `asked` false is a run
@@ -27,13 +27,22 @@ type Invocation =
   | { to: "command"; name: string; args: string[] }
   | { to: "unknown"; name: string; group: string | null };
 
-const isHelp = (word: string) => word === "--help" || word === "-h";
+const helpWords: ReadonlySet<string> = new Set(
+  registry.globalFlags.filter((f) => f.name === "help").flatMap((f) => [`--${f.name}`, ...f.short === undefined ? [] : [`-${f.short}`]]),
+);
+const isHelp = (word: string) => helpWords.has(word);
 
-/** The global flags that take a value, so one added to globalOptions is read before a command's name too. */
-const valued = Object.entries(globalOptions).flatMap(([name, option]) => option.type === "string" ? [`--${name}`] : []);
-const leadingFlags = [...Object.keys(globalOptions).map((flag) => `--${flag}`), "--version"];
+/** The global flags derived from the registry, so one added to `globalFlags` is parsed before a command's name too. */
+const valued = registry.globalFlags.filter((f) => f.type === "string").map((f) => `--${f.name}`);
+const booleanLeading: ReadonlySet<string> = new Set([
+  ...registry.globalFlags.filter((f) => f.type === "boolean").flatMap((f) => [`--${f.name}`, ...f.short === undefined ? [] : [`-${f.short}`]]),
+  "--version",
+]);
+const leadingFlags = [...registry.globalFlags.map((f) => `--${f.name}`), "--version"];
 const leadingList = `${leadingFlags.slice(0, -1).join(", ")} and ${leadingFlags.at(-1)}`;
-const known: ReadonlySet<string> = new Set(commandNames);
+const known: ReadonlySet<string> = new Set(registry.commandNames);
+const groups: ReadonlySet<string> = groupsOf(registry);
+const anyVersionSet: ReadonlySet<string> = new Set(registry.anyVersion);
 
 /** Global flags may come before the command, and then go to it as if they followed its name. */
 function invocationOf(argv: readonly string[]): Invocation {
@@ -44,7 +53,7 @@ function invocationOf(argv: readonly string[]): Invocation {
     if (valued.includes(word)) {
       leading.push(word, ...argv.slice(at + 1, at + 2));
       at++;
-    } else if (word === "--json" || word === "--version" || isHelp(word) || valued.some((flag) => word.startsWith(`${flag}=`))) leading.push(word);
+    } else if (booleanLeading.has(word) || valued.some((flag) => word.startsWith(`${flag}=`))) leading.push(word);
     else break;
   }
   const words = argv.slice(at);
@@ -64,7 +73,7 @@ function invocationOf(argv: readonly string[]): Invocation {
 
 function unknown({ name, group }: { name: string; group: string | null }): UsageError {
   if (name.startsWith("-")) return new UsageError(`unknown flag ${name}, since before a command nexus takes only ${leadingList}`);
-  const near = group === null ? nearest(name, new Set(commandNames.map((other) => other.split(" ")[0]!))) : nearest(name.slice(group.length + 1), subcommandsOf(group));
+  const near = group === null ? nearest(name, new Set(registry.commandNames.map((other) => other.split(" ")[0]!))) : nearest(name.slice(group.length + 1), subcommandsOf(registry, group));
   return new UsageError(`unknown command ${name}${near === undefined ? "" : `. Did you mean ${group === null ? "" : `${group} `}${near}?`}`);
 }
 
@@ -76,12 +85,12 @@ async function run(invocation: Invocation, io: Io, json: boolean): Promise<numbe
     case "unknown":
       throw unknown(invocation);
     case "help": {
-      const text = invocation.of === null ? usage(io.env, await allCommands()) : usageOf(invocation.of, await loadCommands(helpNamesOf(invocation.of)));
+      const text = invocation.of === null ? usage(registry, io.env, await allCommands()) : usageOf(registry, invocation.of, await loadCommands(helpNamesOf(registry, invocation.of)));
       if (invocation.asked) {
         io.stdout.write(text);
         return 0;
       }
-      if (json) throw new UsageError(invocation.of === null ? "no command given" : `${invocation.of} takes a command: ${subcommandsOf(invocation.of).join(", ")}`);
+      if (json) throw new UsageError(invocation.of === null ? "no command given" : `${invocation.of} takes a command: ${subcommandsOf(registry, invocation.of).join(", ")}`);
       io.stderr.write(text);
       return exitCodes.invalid;
     }
@@ -110,7 +119,7 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
   }
   const { values, positionals } = parsed;
   if (values.help === true) {
-    io.stdout.write(usageOf(name, await loadCommands(helpNamesOf(name))));
+    io.stdout.write(usageOf(registry, name, await loadCommands(helpNamesOf(registry, name))));
     return 0;
   }
   const [min, max] = command.args;
@@ -129,8 +138,8 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
     const endpoint = await at();
     const versions = versionsOf(await request(raw, systemRoutes.health, {}));
     const old = outdated(endpoint.url, versions);
-    if (old !== null && command.anyVersion !== true) throw old;
-    const line = skewNote(endpoint.url, versions);
+    if (old !== null && !anyVersionSet.has(name)) throw old;
+    const line = skewNote(endpoint.url, versions, registry.anyVersion);
     if (line !== undefined) note(line);
     return { endpoint, versions };
   })().catch((err: unknown) => { target = undefined; configured = undefined; throw err; });
@@ -141,7 +150,7 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
   };
   if (command.thread === true) positionals[0] = await threadOf(api, positionals[0]!);
   const result = await command.run(api, positionals, values,
-    async (path, onEvent, signal, onCursor) => follow(await endpoint(), path, onEvent, signal, onCursor), { connect: async (path) => upgrade(await endpoint(), path), versions: async () => (await read()).versions, io });
+    async (path, onEvent, signal, onCursor) => follow(await endpoint(), path, onEvent, signal, onCursor), { connect: async (path) => upgrade(await endpoint(), path), versions: async () => (await read()).versions, anyVersion: registry.anyVersion, io });
   if (result === undefined) return 0;
   if (typeof result === "number") return result;
   io.stdout.write(`${values.json === true ? JSON.stringify(result.json, null, 2) : result.text}\n`);

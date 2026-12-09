@@ -122,7 +122,7 @@ const imageList: Command = {
 export const releaseCommands: Readonly<Record<string, Command>> = {
   release: {
     help: ["  nexus release"],
-    args: [0, 0], anyVersion: true,
+    args: [0, 0],
     async run(api) {
       const view = await request(api, releaseRoutes.release, {});
       return { json: view, text: releaseText(view) };
@@ -169,7 +169,7 @@ export const releaseCommands: Readonly<Record<string, Command>> = {
   },
   deploy: {
     help: ["  nexus deploy <commit|main|latest> [--wait]"],
-    args: [1, 1], anyVersion: true, options: { wait: { type: "boolean" } },
+    args: [1, 1], options: { wait: { type: "boolean" } },
     async run(api, [commit], values, _follow, { io }) {
       if (commit !== "main" && commit !== "latest" && !fullCommit.test(commit!)) throw new UsageError("deploy takes main, latest or a full lower-case commit hash");
       let view = await request(api, releaseRoutes.deploy, { body: { commit: commit! } });

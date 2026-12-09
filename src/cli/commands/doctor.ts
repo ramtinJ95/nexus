@@ -21,7 +21,7 @@ function doctorText(report: DoctorReport): string {
 export const doctorCommands: Readonly<Record<string, Command>> = {
   doctor: {
     help: ["  nexus doctor                                 check each node and the control plane now: release, disk, pylons, backup, login, certificate"],
-    args: [0, 0], anyVersion: true,
+    args: [0, 0],
     async run(api, _args, _v, _follow, { versions }) {
       const report = await request(api, doctorRoutes.doctor, {});
       return { json: report, text: `${versionsText(await versions())}\n${doctorText(report)}`, ...report.status === "fail" ? { exit: "failed" as const } : {} };

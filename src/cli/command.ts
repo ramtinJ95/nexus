@@ -42,11 +42,6 @@ export interface Command {
   thread?: true | "each";
   /** Its first argument names a project, which shell completion offers from `projects --json`. */
   project?: true;
-  /**
-   * It runs against a control plane older than `minControlVersion`, with a warning, since it is how a person
-   * upgrades or diagnoses one.
-   */
-  anyVersion?: true;
   options?: ParseArgsOptionsConfig;
   /** What an unknown flag's error adds, for a command whose text is its arguments and may start with a dash. */
   dashHint?: string;

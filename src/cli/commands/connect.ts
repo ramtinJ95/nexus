@@ -40,7 +40,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
   connect: {
     help: ["  nexus connect <host>                         find the control plane on a tailnet name or URL, save it, and say what this device may do"],
     args: [1, 1],
-    async run(_, [host], v, _follow, { io }) {
+    async run(_, [host], v, _follow, { io, anyVersion }) {
       const file = configFile(io.env);
       const config = await readConfig(file);
       const socks = socksOf(v, config, io.env);
@@ -73,7 +73,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         const saved = { ...config, url: url.origin, ...str(v, "socks") === undefined ? {} : { socks: str(v, "socks") } };
         await mkdir(dirname(file), { recursive: true });
         await saveJson(file, saved);
-        const skew = versions === null ? undefined : skewNote(url, versions);
+        const skew = versions === null ? undefined : skewNote(url, versions, anyVersion ?? []);
         if (skew !== undefined) noteTo(io.stderr)(skew);
         return { json: { url: url.origin, socks: saved.socks ?? null, config: file, caller, versions: versions ?? { cli: version, control: null }, nexusAgentOff: off }, text: connectText(url.origin, file, caller, versions, off, io.env) };
       }
