@@ -1,4 +1,6 @@
-import { request, str, table, type Command } from "../kit.ts";
+import { request } from "../client.ts";
+import { str, type Command } from "../command.ts";
+import { table } from "../format.ts";
 import { configRoutes, type ConfigHarness, type ConfigSeat, type ConfigView } from "../../contract/config.ts";
 
 const seatSource = (s: ConfigSeat) => s.rule === null ? s.source : `${s.source}, ${s.rule} of the builder`;

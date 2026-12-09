@@ -39,7 +39,7 @@ import { version } from "../version.ts";
 import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { Readable, Writable } from "node:stream";
 import { main } from "../cli/main.ts";
-import type { Io } from "../cli/kit.ts";
+import type { Io } from "../cli/command.ts";
 import type { HarnessDefinition } from "../protocol/harnesses.ts";
 
 export const cli = fileURLToPath(new URL("../cli/nexus.ts", import.meta.url));

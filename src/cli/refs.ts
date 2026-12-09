@@ -6,8 +6,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { threadRoutes } from "../contract/threads.ts";
 import { projectRoutes } from "../contract/projects.ts";
-import { CliError, UsageError } from "./transport.ts";
-import { request, str, type Api, type Io, type Values } from "./kit.ts";
+import { CliError, UsageError } from "./errors.ts";
+import { request, type Api } from "./client.ts";
+import { str, type Io, type Values } from "./command.ts";
 
 const fullThreadId = /^th-[0-9a-f]{12}$/;
 const lastThread = "@last";

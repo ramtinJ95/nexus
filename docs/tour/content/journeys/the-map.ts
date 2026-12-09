@@ -33,7 +33,7 @@ export const theMap: Journey = {
         text: "The Claude Code mod and the pi extension are clients too. They run the CLI and read its JSON, so the CLI's output is the contract all of them share."
       },
       code: [
-        { path: "src/cli/transport.ts", symbol: "call" },
+        { path: "src/cli/http.ts", symbol: "call" },
         { path: "src/control/api/server.ts", symbol: "startApi" }
       ]
     },

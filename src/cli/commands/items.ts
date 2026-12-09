@@ -1,5 +1,7 @@
 import { projectOf } from "../refs.ts";
-import { type Command, str, request, when, table, clip } from "../kit.ts";
+import { request } from "../client.ts";
+import { type Command, str } from "../command.ts";
+import { when, table, clip } from "../format.ts";
 import { briefOf, briefOptions } from "../brief.ts";
 import { itemRules } from "../../contract/threads-parse.ts";
 import { itemRoutes, type PipelineItem } from "../../contract/projects.ts";

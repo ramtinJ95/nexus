@@ -3,17 +3,19 @@
  * the shell completes. Thread and project IDs come from `nexus threads --json` and `nexus projects --json`, which a
  * Node child runs with a short timeout, and a control plane that does not answer in time completes nothing.
  */
-import { globalOptions, type Command } from "./kit.ts";
+import { globalFlags, type Command } from "./command.ts";
 
 export const shells = ["zsh", "bash", "fish"] as const;
 type Shell = (typeof shells)[number];
 type Names = "thread" | "project";
+/** What a command's positional arguments name: a single thread, a thread in every position, a project, or nothing. */
+type ArgKind = "thread" | "threads" | "project" | "";
 
-/** How a command completes: its flags, the ones that take a value, and what its first argument names. */
-interface Spec { flags: string[]; valued: string[]; first: Names | "" }
+/** How a command completes: its flags, the ones that take a value, and what its positional arguments name. */
+interface Spec { flags: string[]; valued: string[]; arg: ArgKind }
 
 const flagsOf = (options: object) => Object.entries(options).map(([name, option]) => ({ flag: `--${name}`, valued: (option as { type: string }).type === "string" }));
-const globals = flagsOf(globalOptions);
+const globals = globalFlags.map(({ name, type }) => ({ flag: `--${name}`, valued: type === "string" }));
 
 /** The registry as each shell's script reads it: every name, the first words, each group's subcommands, and each spec. */
 function modelOf(commands: Readonly<Record<string, Command>>) {
@@ -23,7 +25,8 @@ function modelOf(commands: Readonly<Record<string, Command>>) {
   const specOf = (name: string | null): Spec => {
     const command = name === null ? undefined : commands[name]!;
     const flags = [...globals, ...name === null ? [{ flag: "--version", valued: false }] : flagsOf(command?.options ?? {})];
-    return { flags: flags.map((f) => f.flag), valued: flags.filter((f) => f.valued).map((f) => f.flag), first: command?.thread !== undefined ? "thread" : command?.project === true ? "project" : "" };
+    const arg: ArgKind = command?.thread === "each" ? "threads" : command?.thread === true ? "thread" : command?.project === true ? "project" : "";
+    return { flags: flags.map((f) => f.flag), valued: flags.filter((f) => f.valued).map((f) => f.flag), arg };
   };
   return { names, tops, groups, specOf };
 }
@@ -41,7 +44,7 @@ const idsScript = `const { execFileSync } = require("node:child_process"); try {
 const words = (list: readonly string[]) => list.join(" ");
 
 function bash({ names, tops, groups, specOf }: Model): string {
-  const spec = (pattern: string, s: Spec) => `    ${pattern}) flags="${words(s.flags)}" valued="${words(s.valued)}" first=${s.first} ;;`;
+  const spec = (pattern: string, s: Spec) => `    ${pattern}) flags="${words(s.flags)}" valued="${words(s.valued)}" arg=${s.arg} ;;`;
   return `# nexus completion for bash, printed by \`nexus completion bash\`. Turn it on with: eval "$(nexus completion bash)"
 _nexus_ids() { command node -e '${idsScript}' "$@" 2>/dev/null; }
 # COMP_WORDS keeps a word's quotes as typed, and no URL or proxy holds a quote.
@@ -69,7 +72,7 @@ _nexus() {
   done
   local cur=\${words[c]} prev=\${words[c-1]}
   [[ $cur == "\${COMP_WORDS[COMP_CWORD]}" ]] || return 0
-  local flags valued first group="" n=0 skip="" word ids="" conn=()
+  local flags valued arg group="" n=0 skip="" word ids="" conn=()
   _nexus_spec ""
   for (( i = 1; i < c; i++ )); do
     word=\${words[i]}
@@ -99,10 +102,10 @@ ${Object.entries(valueNames).map(([flag, kind]) => `      ${flag}) COMPREPLY=( $
     esac
   elif [[ $cur == -* ]]; then COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
   elif [[ -z $group ]]; then COMPREPLY=( $(compgen -W "${words(tops)}" -- "$cur") )
-  elif [[ $n -eq 0 ]]; then
-    [[ $group != - ]] && ids=$(_nexus_subs "$group")
-    case $first in
-      thread) ids="$ids @last $(_nexus_ids threads \${conn[@]+"\${conn[@]}"})" ;;
+  elif [[ $n -eq 0 || $arg == threads ]]; then
+    [[ $n -eq 0 && $group != - ]] && ids=$(_nexus_subs "$group")
+    case $arg in
+      thread|threads) ids="$ids @last $(_nexus_ids threads \${conn[@]+"\${conn[@]}"})" ;;
       project) ids="$ids $(_nexus_ids projects \${conn[@]+"\${conn[@]}"})" ;;
     esac
     COMPREPLY=( $(compgen -W "$ids" -- "$cur") )
@@ -114,7 +117,7 @@ if type compopt >/dev/null 2>&1; then complete -F _nexus nexus; else complete -o
 }
 
 function zsh({ names, tops, groups, specOf }: Model): string {
-  const spec = (pattern: string, s: Spec) => `    ${pattern}) flags=(${words(s.flags)}) valued=(${words(s.valued)}) first=${s.first} ;;`;
+  const spec = (pattern: string, s: Spec) => `    ${pattern}) flags=(${words(s.flags)}) valued=(${words(s.valued)}) arg=${s.arg} ;;`;
   return `# nexus completion for zsh, printed by \`nexus completion zsh\`. Turn it on with: source <(nexus completion zsh)
 _nexus_ids() { command node -e '${idsScript}' "$@" 2>/dev/null; }
 _nexus_spec() {
@@ -131,7 +134,7 @@ ${groups.map((g) => `    "${g.top}") echo "${words(g.subs)}" ;;`).join("\n")}
 }
 _nexus() {
   local -a flags valued ids conn
-  local first group="" n=0 skip="" i word
+  local arg group="" n=0 skip="" i word
   _nexus_spec ""
   for (( i = 2; i < CURRENT; i++ )); do
     word=\${words[i]}
@@ -157,10 +160,10 @@ ${Object.entries(valueNames).map(([flag, kind]) => `      ${flag}) compadd -- $(
     esac
   elif [[ $PREFIX == -* ]]; then compadd -- $flags
   elif [[ -z $group ]]; then compadd -- ${words(tops)}
-  elif (( n == 0 )); then
-    [[ $group != - ]] && ids=( $(_nexus_subs "$group") )
-    case $first in
-      thread) ids+=( @last $(_nexus_ids threads $conn) ) ;;
+  elif (( n == 0 )) || [[ $arg == threads ]]; then
+    (( n == 0 )) && [[ $group != - ]] && ids=( $(_nexus_subs "$group") )
+    case $arg in
+      thread|threads) ids+=( @last $(_nexus_ids threads $conn) ) ;;
       project) ids+=( $(_nexus_ids projects $conn) ) ;;
     esac
     compadd -- $ids
@@ -172,7 +175,7 @@ compdef _nexus nexus
 }
 
 function fish({ names, tops, groups, specOf }: Model): string {
-  const spec = (pattern: string, s: Spec) => `        case ${pattern}\n            printf '%s\\n' '${words(s.flags)}' '${words(s.valued)}' '${s.first}'`;
+  const spec = (pattern: string, s: Spec) => `        case ${pattern}\n            printf '%s\\n' '${words(s.flags)}' '${words(s.valued)}' '${s.arg}'`;
   return `# nexus completion for fish, printed by \`nexus completion fish\`. Turn it on with: nexus completion fish | source
 function __nexus_ids
     command node -e '${idsScript}' $argv 2>/dev/null
@@ -232,10 +235,10 @@ ${Object.entries(valueNames).map(([flag, kind]) => `            case ${flag}\n  
         string split ' ' $spec[1]
     else if test -z "$group"
         string split ' ' '${words(tops)}'
-    else if test $n -eq 0
-        test "$group" != -; and __nexus_subs $group
+    else if test $n -eq 0 -o "$spec[3]" = threads
+        test $n -eq 0 -a "$group" != -; and __nexus_subs $group
         switch "$spec[3]"
-            case thread
+            case thread threads
                 echo @last
                 __nexus_ids threads $conn
             case project

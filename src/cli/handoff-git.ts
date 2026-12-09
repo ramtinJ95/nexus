@@ -9,7 +9,7 @@ import { copyFile, mkdir, stat, utimes } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
-import { UsageError } from "./transport.ts";
+import { UsageError } from "./errors.ts";
 
 const run = promisify(execFile);
 

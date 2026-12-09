@@ -4,7 +4,7 @@ import type { Question } from "../contract/reviews.ts";
 import { handoffLine } from "../contract/handoff.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import type { Changes, Listing } from "../contract/pylon.ts";
-import { when, table, clip, type Tone } from "./kit.ts";
+import { when, table, clip, type Tone } from "./format.ts";
 import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
 import { operator } from "../foundation/ids.ts";

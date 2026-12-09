@@ -2,7 +2,9 @@ import { gib } from "../../util/gib.ts";
 import type { NodeCapacity } from "../../protocol/observations.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import { diskText, lowDisk } from "../../disk-space.ts";
-import { type Command, when, request, table, str } from "../kit.ts";
+import { request } from "../client.ts";
+import { type Command, str } from "../command.ts";
+import { when, table } from "../format.ts";
 import { nodeRoutes, type NodePylons } from "../../contract/reports.ts";
 
 /** A probe from before pylons were counted reports no CPUs or committed disk, and always 0 GiB of memory committed. */

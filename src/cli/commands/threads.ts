@@ -6,12 +6,15 @@ import { operator, type Person } from "../../foundation/ids.ts";
 import { pylonRoutes, type ChangesBase } from "../../contract/pylon.ts";
 import { threadOf, threadsOf } from "../refs.ts";
 import { execLine } from "../exec.ts";
-import { CliError, UsageError } from "../transport.ts";
-import { type Values, type Api, type Command, type Io, type Result, str, request, fileOf, int, textFrom, colourOf, waitMs, waitPollMs, pollUntil, whenRunning } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { type Api, request, fileOf } from "../client.ts";
+import { type Values, type Command, type Io, type Result, str, int, textFrom } from "../command.ts";
+import { colourOf, formatError } from "../format.ts";
+import { waitMs, waitPollMs, pollUntil, whenRunning } from "../wait.ts";
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 import { detailText, portsText, listingText, changesText, queuedTable, queuedText, threadsText } from "../thread-text.ts";
 import { needsPerson } from "../../contract/attention.ts";
-import { harnessIds } from "../../protocol/harnesses.ts";
+import { harnessIds, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
 import type { ReplyOf } from "../../contract/route.ts";
 
 function portArg(given: string): number {
@@ -89,8 +92,9 @@ async function eachThread(api: Api, given: readonly string[], one: (thread: stri
         lines[i] = done.text;
       } catch (err) {
         if (!(err instanceof CliError)) throw err;
-        outcomes[i] = { given: g, error: err.message, kind: err.kind, status: err.status, code: err.code };
-        lines[i] = `${g}: ${err.message}`;
+        const message = formatError(err);
+        outcomes[i] = { given: g, error: message, kind: err.kind, status: err.status, code: err.code };
+        lines[i] = `${g}: ${message}`;
       }
     }
   };
@@ -99,9 +103,10 @@ async function eachThread(api: Api, given: readonly string[], one: (thread: stri
   return { json: outcomes, text: lines.join("\n"), ...failed === undefined ? {} : { exit: failed.kind } };
 }
 
-function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean): string {
+function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean, harness: HarnessId = "claude-code"): string {
   const resumed = "worker" in reply && reply.worker.resumed ? " Its session was resumed to take it." : "";
-  return "worker" in reply ? reply.worker.outcome === "queued" ? `Queued for Claude in ${id}, which takes it at its next step.${resumed}` : `Sent to Claude in ${id}.${resumed}`
+  const worker = workerNames(harness).short;
+  return "worker" in reply ? reply.worker.outcome === "queued" ? `Queued for ${worker} in ${id}, which takes it at its next step.${resumed}` : `Sent to ${worker} in ${id}.${resumed}`
     : steer ? `Sent to ${id}, to join the current run after its tool round.` : `Sent to ${id}.`;
 }
 
@@ -336,7 +341,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
       }
       const before = await request(api, routes.show, { thread: id! });
       const reply = before.worker !== undefined ? await whenRunning(api, io, id!, message, "the message was not sent") : await message();
-      return await thenWatch(api, follow, io, v, interval, id!, { json: reply, text: sentText(reply, id!, steer) }, { since: before, from: body.text });
+      return await thenWatch(api, follow, io, v, interval, id!, { json: reply, text: sentText(reply, id!, steer, before.worker?.harness) }, { since: before, from: body.text });
     },
   },
   seen: {

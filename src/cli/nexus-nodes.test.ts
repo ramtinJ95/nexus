@@ -9,7 +9,7 @@ import type { PylonId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { node, image, setup, timeless } from "../test-support/cli-kit.ts";
-import { localTime } from "./kit.ts";
+import { localTime } from "./format.ts";
 
 test("nodes marks an overcommitted node and says what its pylons hold", async (t) => {
   const s = await setup(t);

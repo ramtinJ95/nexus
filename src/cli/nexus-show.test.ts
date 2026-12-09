@@ -27,7 +27,7 @@ import type { ServiceFact } from "../protocol/observations.ts";
 import { tempDir, testCapacity, testObservation, until } from "../test-support/kit.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import { node, laptop, project, image, setup, observeRunning, observeAbsent, timeless } from "../test-support/cli-kit.ts";
-import { localTime } from "./kit.ts";
+import { localTime } from "./format.ts";
 
 test("show says why an archived thread's disk is kept past its 24 hours, and nothing under them, once it may go, or when its node has no disk", async (t) => {
   const s = await setup(t);

@@ -21,9 +21,13 @@ import { titleOf } from "../contract/thread-title.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { testCertificate } from "../test-support/test-certificate.ts";
 import { deadPort, listening, tempDir } from "../test-support/kit.ts";
-import { call, CliError, follow } from "./transport.ts";
+import { CliError } from "./errors.ts";
+import { call, follow } from "./http.ts";
 import { apiIdleMs } from "../contract/route.ts";
-import { globalOptions, whenRunning, type Api } from "./kit.ts";
+import type { Api } from "./client.ts";
+import { globalOptions } from "./command.ts";
+import { formatError } from "./format.ts";
+import { whenRunning } from "./wait.ts";
 import { main } from "./main.ts";
 import { allCommands, commandModules, commandNames, sections } from "./commands/index.ts";
 import { version } from "../version.ts";
@@ -136,11 +140,16 @@ test("nexus --version and a command load no other command's module, and none loa
     return (JSON.parse(stdout) as string[]).map((url) => url.startsWith("file:") ? relative(import.meta.dirname, fileURLToPath(url)) : url);
   };
   const heavy = (loaded: readonly string[]) => loaded.filter((file) => /node_modules\/(zod|ws)\/|threads-parse|projects-parse|^commands\/(?!index)/.test(file));
-  assert.deepEqual(heavy(await loads(["--version"])), [], "--version");
+  const versionLoads = await loads(["--version"]);
+  assert.deepEqual(heavy(versionLoads), [], "--version");
   const send = await loads(["send", "--help"]);
   assert.deepEqual(send.filter((file) => file.startsWith("commands/")).sort(), ["commands/index.ts", "commands/threads.ts", "commands/watch.ts"], "send loads its own module and what it imports");
   assert.ok((await loads(["start", "--help"])).some((file) => file === "commands/start.ts"));
   assert.deepEqual(send.filter((file) => /node_modules\/(zod|ws)\//.test(file)), [], "send loads neither zod nor ws");
+  const projects = await loads(["projects", "--help"]);
+  for (const [label, list] of [["--version", versionLoads], ["send --help", send], ["projects --help", projects]] as const) {
+    assert.deepEqual(list.filter((file) => file === "node:readline" || file === "node:stream/consumers" || file === "prompt.ts"), [], `${label} loads neither prompt.ts nor readline/stream-consumers`);
+  }
   assert.ok((await loads(["--help"])).filter((file) => file.startsWith("commands/")).length > 10, "--help loads every module");
 });
 
@@ -432,10 +441,10 @@ test("an API that stays silent behind a working proxy is named as the culprit, n
   try {
     const socks = { host: "127.0.0.1", port: proxy.port };
     await assert.rejects(call({ url: new URL(`http://${apiName}:${port}`), socks, idleMs: 200 }, "DELETE", "/v1/threads/th-x/previews/8003"),
-      (err) => err instanceof CliError && err.kind === "unreachable" && err.message === `the control plane at ${apiName}:${port} sent nothing for 0.2s after DELETE /v1/threads/th-x/previews/8003 went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
+      (err) => err instanceof CliError && err.kind === "unreachable" && formatError(err) === `the control plane at ${apiName}:${port} sent nothing for 0.2s after DELETE /v1/threads/th-x/previews/8003 went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
     // A control plane whose event loop is blocked takes the connection and never answers the TLS hello.
     await assert.rejects(call({ url: new URL(`https://${apiName}:${port}`), socks, idleMs: 200 }, "GET", "/v1/health"),
-      (err) => err instanceof CliError && err.kind === "unreachable" && err.message === `the control plane at ${apiName}:${port} sent nothing for 0.2s. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
+      (err) => err instanceof CliError && err.kind === "unreachable" && formatError(err) === `the control plane at ${apiName}:${port} sent nothing for 0.2s. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
   } finally {
     // The proxy keeps its leg to the silent server open after the CLI gives up, which would hold the server's close.
     for (const socket of held) socket.destroy();
@@ -560,7 +569,7 @@ test("a reused connection takes each request's own idle timeout, and a silence o
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual(await call(endpoint, "GET", "/fast", undefined, 60_000), {}, "the first request's 100 ms did not stay on the socket");
   await assert.rejects(call(endpoint, "GET", "/slow", undefined, 200),
-    (err) => err instanceof CliError && err.kind === "unreachable" && err.message === `the control plane at 127.0.0.1:${port} sent nothing for 0.2s. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
+    (err) => err instanceof CliError && err.kind === "unreachable" && formatError(err) === `the control plane at 127.0.0.1:${port} sent nothing for 0.2s. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`);
   assert.deepEqual(seen, ["/fast", "/fast", "/slow"]);
   assert.equal(sockets.size, 1, "the three requests shared one connection");
 });

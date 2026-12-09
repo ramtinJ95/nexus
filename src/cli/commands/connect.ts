@@ -3,8 +3,10 @@ import { dirname } from "node:path";
 import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { version } from "../../version.ts";
-import { call, CliError, UsageError } from "../transport.ts";
-import { type Command, type Io, type Versions, noteTo, str } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { call } from "../http.ts";
+import { type Command, type Io, type Versions, str } from "../command.ts";
+import { formatError, noteTo } from "../format.ts";
 import { controlPorts, configFile, readConfig, socksOf, idleMsOf, controlUrl, skewNote, versionsOf, versionsText } from "../config.ts";
 
 function candidatesOf(host: string): URL[] {
@@ -38,7 +40,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
   connect: {
     help: ["  nexus connect <host>                         find the control plane on a tailnet name or URL, save it, and say what this device may do"],
     args: [1, 1],
-    async run(_, [host], v, _follow, { io }) {
+    async run(_, [host], v, _follow, { io, anyVersion }) {
       const file = configFile(io.env);
       const config = await readConfig(file);
       const socks = socksOf(v, config, io.env);
@@ -54,7 +56,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
           // A control plane refuses health to a caller it does not allow, which whoami then names. The first command it
           // admits reads its version.
           if (err.status !== 403) {
-            tried.push(`${url.origin}: ${(err as Error).message}`);
+            tried.push(`${url.origin}: ${formatError(err)}`);
             continue;
           }
         }
@@ -71,7 +73,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         const saved = { ...config, url: url.origin, ...str(v, "socks") === undefined ? {} : { socks: str(v, "socks") } };
         await mkdir(dirname(file), { recursive: true });
         await saveJson(file, saved);
-        const skew = versions === null ? undefined : skewNote(url, versions);
+        const skew = versions === null ? undefined : skewNote(url, versions, anyVersion);
         if (skew !== undefined) noteTo(io.stderr)(skew);
         return { json: { url: url.origin, socks: saved.socks ?? null, config: file, caller, versions: versions ?? { cli: version, control: null }, nexusAgentOff: off }, text: connectText(url.origin, file, caller, versions, off, io.env) };
       }

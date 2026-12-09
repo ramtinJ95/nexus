@@ -18,12 +18,13 @@ import { allCommands } from "./commands/index.ts";
 import type { ImageId, JobId, NodeName, ThreadId } from "../foundation/ids.ts";
 import type { ImageFetch } from "../contract/release.ts";
 import { testCapacity, testObservation, until } from "../test-support/kit.ts";
-import { CliError } from "./transport.ts";
-import type { Api, Result } from "./kit.ts";
+import { CliError } from "./errors.ts";
+import type { Api } from "./client.ts";
+import type { Result } from "./command.ts";
 import { answeredText, pressOf } from "./commands/release.ts";
 import { version } from "../version.ts";
 import { branchTips, forkTips, releaseTags, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
-import { localTime } from "./kit.ts";
+import { localTime } from "./format.ts";
 
 const commands = await allCommands();
 
@@ -101,7 +102,7 @@ test("image build --wait ends with the rollout to run next, which stays a comman
     if (method === "POST") return built;
     return { current: image.id, previous: null, images: [], fetches: [], operation: { ...built, steps: [{ node, state: "done", job: null, reason: null }], state: "done", finishedAt: 2 } };
   };
-  const result = await commands["image build"]!.run(api, [], { wait: true }, null as never, { connect: null as never, versions: null as never, io: process });
+  const result = await commands["image build"]!.run(api, [], { wait: true }, null as never, { connect: null as never, versions: null as never, anyVersion: [], io: process });
   assert.deepEqual(asked, ["POST /v1/images/build", "GET /v1/images"], "it rolls nothing out");
   assert.equal((result as Result).text, `No images.\nbuild ${image.id}: done\n  ${node}: done\nRoll it out to every online node with: nexus image rollout ${image.id} --wait`);
 });

@@ -1,5 +1,5 @@
-import type { Command } from "../kit.ts";
-import { UsageError } from "../transport.ts";
+import type { Command } from "../command.ts";
+import { UsageError } from "../errors.ts";
 import { completionScript, shells } from "../completion.ts";
 
 /** `registry` loads the commands the script completes, this one among them. */
