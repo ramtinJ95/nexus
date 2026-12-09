@@ -3,7 +3,7 @@
  * pylon as `user`, from a copy of src/, with the image's Node, from a shell that is not a Core terminal, such as one
  * `nexus exec` runs, because stopping the core ends every terminal:
  *
- *   node src/probe/guest/sessions.check.ts
+ *   node src/checks/probe/sessions.check.ts
  *
  * It drives a local Guest (execFile and fs), so every Core call is the one the probe makes, through core.ts. It stops
  * the pylon's core twice and deletes its state once, which ends every terminal in it, so never run it in a pylon
@@ -27,8 +27,8 @@ import type { Guest } from "../../backends/backend.ts";
 import { exit } from "../../foundation/exec.ts";
 import { unusedGuest } from "../../test-support/fake-guest.ts";
 import type { SessionFact } from "../../protocol/observations.ts";
-import { closeSession, dropFailedSession, openSession, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type RecordedSession, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "./sessions.ts";
-import { core } from "./core.ts";
+import { closeSession, dropFailedSession, openSession, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type RecordedSession, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "../../probe/guest/sessions.ts";
+import { core } from "../../probe/guest/core.ts";
 import { coreRunning } from "../../guest-contract.ts";
 import { claudeProjects as projects, home as cwd } from "../../../images/pylon/nexus-contract.ts";
 

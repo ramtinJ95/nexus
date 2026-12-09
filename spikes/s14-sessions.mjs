@@ -55,7 +55,7 @@ try {
   await vm.exec(['chown', '-R', 'user:user', '/home/user/s14']);
   console.log(`COPIED ${files.length} files`);
 
-  const check = await run('STEP3_CHECK', asUser('cd /home/user/s14 && node src/probe/guest/sessions.check.ts'));
+  const check = await run('STEP3_CHECK', asUser('cd /home/user/s14 && node src/checks/probe/sessions.check.ts'));
   await run('STEP5_SNAPSHOT', asUser("herdr --session nexus server </dev/null >/dev/null 2>&1 & sleep 1; time herdr --session nexus api snapshot >/dev/null"));
   console.log(check.exitCode === 0 && /SESSIONS_CHECK_PASS/.test(check.stdout) ? 'S14_PASS' : 'S14_FAIL');
 } finally {

@@ -1,6 +1,6 @@
 /**
  * Real-node validation of `nexus attach` through the control plane, run by hand on a Mac from a checkout:
- *   node src/cli/attach.check.ts --project P [--keep] [--skip-idle-pause] [--evidence DIR] [--url URL] [--socks HOST:PORT|none]
+ *   node src/checks/cli/attach.check.ts --project P [--keep] [--skip-idle-pause] [--evidence DIR] [--url URL] [--socks HOST:PORT|none]
  *
  * It drives the real CLI, `node src/cli/nexus.ts`, which finds the control plane and the proxy as it always does,
  * from the flags given here, its environment or its config file. Each attach runs on a real pty on this Mac, which
@@ -32,12 +32,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { Thread, ThreadDetail } from "../contract/threads.ts";
-import type { OpenedSession } from "../contract/pylon.ts";
-import { openTerminal, type Terminal } from "../guest-terminal.ts";
-import { terminalSize, type TerminalSize } from "../contract/attach.ts";
-import { processStream } from "../backends/process-stream.ts";
-import { shellQuote } from "../foundation/shell.ts";
+import type { Thread, ThreadDetail } from "../../contract/threads.ts";
+import type { OpenedSession } from "../../contract/pylon.ts";
+import { openTerminal, type Terminal } from "../../guest-terminal.ts";
+import { terminalSize, type TerminalSize } from "../../contract/attach.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { shellQuote } from "../../foundation/shell.ts";
 
 /** Threads people work in. The check refuses any command that names one. */
 const untouchable: readonly string[] = ["th-884e6960c34f", "th-9d91e1aa1625"];
@@ -59,7 +59,7 @@ const detachKey = "\x1c";
 const evidence = flags.evidence ?? await mkdtemp(join(tmpdir(), "nexus-attach-check-"));
 await mkdir(evidence, { recursive: true });
 console.log(`evidence: ${evidence}`);
-const cli = fileURLToPath(new URL("./nexus.ts", import.meta.url));
+const cli = fileURLToPath(new URL("../../cli/nexus.ts", import.meta.url));
 const endpoint = [...flags.url === undefined ? [] : ["--url", flags.url], ...flags.socks === undefined ? [] : ["--socks", flags.socks]];
 
 function refuseUntouchable(words: readonly string[]): void {
