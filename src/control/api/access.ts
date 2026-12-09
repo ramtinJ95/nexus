@@ -101,7 +101,7 @@ const statusNeeds: Readonly<Record<"kept" | "open" | "pylon" | "active", { refus
 interface Need { status?: keyof typeof statusNeeds; agent?: "harness" | "claude" }
 
 export function apiAccess(registry: Registry, wake: (node: NodeName) => void, options: { deployment?: Deployment | undefined; allowed: ReadonlySet<TailnetNodeId>; people: People; policy: InstallPolicy }) {
-  const { people } = options;
+  const { people, policy: install } = options;
   /**
    * The roles a caller whois names holds. A person or a deployer is also allowed, and the control node is the reporter
    * the control plane runs as. Without deployment options the control node is unknown, so no caller is a person or a
@@ -217,7 +217,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   }
 
   function refuseLanding() {
-    if (people.shared) throw landingOff();
+    if (!install.landingEnabled) throw landingOff();
   }
   function lands(r: Caller & { caller: TailnetNodeId }) {
     enforce(landing, r);

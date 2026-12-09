@@ -2,7 +2,7 @@ import type { ProjectId } from "../../foundation/ids.ts";
 import { Refusal } from "../refusal.ts";
 import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
-import { defaultRoles, familyIn, layered, resolveRoles, type ResolvedSeat, type Role, type Runnable } from "../../protocol/roles.ts";
+import { familyIn, layered, resolveRoles, type ResolvedSeat, type Role, type Runnable } from "../../protocol/roles.ts";
 import { workerDriverFor } from "../worker-driver.ts";
 import { configRoutes as routes, type ConfigPin, type ConfigSeat, type HarnessView } from "../../contract/config.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
@@ -19,7 +19,7 @@ export function configRunnable(facts: Pick<ConfigFacts, "harnessModel" | "harnes
   return { ...workers, nexus: { model: facts.harnessModel } } as Runnable;
 }
 
-export function configRoutes(kit: Pick<ApiKit, "registry" | "shared">, facts: ConfigFacts): readonly RouteEntry[] {
+export function configRoutes(kit: Pick<ApiKit, "registry" | "policy">, facts: ConfigFacts): readonly RouteEntry[] {
   const { registry } = kit;
   const { release, overrides } = facts.pins;
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
@@ -36,7 +36,7 @@ export function configRoutes(kit: Pick<ApiKit, "registry" | "shared">, facts: Co
       const id = r.query.get("project");
       const project = id === null ? undefined : registry.projects.project(id as ProjectId);
       if (id !== null && project === undefined) throw new Refusal("missing", `no project ${id}`);
-      const roles = defaultRoles(kit.shared);
+      const roles = kit.policy.defaultRoles;
       const layers = [registry.roles, project?.roles];
       const resolved = resolveRoles(roles, configRunnable(facts), undefined, layers, familyIn(withBuiltIns(facts.harnesses)));
       const table = layered(roles, layers);

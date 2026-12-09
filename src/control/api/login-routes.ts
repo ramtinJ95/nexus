@@ -7,6 +7,7 @@ import { githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern,
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import { githubIdentityRefusal, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
 import { tokenFault, type Login, type LoginStore } from "../logins.ts";
+import type { InstallPolicy } from "../install-policy.ts";
 import { Refusal } from "../refusal.ts";
 import { ownPolicy } from "./access.ts";
 import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
@@ -24,10 +25,11 @@ function singleStringField(body: unknown, key: string): string {
  * name that no login gives a pylon, whose value the owner's login would fill, and 1 to 16 hosts, none of them GitHub's.
  * A solo install has none, as each secret there is a node's.
  */
-function keyLogins(sharedInstall: boolean, definitions: Readonly<Record<string, HarnessDefinition>>): ReadonlyMap<string, SecretGrant> {
-  if (!sharedInstall) return new Map();
-  return new Map(Object.entries(definitions).flatMap(([id, { signIn, shared }]) =>
-    shared && signIn !== null && signIn.login === undefined && !isPersonLoginKind(id) ? signIn.grants.slice(0, 1).filter(ownable).map((grant) => [id, grant] as const) : []));
+function keyLogins(policy: Pick<InstallPolicy, "personScopedLogins" | "workerAllowed">, definitions: Readonly<Record<string, HarnessDefinition>>): ReadonlyMap<string, SecretGrant> {
+  if (!policy.personScopedLogins) return new Map();
+  return new Map(Object.entries(definitions).flatMap(([id, definition]) =>
+    policy.workerAllowed(definition) && definition.signIn !== null && definition.signIn.login === undefined && !isPersonLoginKind(id)
+      ? definition.signIn.grants.slice(0, 1).filter(ownable).map((grant) => [id, grant] as const) : []));
 }
 
 function ownable({ name, hosts }: SecretGrant): boolean {
@@ -64,8 +66,8 @@ function signIns(chatgpt: ChatgptLogins | undefined): ChatgptLogins {
   throw new Refusal("conflict", "this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts", "solo-install");
 }
 
-function antigravitySignIns(shared: boolean, antigravity: AntigravityLogins | undefined): AntigravityLogins {
-  if (shared) throw new Refusal("conflict", "this install signs no one in to Google for Antigravity, as it is a shared install. The login is the install's one, which every pylon would use as one account, so only a one-person install has it");
+function antigravitySignIns(policy: Pick<InstallPolicy, "personScopedLogins">, antigravity: AntigravityLogins | undefined): AntigravityLogins {
+  if (policy.personScopedLogins) throw new Refusal("conflict", "this install signs no one in to Google for Antigravity, as it is a shared install. The login is the install's one, which every pylon would use as one account, so only a one-person install has it");
   if (antigravity !== undefined) return antigravity;
   throw new Refusal("conflict", "this install has no Antigravity client. Set antigravityClientFile in control.json to the file deploy/README.md describes, and restart nexus-control");
 }
@@ -76,7 +78,7 @@ function githubSignIns(github: GithubLogins | undefined): GithubLogins {
 }
 
 export function loginRoutes(
-  kit: Pick<ApiKit, "requirePerson" | "shared">,
+  kit: Pick<ApiKit, "requirePerson" | "policy">,
   store: LoginStore,
   githubIdentity: (token: string) => Promise<GitIdentity>,
   definitions: Readonly<Record<string, HarnessDefinition>>,
@@ -84,7 +86,7 @@ export function loginRoutes(
   github?: GithubLogins,
   antigravity?: AntigravityLogins,
 ): readonly RouteEntry[] {
-  const keys = keyLogins(kit.shared, definitions);
+  const keys = keyLogins(kit.policy, definitions);
   const heldOf = async (person: Person, grant: SecretGrant) => (await store.own(person)).secrets.find((secret) => secret.name === grant.name);
   const keysSet = async (person: Person) => {
     if (keys.size === 0) return {};
@@ -140,9 +142,9 @@ export function loginRoutes(
       await signIns(chatgpt).finish(person, url);
       return view(person);
     }),
-    on(routes.startAntigravity, ownPolicy("sign in to Antigravity"), async () => ok(await antigravitySignIns(kit.shared, antigravity).start())),
+    on(routes.startAntigravity, ownPolicy("sign in to Antigravity"), async () => ok(await antigravitySignIns(kit.policy, antigravity).start())),
     on(routes.finishAntigravity, ownPolicy("finish an Antigravity sign-in"), async (_, r) =>
-      ok(await antigravitySignIns(kit.shared, antigravity).finish(singleStringField(await r.body(), "code")))),
+      ok(await antigravitySignIns(kit.policy, antigravity).finish(singleStringField(await r.body(), "code")))),
     on(routes.startGithub, ownPolicy("sign in to GitHub"), async (_, r) => ok(await githubSignIns(github).start(kit.requirePerson(r, "sign in to GitHub")))),
     on(routes.pollGithub, ownPolicy("finish a GitHub sign-in"), async (_, r) => {
       const person = kit.requirePerson(r, "finish a GitHub sign-in");
