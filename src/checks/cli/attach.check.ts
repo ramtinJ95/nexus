@@ -2,6 +2,10 @@
  * Real-node validation of `nexus attach` through the control plane, run by hand on a Mac from a checkout:
  *   node src/checks/cli/attach.check.ts --project P [--keep] [--skip-idle-pause] [--evidence DIR] [--url URL] [--socks HOST:PORT|none] [--untouchable ID...]
  *
+ * Protected thread IDs can be supplied via repeatable/comma-separated `--untouchable` flags or
+ * `NEXUS_ATTACH_UNTOUCHABLE`. With none given, the check refuses to run unless `--url` (or `NEXUS_URL`) points at a
+ * local loopback control plane.
+ *
  * It drives the real CLI, `node src/cli/nexus.ts`, which finds the control plane and the proxy as it always does,
  * from the flags given here, its environment or its config file. Each attach runs on a real pty on this Mac, which
  * openTerminal makes with the same relay the control plane runs in a pylon, so the CLI sees a terminal of a known

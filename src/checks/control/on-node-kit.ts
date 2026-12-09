@@ -3,6 +3,7 @@
  * the node's probe config, runs control planes in its own process over temporary registries with the scripted model,
  * and drives the probe through their HTTP API.
  */
+import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { artifactDirectory, tarCodec } from "../../image/artifacts.ts";
 import { exit, type Exit } from "../../foundation/exec.ts";
 import { shellQuote } from "../../foundation/shell.ts";
@@ -31,13 +33,55 @@ import { startControlPlane } from "../../control/main.ts";
 import { openRegistry } from "../../control/registry.ts";
 import type { PortRange } from "../../control/thread-store.ts";
 
+export const defaultProbeJson = "/etc/nexus/probe.json";
+export const defaultRepoUrl = "https://github.com/octocat/Spoon-Knife.git";
+
+export interface ThreadOnNodeArgs {
+  probeJson: string;
+  image: string | undefined;
+  holdMs: number;
+  repoUrl: string;
+  missingRepoUrl: string;
+  dotfilesRepo: string | undefined;
+}
+
 /**
- * Reads the probe's config named by argv[2] and refuses to go on unless the probe runs pylon-vm, holds `image` (the
- * node's only image when it is undefined), listens where the control plane reaches it, has previews, and trusts this
- * node as its control plane. With `resolvesToProbe`, this node's MagicDNS name must also resolve to the probe.
+ * Parses `thread-on-node.ts` arguments from flags (`--probe`, `--image`, `--hold-seconds`, `--repo`,
+ * `--missing-repo`, `--dotfiles-repo`) or legacy positionals (`[probe.json] [imageId] [holdSeconds]`),
+ * always resolving `probeJson` to `defaultProbeJson` when neither `--probe` nor a positional probe path is given.
+ */
+export function parseThreadOnNodeArgs(argv: readonly string[], missingSuffix = randomBytes(6).toString("hex")): ThreadOnNodeArgs {
+  const { values: flags, positionals } = parseArgs({
+    args: [...argv],
+    options: {
+      probe: { type: "string" },
+      image: { type: "string" },
+      "hold-seconds": { type: "string" },
+      repo: { type: "string" },
+      "missing-repo": { type: "string" },
+      "dotfiles-repo": { type: "string" },
+    },
+    allowPositionals: true,
+    strict: true,
+  });
+  return {
+    probeJson: flags.probe ?? positionals[0] ?? defaultProbeJson,
+    image: flags.image ?? positionals[1],
+    holdMs: Number(flags["hold-seconds"] ?? positionals[2] ?? 0) * 1000,
+    repoUrl: flags.repo ?? defaultRepoUrl,
+    missingRepoUrl: flags["missing-repo"] ?? `https://github.com/octocat/nexus-missing-${missingSuffix}.git`,
+    dotfilesRepo: flags["dotfiles-repo"],
+  };
+}
+
+/**
+ * Reads the probe's config at `options.probeJson` (defaulting to `/etc/nexus/probe.json`) and refuses to go on unless
+ * the probe runs pylon-vm, holds `image` (the node's only image when it is undefined), listens where the control plane
+ * reaches it, has previews, and trusts this node as its control plane. With `resolvesToProbe`, this node's MagicDNS
+ * name must also resolve to the probe.
  */
 export async function openNodeCheck(options: { probeJson?: string | undefined; image: string | undefined; opens: string; resolvesToProbe: boolean; dotfilesRepo?: string | undefined }) {
-  const { probeConfig, self, dnsName, trustedControlPlane: trusted } = await readNodeFacts(options.probeJson ?? process.argv[2] ?? "/etc/nexus/probe.json");
+  const { probeConfig, self, dnsName, trustedControlPlane: trusted } = await readNodeFacts(options.probeJson ?? defaultProbeJson);
   const { backend, previews } = probeConfig;
   if (backend.kind !== "pylon-vm") throw new Error(`the probe runs the ${backend.kind} backend. This check is for pylon-vm`);
   const store = artifactDirectory(backend.artifacts, tarCodec);
@@ -64,7 +108,7 @@ export async function openNodeCheck(options: { probeJson?: string | undefined; i
     imageBuildNode: probeConfig.node,
     callers: [checkPerson],
     tailscaledSocket,
-    dotfiles: { repo: options.dotfilesRepo ?? "https://github.com/octocat/Spoon-Knife.git", ref: "main" },
+    dotfiles: { repo: options.dotfilesRepo ?? defaultRepoUrl, ref: "main" },
     harness: { storage: join(dir, "harness.sqlite"), credentials: join(dir, "unused-credentials.json"), model: scriptedModel },
     previewPorts: defaultPreviewPorts,
     resumeAfterUsageLimit: false,
@@ -183,7 +227,7 @@ export function apiClient(host: string, port: () => number) {
   /** Deletes a thread the check left behind and waits for its pylon to be absent, or says what to delete by hand. */
   const cleanup = (threadId: string) => send(threadRoutes.delete, { thread: threadId })
     .catch((err: unknown) => {
-      if (err instanceof CliError && err.status === 409) return;
+      if (err instanceof CliError && (err.status === 404 || err.status === 409)) return;
       throw err;
     })
     .then(() => reaches(threadId, "absent", 5 * 60_000))

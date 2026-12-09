@@ -32,7 +32,7 @@ import { threadRoutes, type ThreadDetail } from "../../contract/threads.ts";
 import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, fetchUntil, openNodeCheck, passLogger, toolText, until } from "./on-node-kit.ts";
 
-const { probeConfig, image, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3] || undefined, opens: "previews", resolvesToProbe: false });
+const { probeConfig, image, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ probeJson: process.argv[2] || undefined, image: process.argv[3] || undefined, opens: "previews", resolvesToProbe: false });
 const holdMs = Number(process.argv[4] ?? 45) * 1000;
 const serveBefore = await serveStatus();
 // The check's registry is new, so its previews get the first ports.

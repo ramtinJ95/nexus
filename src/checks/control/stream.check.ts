@@ -3,6 +3,10 @@
  * written, run by hand on a machine that may listen on loopback:
  *   node src/checks/control/stream.check.ts [seconds, default 4] [--seconds N] [--node NAME] [--tailnet-host HOST] [--repo URL] [--dotfiles-repo URL] [--dotfiles-ref REF]
  *
+ * Defaults: --seconds 4, --node check-node, --tailnet-host <node>.tail.ts.net,
+ * --repo https://github.com/octocat/Spoon-Knife.git, --dotfiles-repo https://dotfiles.invalid/common.git,
+ * --dotfiles-ref main.
+ *
  * It opens a real pi-durable harness, without an environment, over the scripted model that writes one word every
  * 20 ms, behind the real API composed with `composeControlPlane`. It sends the thread a message and follows it with
  * the CLI's watch and the dashboard's stream, timing every event. The answer must reach the watch as live events

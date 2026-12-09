@@ -2,6 +2,9 @@
  * Node validation for one thread end to end, run by hand on a home-lab node as the probe's user:
  *   node src/checks/control/thread-on-node.ts [probe.json] [imageId] [holdSeconds] [--probe PATH] [--image ID] [--hold-seconds N] [--repo URL] [--missing-repo URL] [--dotfiles-repo URL]
  *
+ * Defaults: --probe /etc/nexus/probe.json, --hold-seconds 0, --repo https://github.com/octocat/Spoon-Knife.git,
+ * --missing-repo https://github.com/octocat/nexus-missing-<random>.git, --dotfiles-repo https://github.com/octocat/Spoon-Knife.git.
+ *
  * It starts a control plane in this process (registry, loop, harness and API, as src/control/main.ts wires
  * them) over a temporary directory. Its harness uses the scripted model from src/control/harness/test-fixture.ts, so
  * no model login is needed. It drives the node's running probe only through the control plane's HTTP API:
@@ -23,7 +26,6 @@ import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
 import type { PylonId } from "../../foundation/ids.ts";
 import { scriptedModels } from "../../control/harness/test-fixture.ts";
 import { CliError } from "../../cli/errors.ts";
@@ -32,32 +34,18 @@ import { pylonRoutes } from "../../contract/pylon.ts";
 import { threadRoutes, type Thread, type ThreadDetail } from "../../contract/threads.ts";
 import { defaultPreviewPorts } from "../../control/config.ts";
 import { startControlPlane } from "../../control/main.ts";
-import { apiClient, fetchUntil, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
+import { apiClient, fetchUntil, openNodeCheck, parseThreadOnNodeArgs, passLogger, until } from "./on-node-kit.ts";
 import { checkWatchedStream } from "./stream-check-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 
-const { values: flags, positionals } = parseArgs({
-  options: {
-    probe: { type: "string" },
-    image: { type: "string" },
-    "hold-seconds": { type: "string" },
-    repo: { type: "string" },
-    "missing-repo": { type: "string" },
-    "dotfiles-repo": { type: "string" },
-  },
-  allowPositionals: true,
-  strict: true,
-});
-const repoUrl = flags.repo ?? "https://github.com/octocat/Spoon-Knife.git";
-const missingRepoUrl = flags["missing-repo"] ?? `https://github.com/octocat/nexus-missing-${randomBytes(6).toString("hex")}.git`;
+const { probeJson, image: imageArg, holdMs, repoUrl, missingRepoUrl, dotfilesRepo } = parseThreadOnNodeArgs(process.argv.slice(2));
 const { probeConfig, stateRoot, image, dnsName, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({
-  probeJson: flags.probe ?? positionals[0],
-  image: flags.image ?? positionals[1],
+  probeJson,
+  image: imageArg,
   opens: "a preview",
   resolvesToProbe: true,
-  dotfilesRepo: flags["dotfiles-repo"],
+  dotfilesRepo,
 });
-const holdMs = Number(flags["hold-seconds"] ?? positionals[2] ?? 0) * 1000;
 const serveBefore = await serveStatus();
 console.log(`tailscale serve status before: ${JSON.stringify(serveBefore)}`);
 // The check's registry is new, so its one preview gets the first port.

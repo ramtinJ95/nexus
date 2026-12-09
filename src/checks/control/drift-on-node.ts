@@ -30,7 +30,7 @@ import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 
-const { probeConfig, stateRoot, host, serveJson, routes, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3], opens: "previews", resolvesToProbe: true });
+const { probeConfig, stateRoot, host, serveJson, routes, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ probeJson: process.argv[2], image: process.argv[3], opens: "previews", resolvesToProbe: true });
 
 const serveBefore = await serveJson();
 const routesBefore = await routes();
