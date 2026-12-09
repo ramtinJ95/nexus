@@ -3,14 +3,21 @@
  * second reviewer seats, reads a builder's seat, and reads reviewer effort overrides. Shared by the review loop
  * (`review.ts`) and owed-review checks (`owed-review.ts`).
  */
+import type { Project } from "../contract/projects.ts";
+import type { SecondReviewer } from "../contract/reviews.ts";
+import type { NodeName, ThreadId } from "../foundation/ids.ts";
 import { harnesses, notWorker, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import { familyIn, layered, resolveRoles, type Agent, type Effort, type RolesLayer, type Runnable } from "../protocol/roles.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
+import { reviewerCaller } from "./agent-protocol.ts";
+import type { ChangedFile } from "./github.ts";
 import { installPolicyOf, soloPolicy, type InstallPolicy } from "./install-policy.ts";
 import type { People } from "./people.ts";
+import { secondReviewRule } from "./policy.ts";
 import { unknownModel } from "./review-model.ts";
-import type { ThreadAgent } from "./thread-store.ts";
-import { workerDriverFor } from "./worker-driver.ts";
+import type { Start, StartRequest } from "./start-request.ts";
+import type { Thread, ThreadAgent } from "./thread-store.ts";
+import { defaultWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 
 /**
  * Product rule: the second reviewer is an independent Claude read, and a shared install reviews on the owner's Claude
@@ -124,5 +131,64 @@ export function reviewerEfforts(
   return {
     reviewer: "why" in reviewer ? undefined : reviewer.effort ?? "high",
     second: second === null || "why" in second ? undefined : second.effort ?? "high",
+  };
+}
+
+/** Whether the install and project seats allow a second reviewer, and which project rule (if any) triggers one for `files`. */
+export function secondRuleFor(
+  project: Project,
+  policy: InstallPolicy,
+  installRoles: RolesLayer | undefined,
+  files: () => Promise<readonly ChangedFile[]>,
+  deploys: boolean,
+): Promise<string | null> {
+  if (policy.shared || layered(policy.defaultRoles, [installRoles, project.roles]).secondReviewer === null || project.secondReview == null) return Promise.resolve(null);
+  return files().then((changed) => secondReviewRule(project.secondReview!, changed, deploys));
+}
+
+/** An initial `starting` state for a second reviewer thread. */
+export const startingSecond = (rule: string, model: string, at: number): SecondReviewer =>
+  ({ kind: "starting", rule, model, since: at, tried: null, why: null });
+
+/** An independent second reviewer for `rule` on its seat's Claude model, to start, or why none can run. */
+export function secondSeatFor(
+  rule: string,
+  models: { builder: string; reviewer: string },
+  project: Project,
+  installRoles: RolesLayer | undefined,
+  definitions: HarnessDefinitions,
+  at: number,
+): SecondReviewer {
+  const model = secondReviewerFor([models.builder, models.reviewer], project.secrets, [installRoles, project.roles], definitions);
+  return "why" in model ? { kind: "none", rule, why: model.why } : startingSecond(rule, model.model, at);
+}
+
+/** Builds the `Start` payload for a reviewer thread near its builder. */
+export function reviewerStart(
+  builder: Thread,
+  node: NodeName,
+  title: string,
+  branch: string,
+  model: string,
+  effort: Effort | undefined,
+  agent: Agent,
+  request: string,
+  id?: ThreadId,
+  resources?: StartRequest["resources"],
+): Start {
+  return {
+    request: {
+      project: builder.project,
+      title: title.slice(0, 200),
+      near: node,
+      branch,
+      ...agent === "nexus" ? {} : { claude: request, model, ...agent === defaultWorkerHarness ? {} : { agent } },
+      ...resources && { resources },
+    },
+    caller: reviewerCaller,
+    owner: builder.owner,
+    role: "reviewer",
+    id,
+    effort,
   };
 }
