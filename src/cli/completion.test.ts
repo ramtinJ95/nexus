@@ -57,7 +57,11 @@ test("bash completes commands, subcommands, flags, and the threads and projects 
   assert.deepEqual((await complete("nexus --json threads --needs")).words, ["--needs-me"]);
   assert.deepEqual((await complete("nexus show ")).words, ["@last", id]);
   assert.deepEqual((await complete("nexus send --steer ")).words, ["@last", id]);
-  assert.deepEqual((await complete("nexus archive ")).words, ["@last", id], "a command that takes several threads completes them too");
+  assert.deepEqual((await complete("nexus archive ")).words, ["@last", id], "a command that takes several threads completes them at 0 args");
+  assert.deepEqual((await complete(`nexus archive ${id} `)).words, ["@last", id], "and at 1 arg");
+  assert.deepEqual((await complete(`nexus archive ${id} ${id} `)).words, ["@last", id], "and at 2 args");
+  assert.deepEqual((await complete(`nexus seen --unread ${id} `)).words, ["@last", id], "and after a flag and a thread");
+  assert.deepEqual((await complete(`nexus delete ${id} `)).words, ["@last", id], "delete completes every thread position too");
   assert.deepEqual((await complete(`nexus show ${id} `)).words, [], "only the first argument is a thread");
   assert.deepEqual((await complete("nexus project edit ")).words, [project.id]);
   assert.deepEqual((await complete("nexus threads --project ")).words, [project.id]);

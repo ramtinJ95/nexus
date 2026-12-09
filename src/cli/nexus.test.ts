@@ -140,11 +140,16 @@ test("nexus --version and a command load no other command's module, and none loa
     return (JSON.parse(stdout) as string[]).map((url) => url.startsWith("file:") ? relative(import.meta.dirname, fileURLToPath(url)) : url);
   };
   const heavy = (loaded: readonly string[]) => loaded.filter((file) => /node_modules\/(zod|ws)\/|threads-parse|projects-parse|^commands\/(?!index)/.test(file));
-  assert.deepEqual(heavy(await loads(["--version"])), [], "--version");
+  const versionLoads = await loads(["--version"]);
+  assert.deepEqual(heavy(versionLoads), [], "--version");
   const send = await loads(["send", "--help"]);
   assert.deepEqual(send.filter((file) => file.startsWith("commands/")).sort(), ["commands/index.ts", "commands/threads.ts", "commands/watch.ts"], "send loads its own module and what it imports");
   assert.ok((await loads(["start", "--help"])).some((file) => file === "commands/start.ts"));
   assert.deepEqual(send.filter((file) => /node_modules\/(zod|ws)\//.test(file)), [], "send loads neither zod nor ws");
+  const projects = await loads(["projects", "--help"]);
+  for (const [label, list] of [["--version", versionLoads], ["send --help", send], ["projects --help", projects]] as const) {
+    assert.deepEqual(list.filter((file) => file === "node:readline" || file === "node:stream/consumers" || file === "prompt.ts"), [], `${label} loads neither prompt.ts nor readline/stream-consumers`);
+  }
   assert.ok((await loads(["--help"])).filter((file) => file.startsWith("commands/")).length > 10, "--help loads every module");
 });
 
