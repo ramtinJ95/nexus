@@ -2258,11 +2258,28 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   assert.match(field("claude")!, /^<textarea [^>]*required/, "Claude Code's prompt is required");
   assert.equal(/placeholder="([^"]*)"/.exec(field("model")!)?.[1], defaultClaudeModel, "the model the loop runs unless named");
   assert.doesNotMatch(field("title")!, /required/, "a Claude worker's title defaults to its prompt's first line");
-  const claudeFields = textOf(dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!);
-  assert.equal(claudeFields, "Prompt Sent directly to Claude Code as its first prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  const hintsOf = (markup: string, worker: string) => [...markup.matchAll(new RegExp(`<p class="hint" data-worker-hint="${worker}"([^>]*)>([\\s\\S]*?)</p>`, "g"))]
+    .map(([, attrs, body]) => ({ hidden: attrs!.includes(" hidden"), text: textOf(body!) }));
+  const claudeSection = dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!;
+  assert.deepEqual(hintsOf(claudeSection, "claude"), [
+    { hidden: false, text: "Sent directly to Claude Code as its first prompt, as nexus start --claude does." },
+    { hidden: false, text: `${defaultClaudeModel} unless you name another.` },
+  ]);
+  assert.deepEqual(hintsOf(claudeSection, "agent"), [
+    { hidden: true, text: "Sent as the agent's first prompt, with any first-prompt prefix you set for that agent." },
+    { hidden: true, text: "That agent's own default unless you name another." },
+  ]);
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const withPrefix = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
-  assert.equal(textOf(withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!), "Prompt Runs /work-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  const withPrefixSection = withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!;
+  assert.deepEqual(hintsOf(withPrefixSection, "claude"), [
+    { hidden: false, text: "Runs /work-mode with this prompt, as nexus start --claude does." },
+    { hidden: false, text: `${defaultClaudeModel} unless you name another.` },
+  ]);
+  assert.deepEqual(hintsOf(withPrefixSection, "agent"), [
+    { hidden: true, text: "Sent as the agent's first prompt, with any first-prompt prefix you set for that agent." },
+    { hidden: true, text: "That agent's own default unless you name another." },
+  ]);
   const harnessFields = dialog.split('<div id="start-harness-fields" hidden>')[1]!.split("</div>")[0]!;
   assert.match(harnessFields, /<input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread/, "the Nexus agent's planning box, sent only once that worker is picked");
 });

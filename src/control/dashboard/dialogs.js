@@ -33,15 +33,21 @@ function updateStartHint() {
  * first line.
  */
 function syncWorker(form) {
-  const named = form.elements.worker.value === "agent", claude = named || form.elements.worker.value === "claude";
+  const worker = form.elements.worker.value;
+  const named = worker === "agent", claude = named || worker === "claude";
   const agent = form.querySelector("#start-agent-fields");
   if (agent !== null) agent.hidden = agent.disabled = !named;
   form.querySelector("#start-claude-fields").hidden = !claude;
+  for (const hint of form.querySelectorAll("[data-worker-hint]")) hint.hidden = hint.dataset.workerHint !== worker;
+  const model = form.elements.model;
+  model.dataset.claudePlaceholder ??= model.placeholder;
+  model.placeholder = named ? "The agent's default" : model.dataset.claudePlaceholder;
+  form.elements.claude.placeholder = named ? "What should the agent do?" : "What should Claude do?";
   // A shared install offers Claude Code alone, so its form has no Nexus agent fields.
   const harness = form.querySelector("#start-harness-fields");
   if (harness !== null) harness.hidden = claude;
   form.elements.claude.disabled = !claude;
-  form.elements.model.disabled = !claude;
+  model.disabled = !claude;
   if (form.elements.planning !== undefined) form.elements.planning.disabled = claude;
   form.elements.title.required = !claude;
   form.elements.title.placeholder = claude ? "The prompt's first line" : "What should this thread do?";

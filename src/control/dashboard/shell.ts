@@ -182,11 +182,13 @@ ${c.shared ? html`<input type="hidden" name="worker" value="claude">` : html`<fi
 <label for="start-claude">Prompt</label>
 <textarea id="start-claude" name="claude" required placeholder="What should Claude do?" autofocus></textarea>
 ${c.promptPrefix !== null
-  ? html`<p class="hint">Runs <code>${c.promptPrefix}</code> with this prompt, as <code>nexus start --claude</code> does.</p>`
-  : html`<p class="hint">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`}
+  ? html`<p class="hint" data-worker-hint="claude">Runs <code>${c.promptPrefix}</code> with this prompt, as <code>nexus start --claude</code> does.</p>`
+  : html`<p class="hint" data-worker-hint="claude">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`}
+${!c.shared && html`<p class="hint" data-worker-hint="agent" hidden>Sent as the agent's first prompt, with any first-prompt prefix you set for that agent.</p>`}
 <label for="start-model">Model (optional)</label>
 <input id="start-model" name="model" autocomplete="off" placeholder="${defaultClaudeModel}">
-<p class="hint"><code>${defaultClaudeModel}</code> unless you name another.</p>
+<p class="hint" data-worker-hint="claude"><code>${defaultClaudeModel}</code> unless you name another.</p>
+${!c.shared && html`<p class="hint" data-worker-hint="agent" hidden>That agent's own default unless you name another.</p>`}
 </div>
 ${!c.shared && html`<div id="start-harness-fields" hidden>
 <label class="check"><input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread</label>
