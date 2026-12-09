@@ -14,7 +14,7 @@ import { checkAgent, startKey, withBuilderSeat } from "../threads.ts";
 import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { ok, created, noContent, parse, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type Caller, type OwnerPolicy } from "./access.ts";
-import { threadRoutes as routes, type QueuedThread } from "../../contract/threads.ts";
+import { threadRoutes as routes, type QueuedThread, type RequestIdConflict, type RequestIdConflictStatus } from "../../contract/threads.ts";
 import { activitySchema, defaultAgent, messageSchema, seenSchema, startSchema } from "../../contract/threads-parse.ts";
 
 /** A visit is the owner's activity alone, so a teammate who browses a thread leaves its pylon paused. */
@@ -109,7 +109,10 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
     }
     const earlier = pending ?? made;
     if (earlier !== undefined && earlier.body !== key.body) {
-      throw new HttpError(409, `request ID ${requestId} ${made === undefined ? "is starting a thread" : `started thread ${made.thread}`} with another body. Start a new thread under a new request ID`);
+      const conflict: RequestIdConflict = made === undefined
+        ? { threadId: null, status: "starting", mismatch: true }
+        : { threadId: made.thread, status: conflictStatusOf(made.thread).status, mismatch: true };
+      throw new HttpError(409, `request ID ${requestId} ${made === undefined ? "is starting a thread" : `started thread ${made.thread}`} with another body. Start a new thread under a new request ID`, undefined, conflict);
     }
     if (pending !== undefined) return pending.answer;
     if (made !== undefined) refuseEnded(requestId, made.thread);
@@ -118,15 +121,23 @@ export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefi
     return answer;
   }
 
+  function conflictStatusOf(id: ThreadId): { status: RequestIdConflictStatus; text: string } {
+    const queued = registry.queue.queuedThread(id);
+    if (queued !== undefined && queued.status !== "started") {
+      return queued.status === "archived" ? { status: "cancelled", text: "cancelled" } : { status: queued.status, text: queued.status };
+    }
+    const status = registry.threads.threadStatus(id);
+    return status === undefined ? { status: "purged", text: "purged from the registry" } : { status, text: status };
+  }
+
   /**
    * A repeat that answered an archived, deleted or cancelled thread would read as a start that went through. A thread
    * retention purged from the registry has no row left to answer.
    */
   function refuseEnded(requestId: string, id: ThreadId) {
-    const queued = registry.queue.queuedThread(id);
-    const status = queued !== undefined && queued.status !== "started" ? (queued.status === "archived" ? "cancelled" : queued.status) : registry.threads.threadStatus(id) ?? "purged from the registry";
-    if (status === "archived" || status === "deleted" || status === "cancelled" || status === "purged from the registry") {
-      throw new HttpError(409, `request ID ${requestId} started thread ${id}, which is ${status}, so it starts nothing. Start a new thread under a new request ID`);
+    const { status, text } = conflictStatusOf(id);
+    if (status === "archived" || status === "deleted" || status === "cancelled" || status === "purged") {
+      throw new HttpError(409, `request ID ${requestId} started thread ${id}, which is ${text}, so it starts nothing. Start a new thread under a new request ID`, undefined, { threadId: id, status, mismatch: false });
     }
   }
 

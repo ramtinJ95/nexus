@@ -9,7 +9,7 @@ import { Agent, request } from "node:http";
 import { connect, isIP, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import type { WebSocket } from "ws";
-import type { RefusalCode } from "../contract/threads.ts";
+import type { RefusalCode, RequestIdConflict, RequestIdConflictStatus } from "../contract/threads.ts";
 import { apiIdleMs, apiKeepAliveMs } from "../contract/route.ts";
 
 /** Each kind has its own exit code, so a caller can tell them apart without parsing text. */
@@ -27,13 +27,15 @@ export class CliError extends Error {
   readonly retryable: boolean;
   /** The control plane refused or dropped the connection, as it does while it restarts, so a read may try again. */
   readonly restarting: boolean;
-  constructor(kind: ErrorKind, message: string, status: number | null = null, code: RefusalCode | null = null, retryable = false, restarting = false) {
+  readonly conflict: RequestIdConflict | null;
+  constructor(kind: ErrorKind, message: string, status: number | null = null, code: RefusalCode | null = null, retryable = false, restarting = false, conflict: RequestIdConflict | null = null) {
     super(message);
     this.kind = kind;
     this.status = status;
     this.code = code;
     this.retryable = retryable;
     this.restarting = restarting;
+    this.conflict = conflict;
   }
 }
 
@@ -137,6 +139,13 @@ function pool(endpoint: Endpoint): Agent {
   return agent;
 }
 
+function parseConflict(raw: unknown): RequestIdConflict | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const { threadId, status, mismatch } = raw as { threadId?: unknown; status?: unknown; mismatch?: unknown };
+  if ((threadId !== null && typeof threadId !== "string") || typeof status !== "string" || typeof mismatch !== "boolean") return null;
+  return { threadId: threadId as RequestIdConflict["threadId"], status: status as RequestIdConflictStatus, mismatch };
+}
+
 function reply(method: string, path: string, status: number, text: string): unknown {
   let parsed: unknown = null;
   try {
@@ -145,8 +154,8 @@ function reply(method: string, path: string, status: number, text: string): unkn
     throw new CliError("failed", `${method} ${path} answered ${status} with a body that is not JSON`, status);
   }
   if (status >= 200 && status < 300) return parsed;
-  const { error: message, code, retryable } = (parsed ?? {}) as { error?: unknown; code?: unknown; retryable?: unknown };
-  throw new CliError(statusKinds[status] ?? "failed", typeof message === "string" ? message : `${method} ${path} failed with ${status}`, status, typeof code === "string" ? code as RefusalCode : null, retryable === true);
+  const { error: message, code, retryable, conflict } = (parsed ?? {}) as { error?: unknown; code?: unknown; retryable?: unknown; conflict?: unknown };
+  throw new CliError(statusKinds[status] ?? "failed", typeof message === "string" ? message : `${method} ${path} failed with ${status}`, status, typeof code === "string" ? code as RefusalCode : null, retryable === true, false, parseConflict(conflict));
 }
 
 /** The API pings a quiet stream, so the idle timeout still catches a link that hangs. */

@@ -31,6 +31,20 @@ export type RefusalCode =
   | "blocked" | "queued" | "landing-off" | "pylon-agents-only" | "no-route" | "no-branch" | "too-long"
   | "probe-too-old" | "probe-unreachable" | "probe-forbidden" | "no-login" | "solo-install" | "no-github-app";
 
+/** The state of the thread an earlier start with the same `requestId` made, or `"starting"` while still in flight. */
+export type RequestIdConflictStatus = "starting" | "queued" | "active" | "idle" | "archived" | "deleted" | "cancelled" | "purged";
+
+/**
+ * Structured metadata carried on a 409 for a duplicate `requestId` in `POST /v1/threads`. `threadId` is the thread
+ * the earlier request made, or null while that request is still starting. `mismatch` is true when the repeated
+ * request's body differed from the first, and false when the earlier thread already ended (`status`).
+ */
+export interface RequestIdConflict {
+  threadId: ThreadId | null;
+  status: RequestIdConflictStatus;
+  mismatch: boolean;
+}
+
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 /** `reading` runs an archived thread's pylon for the usage backfill without bringing its sessions back. */
 export type DesiredPhase = "running" | "reading" | "paused" | "deleted";

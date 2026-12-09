@@ -28,10 +28,11 @@ import { filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheck
 import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
+import { handoffCommands } from "./commands/handoff.ts";
 import { checkoutOf } from "./handoff-git.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
 import { main } from "./main.ts";
-import { UsageError } from "./transport.ts";
+import { CliError, UsageError } from "./transport.ts";
 
 const laptopSession = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 /** The conversation the laptop's session had: the first thirty lines of a real Claude Code transcript. */
@@ -519,4 +520,33 @@ test("sessionOf surfaces unreadable store folders instead of reporting no sessio
   const fileAsDir = await tempDir("nexus-notes-enotdir-", t);
   await writeFile(join(fileAsDir, "log"), "not a directory\n");
   await assert.rejects(sessionOf({ HOME: "/nowhere", NOTES_SESSION: "n-1", NOTES_HOME: fileAsDir }, known, { harness: undefined, session: undefined }), UsageError);
+});
+
+test("handoff reads structured requestId conflict metadata without parsing English error text, and falls back to text-only 409 from an older control plane", async (t) => {
+  const h = await handoffSetup(t);
+  const runWith = async (onStart: (requestId: string) => CliError) => {
+    const api = async (method: string, path: string, body?: unknown) => {
+      if (method === "GET" && path === "/v1/harnesses") return [{ id: "claude-code", label: "Claude Code", worker: true, sessionEnv: "CLAUDE_CODE_SESSION_ID", markEnv: "CLAUDECODE", conversation: null }];
+      if (method === "GET" && path === "/v1/projects") return [{ id: "acme", repoUrl: h.s.registry.projects.project("acme" as never)!.repoUrl }];
+      if (method === "POST" && path === "/v1/threads") throw onStart((body as { requestId: string }).requestId);
+      throw new Error(`unexpected ${method} ${path}`);
+    };
+    return await handoffCommands.handoff!.run(api as never, [], { agent: "claude-code", message: "Go." }, (() => Promise.resolve()) as never, {
+      connect: () => Promise.reject(new Error("no ws")),
+      versions: async () => ({ cli: "0.108.0", control: "0.108.0" }),
+      io: { stdin: Readable.from([]), stdout: new Writable({ write(_c, _e, d) { d(); } }), stderr: new Writable({ write(_c, _e, d) { d(); } }), env: { PATH: process.env.PATH!, HOME: h.s.home }, cwd: () => h.laptop.repo },
+    });
+  };
+  await assert.rejects(
+    runWith(() => new CliError("conflict", "opaque localized message with no IDs", 409, null, false, false, { threadId: "th-abcdef012345" as never, status: "active", mismatch: true })),
+    /this checkout and conversation were handed off before, to thread th-abcdef012345, with another --message, --title, --model or --node/,
+  );
+  await assert.rejects(
+    runWith(() => new CliError("conflict", "opaque archived message", 409, null, false, false, { threadId: "th-abcdef012345" as never, status: "purged", mismatch: false })),
+    /this checkout and conversation were handed off before, to thread th-abcdef012345, which is purged from the registry, so nothing was started/,
+  );
+  await assert.rejects(
+    runWith((requestId) => new CliError("conflict", `request ID ${requestId} started thread th-1234567890ab, which is archived, so it starts nothing. Start a new thread under a new request ID`, 409)),
+    /this checkout and conversation were handed off before, to thread th-1234567890ab, which is archived, so nothing was started/,
+  );
 });

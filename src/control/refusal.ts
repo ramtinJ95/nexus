@@ -1,4 +1,4 @@
-import type { RefusalCode } from "../contract/threads.ts";
+import type { RefusalCode, RequestIdConflict } from "../contract/threads.ts";
 
 /** What a refusal says of the request it refuses. The API answers each kind with one HTTP status, as http-error.ts maps them. */
 export type RefusalKind = "invalid" | "forbidden" | "missing" | "method" | "conflict" | "too-large" | "unsupported" | "unprocessable" | "upstream" | "unavailable" | "timeout";
@@ -12,11 +12,13 @@ export class Refusal extends Error {
   readonly kind: RefusalKind;
   readonly code: RefusalCode | null;
   readonly retryable: boolean;
-  constructor(kind: RefusalKind, message: string, code: RefusalCode | null = null) {
+  readonly conflict: RequestIdConflict | null;
+  constructor(kind: RefusalKind, message: string, code: RefusalCode | null = null, conflict: RequestIdConflict | null = null) {
     super(message);
     this.kind = kind;
     this.code = code;
     this.retryable = code !== null && retryableCodes[code];
+    this.conflict = conflict;
   }
 }
 

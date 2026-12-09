@@ -43,7 +43,7 @@ import type { JoinedNode } from "../node-store.ts";
 import type { PortRange, StoredPylon, Thread } from "../thread-store.ts";
 import type { ClaudeConversations } from "../claude-conversation.ts";
 import { noConversation, threadAgents, type ThreadAgents, type ThreadHarness } from "../thread-agent.ts";
-import type { RefusalCode } from "../../contract/threads.ts";
+import type { RefusalCode, RequestIdConflict } from "../../contract/threads.ts";
 import { systemRoutes, type LoopDelay, type Whoami } from "../../contract/system.ts";
 import { execRoute } from "../../contract/attach.ts";
 import { attachRoute, parseAttachQuery } from "../../contract/attach-parse.ts";
@@ -716,14 +716,17 @@ function refusalOf(err: unknown): Refusal | null {
   return new Refusal(kind, message, refusalCode);
 }
 
-type ErrorReply = { status: number; body: { error: string; code: RefusalCode | null; retryable: boolean } };
+type ErrorReply = { status: number; body: { error: string; code: RefusalCode | null; retryable: boolean; conflict?: RequestIdConflict } };
 
 /** The one place an error becomes an HTTP status. */
 export function errorReply(err: unknown): ErrorReply {
   const error = (err as Error).message;
   const refusal = refusalOf(err);
   if (refusal === null) return { status: 500, body: { error, code: null, retryable: false } };
-  return { status: refusalStatus[refusal.kind], body: { error, code: refusal.code, retryable: refusal.retryable } };
+  return {
+    status: refusalStatus[refusal.kind],
+    body: { error, code: refusal.code, retryable: refusal.retryable, ...(refusal.conflict === null ? {} : { conflict: refusal.conflict }) },
+  };
 }
 
 /** An API error reply written on a socket that never upgraded. */
