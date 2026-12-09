@@ -8,7 +8,8 @@ import { harnesses, harnessIds, harnessNamed, workerNames } from "../../protocol
 import { resolveWorkerHarness } from "../worker-driver.ts";
 import type { ServerDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
-import type { Preview, Thread, ThreadDetail } from "../../contract/threads.ts";
+import type { Preview } from "../../contract/pylon.ts";
+import type { Thread, ThreadDetail } from "../../contract/threads.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
 import { bootHeldText, freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
 import type { QueuedThread, Wait } from "../../contract/threads.ts";

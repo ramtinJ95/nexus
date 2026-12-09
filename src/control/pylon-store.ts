@@ -16,7 +16,8 @@ import { clockSkewMs } from "./claude-worker.ts";
 import { observedIn, type NodeStore } from "./node-store.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import type { AppendEvent } from "./event-log.ts";
-import type { Preview, Session, ThreadStatus } from "../contract/threads.ts";
+import type { Preview } from "../contract/pylon.ts";
+import type { Session, ThreadStatus } from "../contract/threads.ts";
 
 /** What the registry keeps of a pylon. The desired phase is derived from its thread on every tick. */
 export type StoredPylon = Omit<PylonRecord, "desired" | "thread"> & { thread: ThreadId };

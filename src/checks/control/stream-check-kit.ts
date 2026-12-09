@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { request, type Api } from "../../cli/client.ts";
 import { threadRoutes } from "../../contract/threads.ts";
+import type { WatchEvent } from "../../contract/watch.ts";
 import { streamedAnswer, streamedWordMs } from "../../control/harness/test-fixture.ts";
 import { pollUntil } from "../../util/poll-until.ts";
 
@@ -18,7 +19,7 @@ const cli = fileURLToPath(new URL("../../cli/nexus.ts", import.meta.url));
 
 export interface TimedWatchEvent {
   at: number;
-  event: any;
+  event: WatchEvent;
 }
 
 export interface WatchStreamStats {
@@ -41,7 +42,7 @@ export interface WatchStreamCheckOptions {
   seconds: number;
   requestId: string;
   /** Optional exact initial event types to assert before sending (e.g. `["reset", "state", "live"]`). */
-  expectInitialTypes?: readonly string[];
+  expectInitialTypes?: readonly WatchEvent["type"][];
   /** Optional hook called once the watch is live and before the message is sent. */
   beforeSend?: () => Promise<void> | void;
   /** Optional upper bound in ms between send and first partial event. */
@@ -79,9 +80,10 @@ export function verifyWatchedStreamEvents(options: {
   const { lines, startIndex, sentAt, words, seconds, maxFirstMs, minSpanRatio } = options;
   const answer = streamedAnswer(words);
   const tail = lines.slice(startIndex);
-  const entryIdx = tail.findIndex((l) => l.event.type === "entry" && l.event.entry?.kind === "pi.assistant");
+  const entryIdx = tail.findIndex((l) => l.event.type === "entry" && l.event.entry.kind === "pi.assistant");
   assert.ok(entryIdx >= 0, "the streamed answer's entry was printed");
   const entry = tail[entryIdx]!;
+  assert.equal(entry.event.type, "entry");
   const firstPartialIdx = tail.findIndex((l) => l.event.type === "live" && l.event.partial !== null);
   assert.ok(firstPartialIdx >= 0, "at least one live partial event was printed");
   const clearedIdx = tail.findIndex((l, i) => i > firstPartialIdx && l.event.type === "live" && l.event.partial === null);
@@ -90,14 +92,14 @@ export function verifyWatchedStreamEvents(options: {
   assert.equal(entry.event.text, answer, "the entry holds the whole answer");
   assert.ok(entryIdx < clearedIdx, "the answer's entry comes before the live event that drops its partial");
 
-  const lives: TimedWatchEvent[] = [];
+  const lives: { at: number; partial: string }[] = [];
   for (let i = 0; i < clearedIdx; i++) {
     const l = tail[i]!;
     if (l.event.type !== "live" || l.event.partial === null) continue;
     assert.ok(i < entryIdx, "no partial after the answer's entry");
     assert.ok(answer.startsWith(l.event.partial), "each partial is a prefix of the answer");
-    assert.ok(l.event.partial.length > (lives.at(-1)?.event.partial.length ?? 0), "each partial is longer than the one before");
-    lives.push(l);
+    assert.ok(l.event.partial.length > (lives.at(-1)?.partial.length ?? 0), "each partial is longer than the one before");
+    lives.push({ at: l.at, partial: l.event.partial });
   }
   assert.ok(lives.length >= 2, `at least two live partial events arrived (got ${lives.length})`);
 
@@ -136,7 +138,7 @@ export async function checkWatchedStream(options: WatchStreamCheckOptions): Prom
   const exited = new Promise<number | null>((resolve) => watch.on("exit", resolve));
   const lines: TimedWatchEvent[] = [];
   createInterface({ input: watch.stdout! }).on("line", (line) => {
-    lines.push({ at: performance.now(), event: JSON.parse(line) });
+    lines.push({ at: performance.now(), event: JSON.parse(line) as WatchEvent });
   });
 
   let code: number | null;
@@ -166,7 +168,7 @@ export async function checkWatchedStream(options: WatchStreamCheckOptions): Prom
     });
 
     const entry = await waitFor("the streamed answer's entry is printed", seconds * 1000 + 60_000, () =>
-      lines.slice(startIndex).find((l) => l.event.type === "entry" && l.event.entry?.kind === "pi.assistant"),
+      lines.slice(startIndex).find((l) => l.event.type === "entry" && l.event.entry.kind === "pi.assistant"),
     );
     await waitFor("the live event that drops the partial is printed", 30_000, () =>
       lines.slice(startIndex).find((l) => l.at >= entry.at && l.event.type === "live" && l.event.partial === null),

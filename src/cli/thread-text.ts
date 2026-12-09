@@ -8,7 +8,7 @@ import { when, table, clip, type Tone } from "./format.ts";
 import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
 import { operator } from "../foundation/ids.ts";
-import { workerNames } from "../protocol/harnesses.ts";
+import { workerHarness, workerNames } from "../protocol/harnesses.ts";
 
 const roomText = (r: Room) => `${gib(r.memoryGiB)} GiB memory, ${r.cpus} CPUs and ${gib(r.diskGiB)} GiB disk left`;
 function placementText(p: Placement): string {
@@ -161,7 +161,7 @@ export function queuedText(q: QueuedThread): string {
     ...isOperatorOwned(q.owner) ? [] : [`owner: ${q.owner}`],
     `status: ${queuedState(q)}`,
     `node: ${q.node === "auto" ? "auto, the node with the most room once it starts" : q.node}`,
-    `worker: ${q.worker === "worker" ? `${workerNames(q.harness ?? "claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
+    `worker: ${q.worker === "worker" ? `${workerNames(workerHarness(q.harness)).short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
     `size: ${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk`,
     ...q.branch === null ? [] : [`branch: ${q.branch}`],
     ...q.commit === null ? [] : [`commit: ${q.commit}`],

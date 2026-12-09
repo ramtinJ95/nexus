@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { headHolds } from "./control/policy.ts";
 import { testReview } from "./test-support/registry-kit.ts";
+import { allSpecifiers, runtimeSpecifiers } from "./test-support/specifiers.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).trim().split("\n");
@@ -52,11 +53,6 @@ const droppedHold = (line: string) => {
   return `a reserved hold was dropped for ${path} (${code}): update reservedPaths in src/control/policy.ts to its new path, or say in the PR why the hold should go`;
 };
 
-/** Type-only imports are erased when Node strips types, so they load nothing. */
-const typeOnly = /\b(?:import|export)\s+type\s[^;]*?\bfrom\s*["'][^"']+["']/g;
-const specifiers = (source: string, types: boolean) =>
-  [...(types ? source : source.replace(typeOnly, "")).matchAll(/(?:\bfrom|\bimport|\bimport\s*\()\s*["']([^"']+)["']/g)].map((match) => match[1]!);
-
 /** The repo files `entry` loads at run time, and the packages it names outside the repo. */
 function closure(entry: string) {
   listed(entry);
@@ -66,7 +62,7 @@ function closure(entry: string) {
     if (files.has(file)) return;
     assert.ok(from === null || trackedSet.has(file), `${from} imports ${file}, which is not tracked`);
     files.add(file);
-    for (const specifier of specifiers(read(file), false)) {
+    for (const specifier of runtimeSpecifiers(read(file))) {
       if (specifier.startsWith(".")) walk(relative(root, resolve(root, dirname(file), specifier)), file);
       else packages.add(`${file} imports ${specifier}`);
     }
@@ -113,7 +109,7 @@ test("every relative link in the repo's markdown names a tracked file or folder"
 
 test("the modules other processes load as they are import nothing, so they need no node_modules or neighbours", () => {
   for (const file of ["src/control/schema.ts", "src/guest-contract.ts", "images/pylon/nexus-contract.ts", "images/pylon/agent-setup/manifest.ts"]) {
-    assert.deepEqual(specifiers(read(listed(file)), true), [], file);
+    assert.deepEqual(allSpecifiers(read(listed(file))), [], file);
   }
 });
 
@@ -199,6 +195,6 @@ test("the reserved cases each tracked file holds a landing for, on every change 
 
 test("the files outside src/pylon-vm that import the fork are the snapshot's", () => {
   const importers = tracked.filter((file) => /^(src|images)\/.*\.[jt]s$/.test(file) && !file.startsWith("src/pylon-vm/") && !/\.test\.[jt]s$/.test(file))
-    .filter((file) => specifiers(read(file), true).some((specifier) => specifier.startsWith(".") && relative(root, resolve(root, dirname(file), specifier)).startsWith("src/pylon-vm/")));
+    .filter((file) => allSpecifiers(read(file)).some((specifier) => specifier.startsWith(".") && relative(root, resolve(root, dirname(file), specifier)).startsWith("src/pylon-vm/")));
   pinned({ pylonVmImporters: importers });
 });

@@ -27,6 +27,7 @@ import { threadsCommands } from "./commands/threads.ts";
 import { node, project, withHealth, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./format.ts";
 import { main } from "./main.ts";
+import { NoMatchingProjectError, UsageError } from "./errors.ts";
 import { projectOf } from "./refs.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 
@@ -111,6 +112,17 @@ test("without --project, start takes the one project whose repository is the che
   assert.equal(oneCode, 0, oneErr.join(""));
   assert.equal(oneErr.join(""), "nexus: project ported, from this checkout's origin\n");
   assert.equal(JSON.parse(oneOut.join("")).project, "ported");
+
+  const missingDir = await checkout("https://github.com/octocat/no-such-project.git");
+  const listApi: Api = async () => [{ id: "acme", repoUrl: "https://github.com/octocat/Spoon-Knife.git" }, { id: "spoon", repoUrl: "git@github.com:octocat/Spoon-Knife.git" }];
+  await assert.rejects(
+    projectOf(listApi, {}, "handoff", { stderr: sink([]), cwd: () => missingDir }),
+    (err) => err instanceof NoMatchingProjectError && err instanceof UsageError && err.message.includes("no project has"),
+  );
+  await assert.rejects(
+    projectOf(listApi, {}, "handoff", { stderr: sink([]), cwd: () => dir }),
+    (err) => err instanceof UsageError && !(err instanceof NoMatchingProjectError),
+  );
 
   const locked = await tempDir("nexus-origin-eacces-", t);
   await chmod(locked, 0o000);

@@ -8,7 +8,7 @@ import type { Project } from "../contract/projects.ts";
 import { renderOverlay } from "./overlay.ts";
 import type { LiveSpec } from "../protocol/spawn.ts";
 import type { StoredPylon } from "./thread-store.ts";
-import type { Preview } from "../contract/threads.ts";
+import type { Preview } from "../contract/pylon.ts";
 import { pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
 /**

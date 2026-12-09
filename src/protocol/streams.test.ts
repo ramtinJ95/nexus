@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { Duplex, PassThrough } from "node:stream";
-import { encodeTlvFrame } from "../util/tlv-frame.ts";
-import { clientByteStream, serveByteStream, StreamProtocolError, type ByteStream, type StreamEnd } from "./streams.ts";
+import { Duplex, PassThrough, Readable } from "node:stream";
+import { encodeTlvFrame, tlvHeaderBytes, writeTlvHeader } from "../util/tlv-frame.ts";
+import { clientByteStream, frames, serveByteStream, StreamProtocolError, type ByteStream, type StreamEnd } from "./streams.ts";
 
 const frame = (type: number, payload: Uint8Array) => Buffer.from(encodeTlvFrame(type, payload));
 
@@ -132,4 +132,32 @@ test("a write or close on a socket already destroyed rejects, and the socket emi
   await assert.rejects(stream.close(), { code: "ERR_STREAM_DESTROYED" });
   assert.deepEqual(await stream.done, { kind: "lost" });
   assert.deepEqual(errors, []);
+});
+
+test("encodeTlvFrame and writeTlvHeader round-trip through the production frame decoder", async () => {
+  const empty = encodeTlvFrame(1, new Uint8Array(0));
+  const payload = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+  const nonEmpty = encodeTlvFrame(3, payload);
+  const backing = new Uint8Array(16);
+  const offsetPayload = new Uint8Array([0xca, 0xfe]);
+  writeTlvHeader(backing, 7, offsetPayload.length, 4);
+  backing.set(offsetPayload, 4 + tlvHeaderBytes);
+  const atOffset = backing.subarray(4, 4 + tlvHeaderBytes + offsetPayload.length);
+
+  const wire = Buffer.concat([empty, nonEmpty, atOffset]);
+  const decodedFrames: { type: number; payload: number[] }[] = [];
+  for await (const f of frames(Readable.from([wire]))) decodedFrames.push({ type: f.type, payload: [...f.payload] });
+  assert.deepEqual(decodedFrames, [
+    { type: 1, payload: [] },
+    { type: 3, payload: [0xde, 0xad, 0xbe, 0xef] },
+    { type: 7, payload: [0xca, 0xfe] },
+  ]);
+
+  // A large big-endian uint32 written at a byteOffset is decoded with the same length by the production decoder.
+  const large = new Uint8Array(16);
+  writeTlvHeader(large, 255, 0x01020304, 4);
+  await assert.rejects(
+    async () => { for await (const _ of frames(Readable.from([Buffer.from(large.subarray(4, 4 + tlvHeaderBytes))]))) { /* drain */ } },
+    /stream frame of 16909060 bytes is over/,
+  );
 });

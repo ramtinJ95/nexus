@@ -15,9 +15,6 @@ import type { WorkerConversation } from "./worker-entry.ts";
 import type { activitySchema, messageSchema, seenSchema, startSchema } from "./threads-parse.ts";
 import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 
-export type { Preview } from "./pylon.ts";
-export type { WorkerConversation, WorkerEntry, PromptSource } from "./worker-entry.ts";
-
 /**
  * What a client may branch on in a refusal, beside its message, which is for a person to read, and whether the
  * refusal ends by itself, so the same request asked again later can succeed. A Claude waiting at a prompt waits for
@@ -43,6 +40,36 @@ export interface RequestIdConflict {
   threadId: ThreadId | null;
   status: RequestIdConflictStatus;
   mismatch: boolean;
+}
+
+/** The JSON body of a non-2xx HTTP reply from the control plane. */
+export interface ErrorBody {
+  error: string;
+  code: RefusalCode | null;
+  retryable: boolean;
+  conflict?: RequestIdConflict;
+}
+
+function parseRequestIdConflict(raw: unknown): RequestIdConflict | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const { threadId, status, mismatch } = raw as Record<string, unknown>;
+  if ((threadId !== null && typeof threadId !== "string") || typeof status !== "string" || typeof mismatch !== "boolean") return undefined;
+  return { threadId: threadId as RequestIdConflict["threadId"], status: status as RequestIdConflictStatus, mismatch };
+}
+
+/**
+ * Decodes a parsed JSON error reply into `ErrorBody`, filling defaults for older or partial replies
+ * (`fallbackError`, `code: null`, `retryable: false`) and dropping malformed optional fields.
+ */
+export function parseErrorBody(raw: unknown, fallbackError: string): ErrorBody {
+  const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const conflict = parseRequestIdConflict(record.conflict);
+  return {
+    error: typeof record.error === "string" ? record.error : fallbackError,
+    code: typeof record.code === "string" ? record.code as RefusalCode : null,
+    retryable: record.retryable === true,
+    ...conflict === undefined ? {} : { conflict },
+  };
 }
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";

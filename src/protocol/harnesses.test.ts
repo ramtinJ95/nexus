@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agyLogin, harnesses, harnessIds, harnessLogins, skillFolders, takesOf, type HarnessDefinition } from "./harnesses.ts";
+import { agyLogin, defaultWorkerHarness, harnesses, harnessIds, harnessLogins, skillFolders, takesOf, workerHarness, type HarnessDefinition } from "./harnesses.ts";
 import { chatgptTokenGrant, claudeGrants, ownerGrants, signInFlows, tokenChecks } from "./secret-grants.ts";
 import { loginNames, personLoginKinds, tokenKinds } from "../util/logins.ts";
 
@@ -79,4 +79,12 @@ test("sign-in taxonomy derives PersonLoginKind, TokenKind, SignInFlow, HarnessLo
   assert.deepEqual(Object.keys(ownerGrants), personLoginKinds);
   assert.deepEqual(Object.keys(loginNames), personLoginKinds);
   assert.deepEqual(Object.keys(tokenChecks), tokenKinds);
+});
+
+test("workerHarness defaults omitted or null harness to defaultWorkerHarness and preserves given IDs", () => {
+  assert.equal(defaultWorkerHarness, "claude-code");
+  assert.equal(workerHarness(), "claude-code");
+  assert.equal(workerHarness(undefined), "claude-code");
+  assert.equal(workerHarness(null), "claude-code");
+  assert.equal(workerHarness("codex"), "codex");
 });

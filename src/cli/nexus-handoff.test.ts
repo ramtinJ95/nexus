@@ -28,6 +28,7 @@ import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
 import { handoffCommands } from "./commands/handoff.ts";
+import { atLeast, minControlVersion, versionParts } from "./config.ts";
 import { checkoutOf } from "./handoff-git.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
 import { main } from "./main.ts";
@@ -554,5 +555,14 @@ test("handoff reads structured requestId conflict metadata without parsing Engli
   await assert.rejects(
     runWith((requestId) => new CliError("conflict", `request ID ${requestId} started thread th-1234567890ab, which is archived, so it starts nothing. Start a new thread under a new request ID`, 409)),
     /this checkout and conversation were handed off before, to thread th-1234567890ab, which is archived, so nothing was started/,
+  );
+});
+
+test("handoff's prose-parsing 409 fallback is only needed while minControlVersion is below 0.108.0", () => {
+  const parts = versionParts(minControlVersion);
+  assert.ok(parts !== null, `invalid minControlVersion: ${minControlVersion}`);
+  assert.ok(
+    !atLeast(parts, [0, 108, 0]),
+    `minControlVersion (${minControlVersion}) has reached 0.108.0, which sends structured conflict metadata on 409s: delete the prose-parsing 409 fallback in src/cli/commands/handoff.ts and its fallback test`,
   );
 });

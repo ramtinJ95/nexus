@@ -4,7 +4,6 @@
  * other's imports; help and completion, which show every command, load them all.
  */
 import { globalFlags, type CommandRegistry, type Commands } from "../command.ts";
-export type { Commands };
 
 const loaders = {
   connect: async () => (await import("./connect.ts")).connectCommands,

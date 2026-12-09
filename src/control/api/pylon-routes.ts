@@ -1,5 +1,5 @@
 import type { PortRange } from "../thread-store.ts";
-import type { Preview, Thread } from "../../contract/threads.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { checkoutLimiter, checkoutReader, contentType, maxFileBytes, type CheckoutReader } from "../../checkout-files.ts";
 import { linkedName } from "../../services-file.ts";
 import { readTranscriptImage } from "../claude-transcript.ts";
@@ -11,7 +11,7 @@ import { Refusal } from "../refusal.ts";
 import type { LoginStore } from "../logins.ts";
 import { chatgptTokenGrant, ownerGrants } from "../../protocol/secret-grants.ts";
 import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessId } from "../../protocol/harnesses.ts";
-import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
+import { pylonRoutes as routes, type ImageSource, type OpenedSession, type Preview } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
 /** A transcript or harness image is named by its hash, so its link never serves other bytes. A file may change. */
