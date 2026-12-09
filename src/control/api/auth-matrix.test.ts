@@ -1,80 +1,234 @@
 /**
- * Who may call what: each kind of caller against every route, the wrong methods, unknown paths and the attach upgrade,
- * as the status and refusal each gets. auth-matrix.txt holds the answers, and NEXUS_AUTH_MATRIX_UPDATE=1 rewrites it.
+ * Who may call what: every route registered in src/contract/, featureRoutes(), server.ts and ws-upgrades.ts,
+ * plus wrong methods, unknown paths, query variants, cross-site/host checks and WebSocket upgrades, recorded as
+ * compact decisions (allow / deny:401 / deny:403 / deny:415 / 404 / 405) in auth-matrix.txt.
+ *
+ * The route inventory is derived from the route registries themselves so adding a route without an auth entry fails.
+ * auth-matrix.txt is an independent human-reviewed record of who may call what; NEXUS_AUTH_MATRIX_UPDATE=1 rewrites it.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { request } from "node:http";
+import { readdirSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { tokenDigest } from "../../protocol/deploy.ts";
+import type { ApiRoute } from "../../contract/route.ts";
+import { attachRoute } from "../../contract/attach-parse.ts";
+import { execRoute } from "../../contract/attach.ts";
+import { seedRoute } from "../../contract/handoff.ts";
+import { pageUrls } from "../dashboard/contract.ts";
+import { featureRoutes } from "./routes.ts";
+import { pathOf } from "./http-server.ts";
+import type { ApiKit, RouteEntry } from "./kit.ts";
 import type { NodeName, TailnetNodeId } from "../../foundation/ids.ts";
-import { callerOfAnswer, laptop, phone, testApi, attachTo, sharedProject, twoPeople, seedApi } from "../../test-support/api-kit.ts";
+import { attachTo, callerOfAnswer, laptop, phone, seedApi, sharedProject, testApi, twoPeople } from "../../test-support/api-kit.ts";
 import { tailnet } from "../../test-support/people.ts";
 
 const update = process.env.NEXUS_AUTH_MATRIX_UPDATE === "1";
-const file = new URL("./auth-matrix.txt", import.meta.url);
+const matrixFile = new URL("./auth-matrix.txt", import.meta.url);
+const contractDir = new URL("../../contract", import.meta.url);
 
 const firebat = "nFIREBAT" as TailnetNodeId;
 const bench = "nBENCH" as TailnetNodeId;
-const callers: readonly { who: string; id: TailnetNodeId | null; token?: string }[] = [
-  { who: "deployer", id: laptop },
-  { who: "person", id: phone },
-  { who: "control-node", id: firebat, token: "firebat-token" },
-  { who: "control-node-without-key", id: firebat },
-  { who: "reporter", id: bench, token: "bench-token" },
-  { who: "reporter-wrong-key", id: bench, token: "firebat-token" },
-  { who: "node-without-key", id: bench },
-  { who: "stranger", id: "nSTRANGER" as TailnetNodeId },
-  { who: "unnamed", id: null },
+const callers: readonly { who: string; col: string; id: TailnetNodeId | null; token?: string }[] = [
+  { who: "deployer", col: "depl", id: laptop },
+  { who: "person", col: "pers", id: phone },
+  { who: "control-node", col: "ctrl", id: firebat, token: "firebat-token" },
+  { who: "control-node-without-key", col: "c-no", id: firebat },
+  { who: "reporter", col: "rep", id: bench, token: "bench-token" },
+  { who: "reporter-wrong-key", col: "r-bad", id: bench, token: "firebat-token" },
+  { who: "node-without-key", col: "n-no", id: bench },
+  { who: "stranger", col: "strg", id: "nSTRANGER" as TailnetNodeId },
+  { who: "unnamed", col: "unnm", id: null },
 ];
 
 const t0 = "th-000000000000";
-const requests: readonly (readonly [string, string, unknown?])[] = [
-  ["GET", "/v1/health"], ["GET", "/v1/health?x=1"], ["POST", "/v1/health", {}],
-  ["GET", "/v1/whoami"], ["GET", "/v1/whoami?x=1"], ["POST", "/v1/whoami", {}],
-  ["POST", "/v1/join", { bogus: 1 }], ["POST", "/v1/join?x=1", { bogus: 1 }], ["GET", "/v1/join"],
-  ["GET", "/v1/nosuch"], ["GET", "/v1/nosuch?x=1"], ["POST", "/v1/nosuch", {}], ["GET", "/v1/%zz"],
-  ["GET", "/v1/deployer/nosuch"], ["POST", "/v1/deployer/nosuch", {}],
-  ["GET", "/v1/deployer/release"], ["GET", "/v1/deployer/release?x=1"], ["POST", "/v1/deployer/release", {}],
-  ["POST", "/v1/deployer/report", { bogus: 1 }], ["GET", "/v1/deployer/report"],
-  ["POST", "/v1/deployer/releases", { bogus: 1 }], ["POST", "/v1/deployer/drain", { bogus: 1 }],
-  ["GET", "/v1/release"], ["PUT", "/v1/release", { bogus: 1 }], ["DELETE", "/v1/release", {}],
-  ["GET", "/v1/usage"], ["GET", "/v1/usage?since=7d"], ["GET", "/v1/usage/backfill"], ["POST", "/v1/usage/backfill", {}], ["DELETE", "/v1/usage/backfill", {}],
-  ["GET", "/v1/events"], ["GET", "/v1/events?kind=thread.failed"], ["GET", `/v1/threads/${t0}/events`], ["GET", `/v1/threads/${t0}/worker/events`],
-  ["POST", `/v1/threads/${t0}/review`, {}], ["POST", `/v1/threads/${t0}/review/cancel`, {}], ["POST", `/v1/threads/${t0}/land`, {}], ["POST", `/v1/threads/${t0}/land`, { bogus: 1 }],
-  ["GET", "/v1/questions/q-nosuch"], ["POST", "/v1/questions/q-nosuch/answer", { option: "yes" }],
-  ["POST", `/v1/threads/${t0}/previews`, {}], ["DELETE", `/v1/threads/${t0}/previews/3000`, {}],
-  ["POST", `/v1/threads/${t0}/sessions`, {}], ["DELETE", `/v1/threads/${t0}/sessions/s1`, {}], ["POST", `/v1/threads/${t0}/sessions/s1/focus`, {}],
-  ["GET", `/v1/threads/${t0}/files`], ["GET", `/v1/threads/${t0}/files/content?path=a`], ["GET", `/v1/threads/${t0}/image?path=a`],
-  ["GET", `/v1/threads/${t0}/changes`], ["GET", `/v1/threads/${t0}/diff`],
-  ["GET", "/v1/threads"], ["GET", "/v1/threads?deleted=false"], ["POST", "/v1/threads", { bogus: 1 }],
-  ["GET", "/v1/queued"], ["GET", `/v1/queued/${t0}`], ["POST", `/v1/threads/${t0}/start`, {}],
-  ["GET", `/v1/threads/${t0}`], ["DELETE", `/v1/threads/${t0}`, {}], ["PUT", `/v1/threads/${t0}`, {}],
-  ["POST", `/v1/threads/${t0}/seen`, {}], ["POST", `/v1/threads/${t0}/unseen`, {}],
-  ["POST", `/v1/threads/${t0}/archive`, {}], ["GET", `/v1/threads/${t0}/archive`], ["POST", `/v1/threads/${t0}/unarchive`, {}],
-  ["POST", `/v1/threads/${t0}/activity`, {}], ["POST", `/v1/threads/${t0}/messages`, { text: "hi" }],
-  ["POST", `/v1/threads/${t0}/abort`, {}], ["POST", `/v1/threads/${t0}/retry`, {}], ["POST", `/v1/threads/${t0}/pylon/retry`, {}],
-  ["GET", `/v1/threads/${t0}/conversation`],
-  ["PATCH", "/v1/projects/nosuch", { bogus: 1 }], ["GET", "/v1/projects"], ["POST", "/v1/projects", { bogus: 1 }],
-  ["DELETE", "/v1/projects/nosuch", {}],
-  ["GET", "/v1/items"], ["POST", "/v1/items", { bogus: 1 }], ["GET", "/v1/items/it-nosuch"], ["POST", "/v1/items/it-nosuch/cancel", {}], ["POST", "/v1/items/it-nosuch/approve", {}],
-  ["GET", "/v1/nodes"], ["GET", "/v1/nodes/nosuch/health"], ["GET", "/v1/nodes/nosuch/metrics?from=0"], ["GET", "/v1/nodes/rj-firebat/metrics"],
-  ["GET", "/v1/placement/nosuch"], ["POST", "/v1/placement/nosuch", {}],
-  ["GET", "/v1/images"], ["POST", "/v1/images", { bogus: 1 }], ["GET", "/v1/images/current"],
-  ["POST", "/v1/images/build", {}], ["POST", "/v1/images/rollout", { bogus: 1 }], ["POST", "/v1/images/rollback", {}],
-  ["GET", "/v1/doctor"], ["GET", "/v1/config"], ["GET", "/v1/harnesses"], ["GET", "/v1/checks"], ["GET", "/v1/checks/changes"], ["POST", "/v1/checks/seen", { bogus: 1 }],
-  ["GET", "/v1/logins"], ["PUT", "/v1/logins/claude", { bogus: 1 }], ["DELETE", "/v1/logins/claude", {}], ["POST", "/v1/logins/claude", {}],
-  ["PUT", "/v1/logins/chatgpt", { token: "x" }], ["POST", "/v1/logins/chatgpt/sign-in", {}], ["PUT", "/v1/logins/chatgpt/sign-in", { bogus: 1 }], ["GET", "/v1/logins/chatgpt/sign-in"],
-  ["POST", "/v1/logins/github/sign-in", {}], ["PUT", "/v1/logins/github/sign-in", {}], ["GET", "/v1/logins/github/sign-in"],
-  ["GET", "/v1/own"], ["PUT", "/v1/own/hosts/mcp.example.com", {}], ["DELETE", "/v1/own/hosts/mcp.example.com", {}],
-  ["PUT", "/v1/own/secrets/MCP_TOKEN", { bogus: 1 }], ["DELETE", "/v1/own/secrets/MCP_TOKEN", {}], ["POST", "/v1/own", {}], ["GET", "/v1/people"],
-  ["GET", "/v1/own/setup?skills=by-harness"], ["PUT", "/v1/own/setup", { bogus: 1 }], ["PUT", "/v1/own/setup/bundle", { bogus: 1 }], ["GET", "/v1/people/alice%40example.com/setup?skills=by-harness"],
-  ["GET", "/"], ["GET", "/threads/new"], ["GET", "/projects/new"], ["GET", "/usage"], ["GET", "/pipeline"], ["GET", "/cluster"], ["GET", "/health"], ["GET", "/threads/closed"], ["GET", "/threads/quiet"],
-  ["GET", `/threads/${t0}`], ["GET", `/threads/${t0}/stream`], ["GET", `/v1/threads/${t0}/attach?cols=100&rows=30`], ["GET", "/nodes/nosuch"], ["GET", "/assets/nosuch.js"],
-];
+const paramValues: Readonly<Record<string, string>> = {
+  thread: t0,
+  project: "nosuch",
+  node: "nosuch",
+  item: "it-nosuch",
+  question: "q-nosuch",
+  port: "3000",
+  session: "s1",
+  kind: "claude",
+  host: "mcp.example.com",
+  name: "MCP_TOKEN",
+  person: "alice%40example.com",
+};
 
-/** One request from 127.0.0.2, which the API at 127.0.0.1 sees as another machine, or from its own address. */
-function send(port: number, method: string, path: string, body: unknown, headers: Record<string, string>, local: boolean): Promise<string> {
+const fillPath = (template: string): string =>
+  template.replace(/\{([^}]+)\}/g, (_, name: string) => paramValues[name] ?? "x");
+
+type Decision = "allow" | "deny:401" | "deny:403" | "deny:415" | "404" | "405";
+
+/** Derives the auth/routing decision from status class and refusal `code` alone — never from error prose. */
+function classify(status: number, code: string | null): Decision {
+  assert.ok(status < 500, `unexpected server error ${status}`);
+  if (status === 401) return "deny:401";
+  if (status === 403) return "deny:403";
+  if (status === 415) return "deny:415";
+  if (status === 405) return "405";
+  if (status === 404 && code === "no-route") return "404";
+  return "allow";
+}
+
+interface Probe {
+  label: string;
+  kind: "http" | "ws";
+  method: string;
+  path: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  local?: boolean;
+  /** Template path (e.g. /v1/threads/{thread}/messages) when derived from a registered route. */
+  template?: string;
+}
+
+/** Discovers every ApiRoute and upgrade RegExp exported from src/contract/*.ts. */
+async function discoverContractRoutes(): Promise<{ api: ApiRoute[]; upgrades: { name: string; pattern: RegExp }[] }> {
+  const files = readdirSync(contractDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
+  const api: ApiRoute[] = [];
+  const upgrades: { name: string; pattern: RegExp }[] = [];
+  for (const file of files) {
+    const mod = await import(new URL(`./${file}`, `${contractDir.href}/`).href) as Record<string, unknown>;
+    for (const [exp, val] of Object.entries(mod)) {
+      if (val instanceof RegExp && /Route$/.test(exp)) {
+        upgrades.push({ name: exp, pattern: val });
+      } else if (val !== null && typeof val === "object" && !Array.isArray(val) && /Routes$/.test(exp)) {
+        for (const entry of Object.values(val)) {
+          if (entry !== null && typeof entry === "object" && "method" in entry && "path" in entry) {
+            api.push(entry as ApiRoute);
+          }
+        }
+      }
+    }
+  }
+  api.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+  upgrades.sort((a, b) => a.name.localeCompare(b.name));
+  return { api, upgrades };
+}
+
+/** Every dashboard page route derived directly from dashboard/contract.ts `pageUrls`. */
+function dashboardProbes(): Probe[] {
+  const entries = Object.entries(pageUrls) as [keyof typeof pageUrls, (typeof pageUrls)[keyof typeof pageUrls]][];
+  const paths: string[] = entries.map(([name, spec]) => {
+    switch (name) {
+      case "thread": return pageUrls.thread.href(t0);
+      case "threadStream": return pageUrls.threadStream.href(t0);
+      case "node": return pageUrls.node.href("nosuch");
+      case "asset": return pageUrls.asset.href("nosuch.js");
+      default: return (spec.href as () => string)();
+    }
+  });
+  return paths.sort().map((path) => ({ label: `GET ${path}`, kind: "http", method: "GET", path, template: path }));
+}
+
+/** Instantiates featureRoutes() with a dummy kit to inspect the live [method, regex] route table. */
+function registeredFeatureRoutes(): readonly RouteEntry[] {
+  const stubKit = new Proxy({}, { get: () => () => {} }) as ApiKit;
+  return featureRoutes(
+    stubKit,
+    {
+      auth: { logins: {} as never, setups: {} as never },
+      services: { previewPorts: { first: 10200, last: 10299 }, health: () => null },
+      features: {
+        reviews: null, cleanup: null, doctor: null, images: null, usageBackfill: null, queue: null, pipeline: null, planning: null,
+        config: { pins: { release: {} as never, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
+      },
+    },
+    async () => { throw new Error("unused"); },
+  );
+}
+
+const upgradeProbeFor = (name: string): Probe => {
+  switch (name) {
+    case "attachRoute": return { label: "WS /v1/threads/{thread}/attach", kind: "ws", method: "WS", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, template: "/v1/threads/{thread}/attach" };
+    case "execRoute": return { label: "WS /v1/threads/{thread}/exec", kind: "ws", method: "WS", path: `/v1/threads/${t0}/exec?line=echo+hi`, template: "/v1/threads/{thread}/exec" };
+    case "seedRoute": return { label: "WS /v1/threads/{thread}/seed", kind: "ws", method: "WS", path: `/v1/threads/${t0}/seed?transcript=1`, template: "/v1/threads/{thread}/seed" };
+    default: throw new Error(`unmapped contract upgrade route ${name}; add a probe case in auth-matrix.test.ts`);
+  }
+};
+
+/** Builds the complete solo probe list from the route registries plus edge/security/wrong-method/cross-site variants. */
+async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]; contractUpgrades: { name: string; pattern: RegExp }[] }> {
+  const { api: contractApi, upgrades: contractUpgrades } = await discoverContractRoutes();
+
+  // 1. Every route declared in src/contract/*.ts.
+  const apiProbes: Probe[] = contractApi.map((r) => ({
+    label: `${r.method} ${r.path}`,
+    kind: "http",
+    method: r.method,
+    path: fillPath(r.path),
+    ...r.method === "GET" ? {} : { body: { bogus: 1 } },
+    template: r.path,
+  }));
+
+  // 2. Non-contract routes registered directly in server.ts.
+  const serverProbes: Probe[] = [
+    { label: "POST /v1/join", kind: "http", method: "POST", path: "/v1/join", body: { bogus: 1 }, template: "/v1/join" },
+    { label: "GET /v1/threads/{thread}/attach", kind: "http", method: "GET", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, template: "/v1/threads/{thread}/attach" },
+  ];
+
+  // 3. Dashboard page routes from dashboard/contract.ts.
+  const pages = dashboardProbes();
+
+  // 4. WebSocket upgrades from src/contract/*.ts (*Route RegExps).
+  const wsProbes = contractUpgrades.map(({ name }) => upgradeProbeFor(name));
+
+  // 5. Query variants, wrong methods, unknown/malformed paths, local bypass, DNS rebinding, CSRF and cross-site cases.
+  const variantProbes: Probe[] = [
+    // Query variants (?x=1)
+    { label: "GET /v1/health?x=1", kind: "http", method: "GET", path: "/v1/health?x=1" },
+    { label: "GET /v1/whoami?x=1", kind: "http", method: "GET", path: "/v1/whoami?x=1" },
+    { label: "POST /v1/join?x=1", kind: "http", method: "POST", path: "/v1/join?x=1", body: { bogus: 1 } },
+    { label: "GET /v1/deployer/release?x=1", kind: "http", method: "GET", path: "/v1/deployer/release?x=1" },
+    { label: "GET /v1/nosuch?x=1", kind: "http", method: "GET", path: "/v1/nosuch?x=1" },
+    // Wrong HTTP methods (405 for admitted callers, 403 for unadmitted)
+    { label: "POST /v1/health [wrong-method]", kind: "http", method: "POST", path: "/v1/health", body: {} },
+    { label: "POST /v1/whoami [wrong-method]", kind: "http", method: "POST", path: "/v1/whoami", body: {} },
+    { label: "GET /v1/join [wrong-method]", kind: "http", method: "GET", path: "/v1/join" },
+    { label: "POST /v1/deployer/release [wrong-method]", kind: "http", method: "POST", path: "/v1/deployer/release", body: {} },
+    { label: "GET /v1/deployer/report [wrong-method]", kind: "http", method: "GET", path: "/v1/deployer/report" },
+    { label: "DELETE /v1/release [wrong-method]", kind: "http", method: "DELETE", path: "/v1/release", body: {} },
+    { label: "PUT /v1/threads/{thread} [wrong-method]", kind: "http", method: "PUT", path: `/v1/threads/${t0}`, body: {} },
+    { label: "GET /v1/threads/{thread}/archive [wrong-method]", kind: "http", method: "GET", path: `/v1/threads/${t0}/archive` },
+    { label: "POST /v1/placement/{project} [wrong-method]", kind: "http", method: "POST", path: "/v1/placement/nosuch", body: {} },
+    { label: "POST /v1/logins/{kind} [wrong-method]", kind: "http", method: "POST", path: "/v1/logins/claude", body: {} },
+    { label: "GET /v1/logins/chatgpt/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/chatgpt/sign-in" },
+    { label: "GET /v1/logins/antigravity/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/antigravity/sign-in" },
+    { label: "GET /v1/logins/github/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/github/sign-in" },
+    { label: "POST /v1/own [wrong-method]", kind: "http", method: "POST", path: "/v1/own", body: {} },
+    // Unknown and malformed paths
+    { label: "GET /v1/nosuch", kind: "http", method: "GET", path: "/v1/nosuch" },
+    { label: "POST /v1/nosuch", kind: "http", method: "POST", path: "/v1/nosuch", body: {} },
+    { label: "GET /v1/deployer/nosuch", kind: "http", method: "GET", path: "/v1/deployer/nosuch" },
+    { label: "POST /v1/deployer/nosuch", kind: "http", method: "POST", path: "/v1/deployer/nosuch", body: {} },
+    { label: "GET /v1/%zz [bad-path]", kind: "http", method: "GET", path: "/v1/%zz" },
+    // Localhost /v1/health bypass and path-spoofing checks
+    { label: "GET /v1/health [local]", kind: "http", method: "GET", path: "/v1/health", local: true },
+    { label: "GET /v1/health?x=1 [local]", kind: "http", method: "GET", path: "/v1/health?x=1", local: true },
+    { label: "GET /v1/health [local, host=evil]", kind: "http", method: "GET", path: "/v1/health", headers: { host: "evil.example" }, local: true },
+    { label: "GET /v1/%68ealth [local, host=evil]", kind: "http", method: "GET", path: "/v1/%68ealth", headers: { host: "evil.example" }, local: true },
+    { label: "GET /v1/health#x [local, host=evil]", kind: "http", method: "GET", path: "/v1/health#x", headers: { host: "evil.example" }, local: true },
+    // DNS rebinding (foreign Host header)
+    { label: "GET /v1/projects [host=evil]", kind: "http", method: "GET", path: "/v1/projects", headers: { host: "evil.example" } },
+    { label: "GET /v1/whoami [host=evil]", kind: "http", method: "GET", path: "/v1/whoami", headers: { host: "evil.example" } },
+    // Cross-site browser guards (Sec-Fetch-Site / Origin) and CSRF non-JSON guard
+    { label: "GET /v1/threads [cross-site]", kind: "http", method: "GET", path: "/v1/threads", headers: { "sec-fetch-site": "cross-site" } },
+    { label: "GET /v1/projects [same-site]", kind: "http", method: "GET", path: "/v1/projects", headers: { "sec-fetch-site": "same-site" } },
+    { label: "POST /v1/threads [origin=evil]", kind: "http", method: "POST", path: "/v1/threads", body: { bogus: 1 }, headers: { origin: "http://evil.example" } },
+    { label: "GET / [cross-site, navigate]", kind: "http", method: "GET", path: "/", headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } },
+    { label: "GET / [cross-site, iframe]", kind: "http", method: "GET", path: "/", headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" } },
+    { label: "WS /v1/threads/{thread}/attach [origin=evil]", kind: "ws", method: "WS", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, headers: { origin: "http://evil.example" } },
+    { label: "POST /v1/threads [no-json]", kind: "http", method: "POST", path: "/v1/threads" },
+  ];
+
+  return { probes: [...apiProbes, ...serverProbes, ...pages, ...wsProbes, ...variantProbes], contractApi, contractUpgrades };
+}
+
+/** Sends one HTTP request from 127.0.0.2 (another machine) or 127.0.0.1 (local) and returns its status + refusal code. */
+function sendHttp(port: number, method: string, path: string, body: unknown, headers: Record<string, string>, local: boolean): Promise<{ status: number; code: string | null; json: unknown }> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const req = request({
@@ -84,10 +238,10 @@ function send(port: number, method: string, path: string, body: unknown, headers
       let text = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => { text += chunk; });
-      const json = res.headers["content-type"] === "application/json";
+      const isJson = res.headers["content-type"] === "application/json";
       res.on("end", () => {
-        const said = !json ? "" : res.statusCode! >= 400 ? ` ${(JSON.parse(text) as { error: string }).error}` : path.startsWith("/v1/whoami") ? ` ${text}` : "";
-        resolve(`${res.statusCode}${said}`);
+        const parsed = isJson && text !== "" ? JSON.parse(text) as { code?: string | null } : null;
+        resolve({ status: res.statusCode!, code: typeof parsed?.code === "string" ? parsed.code : null, json: parsed });
       });
     });
     req.on("error", reject);
@@ -95,62 +249,173 @@ function send(port: number, method: string, path: string, body: unknown, headers
   });
 }
 
-test("each caller gets the allow, deny or 404 auth-matrix.txt records for every route", async (t) => {
+async function runProbe(port: number, probe: Probe, authHeaders: Record<string, string>): Promise<Decision> {
+  const headers = { ...authHeaders, ...probe.headers };
+  if (probe.kind === "ws") {
+    const res = await attachTo(port, probe.path, headers);
+    assert.ok("status" in res, `${probe.label} should not open a socket without a running pylon`);
+    const code = typeof res.body?.code === "string" ? res.body.code : null;
+    return classify(res.status, code);
+  }
+  const { status, code } = await sendHttp(port, probe.method, probe.path, probe.body, headers, probe.local === true);
+  return classify(status, code);
+}
+
+function formatTable(header: string, cols: readonly string[], rows: readonly { label: string; cells: readonly Decision[] }[]): string[] {
+  const labelWidth = Math.max(header.length, ...rows.map((r) => r.label.length));
+  const colWidth = 8;
+  const line = (label: string, values: readonly string[]) =>
+    `${label.padEnd(labelWidth)} | ${values.map((v) => v.padEnd(colWidth)).join(" | ")}`.trimEnd();
+  return [
+    line(header, cols),
+    `${"-".repeat(labelWidth)}-+-${cols.map(() => "-".repeat(colWidth)).join("-+-")}`,
+    ...rows.map((r) => line(r.label, r.cells)),
+  ];
+}
+
+test("every route in featureRoutes, src/contract/, server.ts and ws-upgrades.ts is exercised by the auth matrix", async () => {
+  const { probes, contractApi, contractUpgrades } = await buildProbes();
+  const httpProbes = probes.filter((p) => p.kind === "http");
+  const wsProbes = probes.filter((p) => p.kind === "ws");
+
+  // 1. 100% of registered featureRoutes() entries must be matched by at least one exercised HTTP request.
+  const registered = registeredFeatureRoutes();
+  const unexercised = registered.filter(([method, regex]) =>
+    !httpProbes.some((p) => p.method === method && pathOf(p.path) !== null && regex.test(pathOf(p.path)!)));
+  assert.deepEqual(
+    unexercised.map(([method, regex]) => `${method} ${regex}`),
+    [],
+    "every registered feature route must be exercised by the auth matrix",
+  );
+
+  // 2. Every contract ApiRoute is backed by a registered route (featureRoutes or server.ts health/whoami).
+  const serverPatterns: readonly (readonly [string, RegExp])[] = [
+    ["GET", /^\/v1\/health$/],
+    ["GET", /^\/v1\/whoami$/],
+    ["POST", /^\/v1\/join$/],
+    ["GET", attachRoute],
+  ];
+  const allServerRoutes: readonly (readonly [string, RegExp])[] = [...registered.map(([m, r]) => [m, r] as const), ...serverPatterns];
+  const orphanContract = contractApi.filter((r) => {
+    const filled = pathOf(fillPath(r.path))!;
+    return !allServerRoutes.some(([m, regex]) => m === r.method && regex.test(filled));
+  });
+  assert.deepEqual(orphanContract, [], "every src/contract/ ApiRoute must match a registered server route");
+
+  // 3. Every upgrade route (attach, exec, seed) is exercised as a WebSocket upgrade.
+  const expectedUpgrades = [attachRoute, execRoute, seedRoute];
+  assert.equal(contractUpgrades.length, expectedUpgrades.length, "contract upgrade routes match ws-upgrades.ts");
+  for (const regex of expectedUpgrades) {
+    assert.ok(wsProbes.some((p) => regex.test(pathOf(p.path)!)), `WebSocket upgrade ${regex} must be exercised`);
+  }
+});
+
+test("each caller gets the allow, deny or 404 decision auth-matrix.txt records for every route", async (t) => {
+  const { probes } = await buildProbes();
   const s = await testApi(t, {
     deployment: { self: firebat, deployers: new Set([laptop, firebat]), keys: { [firebat]: tokenDigest("firebat-token"), [bench]: tokenDigest("bench-token") } },
   });
   s.registry.nodes.upsertNode({ name: "rj-bench" as NodeName, tailnetHost: "rj-bench.tail.ts.net", tailnetNodeId: bench });
-  const lines: string[] = [];
-  for (const { who, id, token } of callers) {
+
+  const soloRows: { label: string; cells: Decision[] }[] = probes.map((p) => ({ label: p.label, cells: [] }));
+  for (const { id, token } of callers) {
     s.callAs(id);
     const authorization: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
-    for (const [method, path, body] of requests) lines.push(`${who} ${method} ${path} -> ${await send(s.port, method, path, body, authorization, false)}`);
-    lines.push(`${who} GET /v1/health from its own machine -> ${await send(s.port, "GET", "/v1/health", undefined, authorization, true)}`);
-    lines.push(`${who} GET /v1/health?x=1 from its own machine -> ${await send(s.port, "GET", "/v1/health?x=1", undefined, authorization, true)}`);
-    for (const path of ["/v1/%68ealth", "/v1/health#x"]) lines.push(`${who} GET ${path} from its own machine under host evil.example -> ${await send(s.port, "GET", path, undefined, { ...authorization, host: "evil.example" }, true)}`);
-    lines.push(`${who} GET /v1/health from its own machine under host evil.example -> ${await send(s.port, "GET", "/v1/health", undefined, { ...authorization, host: "evil.example" }, true)}`);
-    lines.push(`${who} POST /v1/threads without JSON -> ${await send(s.port, "POST", "/v1/threads", undefined, authorization, false)}`);
-    lines.push(`${who} GET /v1/projects under host evil.example -> ${await send(s.port, "GET", "/v1/projects", undefined, { ...authorization, host: "evil.example" }, false)}`);
-    lines.push(`${who} GET /v1/whoami under host evil.example -> ${await send(s.port, "GET", "/v1/whoami", undefined, { ...authorization, host: "evil.example" }, false)}`);
-    const attach = await attachTo(s.port, `/v1/threads/${t0}/attach?cols=100&rows=30`, authorization);
-    assert.ok("status" in attach, `${who} opened no terminal`);
-    lines.push(`${who} attach -> ${attach.status} ${attach.body.error}`);
-    const seed = await attachTo(s.port, `/v1/threads/${t0}/seed?transcript=1`, authorization);
-    assert.ok("status" in seed, `${who} opened no seed`);
-    lines.push(`${who} seed -> ${seed.status} ${seed.body.error}`);
+    for (let i = 0; i < probes.length; i++) {
+      soloRows[i]!.cells.push(await runProbe(s.port, probes[i]!, authorization));
+    }
   }
-  lines.push(...await sharedLines(t));
-  const text = `${lines.join("\n")}\n`;
-  if (update) return void await writeFile(file, text);
-  assert.equal(text, await readFile(file, "utf8"));
+
+  const sharedRows = await sharedMatrix(t, probes);
+  const text = [
+    "# Auth decision matrix (derived from src/contract/, featureRoutes(), server.ts and ws-upgrades.ts).",
+    "# Decisions: allow | deny:401 | deny:403 | deny:415 | 404 | 405.",
+    "# Solo columns: depl=deployer, pers=person, ctrl=control-node, c-no=control-node-without-key, rep=reporter, r-bad=reporter-wrong-key, n-no=node-without-key, strg=stranger, unnm=unnamed.",
+    ...formatTable("SOLO ROUTE", callers.map((c) => c.col), soloRows),
+    "",
+    "# Shared install: engineer acting on admin's thread & admin acting on engineer's thread (plus project/own/people routes).",
+    ...formatTable("SHARED ROUTE", ["engineer", "admin"], sharedRows),
+    "",
+  ].join("\n");
+
+  if (update) return void await writeFile(matrixFile, text);
+  const expected = await readFile(matrixFile, "utf8");
+  if (text !== expected) {
+    const actualLines = text.split("\n");
+    const expectedLines = expected.split("\n");
+    const diffs = [];
+    for (let i = 0; i < Math.max(actualLines.length, expectedLines.length); i++) {
+      if (actualLines[i] !== expectedLines[i]) diffs.push(`line ${i + 1}:\n  expected: ${expectedLines[i] ?? "<missing>"}\n  actual:   ${actualLines[i] ?? "<missing>"}`);
+    }
+    assert.fail(`auth-matrix.txt decisions changed (${diffs.length} line(s)):\n${diffs.slice(0, 15).join("\n")}`);
+  }
+});
+
+test("GET /v1/whoami reports exact role flags for every caller kind", async (t) => {
+  const s = await testApi(t, {
+    deployment: { self: firebat, deployers: new Set([laptop, firebat]), keys: { [firebat]: tokenDigest("firebat-token"), [bench]: tokenDigest("bench-token") } },
+  });
+  s.registry.nodes.upsertNode({ name: "rj-bench" as NodeName, tailnetHost: "rj-bench.tail.ts.net", tailnetNodeId: bench });
+  const expected: Record<string, unknown> = {
+    deployer: { node: laptop, allowed: true, person: true, deployer: true, login: null },
+    person: { node: phone, allowed: true, person: true, deployer: false, login: null },
+    "control-node": { node: firebat, allowed: true, person: false, deployer: false, login: null },
+    "control-node-without-key": { node: firebat, allowed: true, person: false, deployer: false, login: null },
+    reporter: { node: bench, allowed: false, person: false, deployer: false, login: null },
+    "reporter-wrong-key": { node: bench, allowed: false, person: false, deployer: false, login: null },
+    "node-without-key": { node: bench, allowed: false, person: false, deployer: false, login: null },
+    stranger: { node: "nSTRANGER", allowed: false, person: false, deployer: false, login: null },
+  };
+  for (const { who, id, token } of callers) {
+    s.callAs(id);
+    const auth: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
+    const reply = await sendHttp(s.port, "GET", "/v1/whoami", undefined, auth, false);
+    if (id === null) {
+      assert.equal(reply.status, 403, "unnamed caller is refused on /v1/whoami");
+    } else {
+      assert.equal(reply.status, 200, `${who} reaches /v1/whoami`);
+      assert.deepEqual(reply.json, expected[who], `${who} whoami flags`);
+    }
+  }
 });
 
 /**
- * On a shared install, every request above that acts on a thread or changes a project, sent by an engineer to an
- * admin's thread and by the admin to the engineer's, which shows who the owner and admin policies admit, and each
- * person's own hosts and secrets and the list of people, sent by each. The admin's delete comes last, as it ends the thread.
+ * On a shared install, exercises every discovered mutating/owner thread route, WS upgrade, project mutation, and
+ * own/people route as an engineer against the admin's thread and as the admin against the engineer's thread.
  */
-async function sharedLines(t: Parameters<typeof testApi>[0]): Promise<string[]> {
+async function sharedMatrix(t: Parameters<typeof testApi>[0], soloProbes: readonly Probe[]): Promise<{ label: string; cells: Decision[] }[]> {
   let caller = callerOfAnswer(tailnet.alice);
   const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller });
   await seedApi(s, sharedProject);
   const owned = { alice: (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as string, bob: "" };
   caller = callerOfAnswer(tailnet.bob);
   owned.bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as string;
-  const acting = requests.filter(([method, path]) => (method !== "GET" && (path.startsWith(`/v1/threads/${t0}`) || path.startsWith("/v1/projects"))) || path.startsWith("/v1/own") || path.startsWith("/v1/people"));
-  const ordered = [...acting.filter(([method, path]) => !(method === "DELETE" && path === `/v1/threads/${t0}`)), ...acting.filter(([method, path]) => method === "DELETE" && path === `/v1/threads/${t0}`)];
-  const lines: string[] = [];
+
+  const isSharedTarget = (p: Probe) =>
+    p.template !== undefined && (
+      (p.kind === "ws")
+      || (p.template === "/v1/threads/{thread}/attach")
+      || (p.method !== "GET" && (p.template.startsWith("/v1/threads/{thread}") || p.template.startsWith("/v1/projects")))
+      || p.template.startsWith("/v1/own")
+      || p.template.startsWith("/v1/people")
+    );
+  const selected = soloProbes.filter(isSharedTarget);
+  // Put archive and delete last so mutating thread lifecycle does not disturb earlier probes on the same thread.
+  const tail = (p: Probe) => p.method === "DELETE" && p.template === "/v1/threads/{thread}" ? 2 : p.template === "/v1/threads/{thread}/archive" ? 1 : 0;
+  const ordered = [...selected].sort((a, b) => tail(a) - tail(b));
+
+  const rows: { label: string; cells: Decision[] }[] = ordered.map((p) => ({
+    label: p.label.replaceAll("{thread}", "{other}"),
+    cells: [],
+  }));
   for (const [who, other] of [["engineer", "alice"], ["admin", "bob"]] as const) {
     caller = callerOfAnswer(who === "engineer" ? tailnet.bob : tailnet.alice);
     const id = owned[other];
-    const shown = (path: string) => path.replace(id, `{${other}'s thread}`);
-    const attach = await attachTo(s.port, `/v1/threads/${id}/attach?cols=100&rows=30`);
-    assert.ok("status" in attach, `${who} opened a terminal on ${other}'s thread`);
-    lines.push(`shared ${who} attach to ${other}'s thread -> ${attach.status} ${shown(attach.body.error)}`);
-    for (const [method, path, body] of ordered) {
-      const sent = path.replace(t0, id);
-      lines.push(`shared ${who} ${method} ${shown(sent)} -> ${shown(await send(s.port, method, sent, body, {}, true))}`);
+    for (let i = 0; i < ordered.length; i++) {
+      const p = ordered[i]!;
+      const probe: Probe = { ...p, path: p.path.replace(t0, id), local: true };
+      rows[i]!.cells.push(await runProbe(s.port, probe, {}));
     }
   }
-  return lines;
+  return rows;
 }
