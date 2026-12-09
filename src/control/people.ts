@@ -9,7 +9,6 @@ import { operator, type Person } from "../foundation/ids.ts";
 import { personLoginPattern, personRoles, type PersonRole } from "../node-base/people-layout.ts";
 import type { TailnetIdentity } from "../node-base/tailscaled.ts";
 import { harnesses, type HarnessDefinitions } from "../protocol/harnesses.ts";
-import type { InstallPolicy } from "./install-policy.ts";
 import { Refusal } from "./refusal.ts";
 
 const role = z.enum(personRoles);
@@ -62,7 +61,7 @@ export const landingOff = () => new Refusal("forbidden", "Nexus never merges on 
  * The display labels of the worker agents `policy` lets run among `definitions`, and their English "or" list
  * ("Claude Code", "Claude Code or Codex", ...), so every shared-install refusal names the agents the definitions allow.
  */
-export function allowedAgents(policy: Pick<InstallPolicy, "workerAllowed">, definitions: HarnessDefinitions = harnesses): { labels: string[]; text: string } {
+export function allowedAgents(policy: { workerAllowed(definition: { shared: boolean }): boolean }, definitions: HarnessDefinitions = harnesses): { labels: string[]; text: string } {
   const labels = Object.values(definitions)
     .filter((definition) => definition.worker !== undefined && policy.workerAllowed(definition))
     .map((definition) => definition.label);
@@ -70,7 +69,7 @@ export function allowedAgents(policy: Pick<InstallPolicy, "workerAllowed">, defi
   return { labels, text };
 }
 
-const pylonAgentAdvice = (policy: Pick<InstallPolicy, "workerAllowed">, definitions: HarnessDefinitions = harnesses): string => {
+const pylonAgentAdvice = (policy: { workerAllowed(definition: { shared: boolean }): boolean }, definitions: HarnessDefinitions = harnesses): string => {
   const { labels, text } = allowedAgents(policy, definitions);
   return labels.length === 1
     ? `The one agent a thread can run there is ${text}, in its pylon on its owner's own login: name it with agent or claude, as nexus start --claude does`
@@ -82,7 +81,7 @@ const pylonAgentAdvice = (policy: Pick<InstallPolicy, "workerAllowed">, definiti
  * login, which a shared install keeps for failure judgments: a thread with no pylon agent, a planning thread, a
  * `message` brief, and a harness retry. `what` names the work, and `policy` and `definitions` name the agents it can run instead.
  */
-export const pylonAgentsOnly = (what: string, policy: Pick<InstallPolicy, "workerAllowed">, definitions: HarnessDefinitions = harnesses) =>
+export const pylonAgentsOnly = (what: string, policy: { workerAllowed(definition: { shared: boolean }): boolean }, definitions: HarnessDefinitions = harnesses) =>
   new Refusal("forbidden", `${what}. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. ${pylonAgentAdvice(policy, definitions)}`, "pylon-agents-only");
 
 /**
