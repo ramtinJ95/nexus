@@ -23,7 +23,7 @@ import type { InstallPolicy } from "./install-policy.ts";
 import { eventLogStore, type AppendEvent } from "./event-log.ts";
 import { pylonStore, type ListedPylon, type PortRange, type StoredPylon } from "./pylon-store.ts";
 import { sessionActivityStore } from "./session-activity-store.ts";
-import type { ArchiveFacts, ClaudeStop, Output, Placement, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
+import type { ArchiveFacts, WorkerStop, Output, Placement, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
 
 export type { AppendEvent } from "./event-log.ts";
 export type { ListedPylon, PortRange, StoredPylon } from "./pylon-store.ts";
@@ -325,7 +325,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const resumes = workerStore.workerResumes(ids);
     // Only a resume left to the person reads how the turn stopped, as each write that updates attention reads needs.
     const left = ids.filter((id) => resumes.get(id)?.state === "person");
-    const stops = left.length === 0 ? new Map<ThreadId, ClaudeStop>() : workerStops(left);
+    const stops = left.length === 0 ? new Map<ThreadId, WorkerStop>() : workerStops(left);
     const features = participants.flatMap((p) => p.needs === undefined ? [] : [p.needs(ids, loaded)]);
     return new Map(ids.map((thread) => {
       const resume = resumes.get(thread);

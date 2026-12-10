@@ -14,7 +14,7 @@ import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
-import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
+import type { WorkerResume, WorkerSent, WorkerStop, WorkerState } from "../contract/threads.ts";
 import { bootWorkerDriver, textSha256 } from "./worker-driver.ts";
 
 /**
@@ -40,10 +40,10 @@ export const workerMoves = {
   started: ["started"],
   stalled: ["started"],
   failed: ["started"],
-} as const satisfies Record<ClaudeWorkerState, readonly ClaudeWorkerState[]>;
+} as const satisfies Record<WorkerState, readonly WorkerState[]>;
 
-const canMove = (from: ClaudeWorkerState, to: ClaudeWorkerState) => (workerMoves[from] as readonly ClaudeWorkerState[]).includes(to);
-const startable = (Object.keys(workerMoves) as ClaudeWorkerState[]).filter((s) => canMove(s, "started"));
+const canMove = (from: WorkerState, to: WorkerState) => (workerMoves[from] as readonly WorkerState[]).includes(to);
+const startable = (Object.keys(workerMoves) as WorkerState[]).filter((s) => canMove(s, "started"));
 
 /** A move of the worker. Starting names the session its launch opens. A stall or failure says why, which its thread.failed event says too. */
 export type WorkerMove = { to: "pending" } | { to: "starting"; session: string } | { to: "started"; at?: number } | { to: "stalled" | "failed"; message: string };
@@ -67,7 +67,7 @@ export const clockSkewMs = 60_000;
  * turn goes on with. Null for a record that waits on nothing. A record an older release saved has no `from`, and its
  * death is when the wait began.
  */
-export function resumeHold(r: ClaudeResume): { from: number; until: number } | null {
+export function resumeHold(r: WorkerResume): { from: number; until: number } | null {
   if (r.state === "person") return null;
   const from = r.from ?? r.turn;
   switch (r.state) {
@@ -86,7 +86,7 @@ interface WorkerRead { session: string; from: TranscriptCursor; entries: readonl
  * probe answers, so a send whose answer was lost, which may have typed some of it, is not typed again. A thread keeps
  * every request ID until it is deleted, since a forgotten ID would be typed again on a resend however late it comes.
  */
-type WorkerMessage = { state: "sending" } | { state: "sent"; result: ClaudeSent };
+type WorkerMessage = { state: "sending" } | { state: "sent"; result: WorkerSent };
 /** Who typed a message into a worker: the person, a Nexus sender, or `unknown` for a send recorded before senders were. */
 type WorkerMessageSender = Sender | "person" | "unknown";
 
@@ -120,18 +120,18 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ThreadWorker {
     const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null, ...row.handoff === null ? {} : { handoff: JSON.parse(row.handoff as string) as WorkerHandoff } };
-    const state = row.state as ClaudeWorkerState;
+    const state = row.state as WorkerState;
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
   }
 
   /** An older release kept a thread the person ever wrote to as left alone for good, which now reads as no record. */
-  function resumeOf(resume: unknown): ClaudeResume | null {
-    const record = jsonOrNull<ClaudeResume | { state: "left-alone" }>((resume ?? null) as string | null);
+  function resumeOf(resume: unknown): WorkerResume | null {
+    const record = jsonOrNull<WorkerResume | { state: "left-alone" }>((resume ?? null) as string | null);
     return record?.state === "left-alone" ? null : record;
   }
-  const workerResume = (thread: ThreadId): ClaudeResume | null => resumeOf(sql("SELECT resume FROM workers WHERE thread = ?").get(thread)?.resume);
+  const workerResume = (thread: ThreadId): WorkerResume | null => resumeOf(sql("SELECT resume FROM workers WHERE thread = ?").get(thread)?.resume);
   /** The resume record of each of `threads` that has one, in one read. */
-  const workerResumes = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeResume> => new Map(sql("SELECT thread, resume FROM workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))")
+  const workerResumes = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, WorkerResume> => new Map(sql("SELECT thread, resume FROM workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))")
     .all(JSON.stringify(threads)).flatMap((r) => { const resume = resumeOf(r.resume); return resume === null ? [] : [[r.thread as ThreadId, resume] as const]; }));
 
   function workerTranscript(thread: ThreadId): WorkerTranscript | undefined {
@@ -155,8 +155,8 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
    * Infinity for a stopped one. A turn that started before its cut and never ended died with its session, which a pause
    * or a reboot ends without the hook that reports a session's end.
    */
-  function workerStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>, bootHarnesses: ReadonlyMap<ThreadId, HarnessDefinitions> = new Map()): Map<ThreadId, ClaudeStop> {
-    const stops = new Map<ThreadId, ClaudeStop>();
+  function workerStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>, bootHarnesses: ReadonlyMap<ThreadId, HarnessDefinitions> = new Map()): Map<ThreadId, WorkerStop> {
+    const stops = new Map<ThreadId, WorkerStop>();
     if (ids.length === 0) return stops;
     const workers = sql(`SELECT w.thread, w.harness, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM workers w LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
       WHERE w.thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
@@ -217,7 +217,7 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
     /** A worker with a `handoff` waits for its seed, and any other for its pylon. */
     addWorker(thread: ThreadId, prompt: string, harness: HarnessId, model: string | null, handoff?: WorkerHandoff) {
       sql("INSERT INTO workers (thread, prompt, state, model, harness, handoff) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(thread, prompt, (handoff === undefined ? "pending" : "seeding") satisfies ClaudeWorkerState, model, harness, handoff === undefined ? null : JSON.stringify(handoff));
+        .run(thread, prompt, (handoff === undefined ? "pending" : "seeding") satisfies WorkerState, model, harness, handoff === undefined ? null : JSON.stringify(handoff));
     },
     /**
      * The seed of a handoff's worker was applied in its pylon, which ends its wait. Its handoff keeps `seeded`, where the
@@ -282,7 +282,7 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
     moveWorker,
     workerResume,
     workerResumes,
-    saveWorkerResume(thread: ThreadId, resume: ClaudeResume | null) {
+    saveWorkerResume(thread: ThreadId, resume: WorkerResume | null) {
       transaction(() => {
         sql("UPDATE workers SET resume = ? WHERE thread = ?").run(resume === null ? null : JSON.stringify(resume), thread);
         on.updateAttention(thread);
@@ -354,7 +354,7 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
     },
     workerMessage(thread: ThreadId, requestId: string): WorkerMessage | undefined {
       const row = sql("SELECT state, result FROM worker_messages WHERE thread = ? AND request_id = ?").get(thread, requestId);
-      return row === undefined ? undefined : row.state === "sent" ? { state: "sent", result: json<ClaudeSent>(row.result) } : { state: "sending" };
+      return row === undefined ? undefined : row.state === "sent" ? { state: "sent", result: json<WorkerSent>(row.result) } : { state: "sending" };
     },
     /** Null forgets the message, as for a send that typed nothing. `typed` is who typed it and the hash of its text, kept from the first write. */
     setWorkerMessage(thread: ThreadId, requestId: string, message: WorkerMessage | null, typed?: { sender: Exclude<WorkerMessageSender, "unknown">; sha256: string }) {

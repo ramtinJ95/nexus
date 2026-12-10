@@ -14,7 +14,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
-import type { ClaudeSent } from "../contract/threads.ts";
+import type { WorkerSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { probeSupports } from "./placement.ts";
 import { bootWorkerDriver, resolveWorkerHarness, textSha256 } from "./worker-driver.ts";
@@ -40,7 +40,7 @@ export interface AutomatedMessage { id: string; text: string; sender: Sender }
 export type Inbox = (t: Thread, message: AutomatedMessage) => Promise<"delivered" | "later">;
 
 type WorkerTyped =
-  | { kind: "sent"; sent: ClaudeSent }
+  | { kind: "sent"; sent: WorkerSent }
   /** Nothing was typed and the request ID is forgotten, so a resend types it. */
   | { kind: "nothing"; outcome: "blocked" | "starting" | "moved"; terminal: string }
   /**
@@ -105,7 +105,7 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     registry.threads.setWorkerMessage(thread, requestId, null);
     return { kind: "nothing", outcome: result.outcome, terminal: result.terminal };
   }
-  const sent: ClaudeSent = { session, outcome: result.outcome, resumed: result.resumed };
+  const sent: WorkerSent = { session, outcome: result.outcome, resumed: result.resumed };
   registry.threads.setWorkerMessage(thread, requestId, { state: "sent", result: sent });
   return { kind: "sent", sent };
 }

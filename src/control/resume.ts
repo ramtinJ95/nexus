@@ -22,7 +22,7 @@ import { singleFlight } from "../util/single-flight.ts";
 import type { Inbox } from "./inbox.ts";
 import type { Registry } from "./registry.ts";
 import { resumeStartMs } from "./thread-worker.ts";
-import type { ClaudeResume, Thread } from "../contract/threads.ts";
+import type { WorkerResume, Thread } from "../contract/threads.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
 import { settled } from "./review-model.ts";
 import { threadRole } from "./work-model.ts";
@@ -71,7 +71,7 @@ export function deadTurnResumer(options: {
 
   async function judge(t: Thread) {
     const stored = registry.threads.workerResume(t.id);
-    const save = (next: ClaudeResume | null) => registry.threads.saveWorkerResume(t.id, next);
+    const save = (next: WorkerResume | null) => registry.threads.saveWorkerResume(t.id, next);
     const died = t.turnDied;
     if (!covered(t)) {
       // The death stands beside the review that waits on the person, so a builder that stopped mid-turn does not read as one that waits.
@@ -85,7 +85,7 @@ export function deadTurnResumer(options: {
     // The review moved on, so a death left to the person only for it is judged as one no record answers yet.
     const left = stored?.state === "person" && stored.review === true;
     const record = left ? null : stored;
-    const answered = (r: { turn: number; count: number; from?: number }): ClaudeResume => ({ state: "answered", turn: r.turn, count: r.count, from: r.from ?? clock(), at: clock() });
+    const answered = (r: { turn: number; count: number; from?: number }): WorkerResume => ({ state: "answered", turn: r.turn, count: r.count, from: r.from ?? clock(), at: clock() });
     if (record?.state === "sending") {
       // It may never have gone out, so it goes only to a thread that still waits on that death and that the person did not answer.
       if (await personWroteTo(t, record.turn)) return save(answered(record));
@@ -118,7 +118,7 @@ export function deadTurnResumer(options: {
       // The await above may have let a turn start or an archive in.
       const fresh = registry.threads.thread(t.id);
       if (fresh === undefined || !stillDead(fresh, record.turn)) return;
-      const sending: ClaudeResume = { state: "sending", turn: record.turn, count: record.count, from: record.from, since: clock() };
+      const sending: WorkerResume = { state: "sending", turn: record.turn, count: record.count, from: record.from, since: clock() };
       save(sending);
       return deliver(fresh, sending);
     }
@@ -134,7 +134,7 @@ export function deadTurnResumer(options: {
    * A send the inbox could not take yet stays saved, so the next pass sends it again under the same request ID, until
    * it has tried for as long as a resume may take to start a turn.
    */
-  async function deliver(t: Thread, { turn, count, from, since }: Extract<ClaudeResume, { state: "sending" }>) {
+  async function deliver(t: Thread, { turn, count, from, since }: Extract<WorkerResume, { state: "sending" }>) {
     const requestId = requestIds.resume(t.id, turn);
     if (await inbox(t, { id: requestId, text, sender: "resume" }) !== "delivered") {
       if (offline(t)) registry.threads.saveWorkerResume(t.id, { state: "sending", turn, count, from, since: clock() });

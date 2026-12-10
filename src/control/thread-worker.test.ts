@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { workerMoves, type WorkerMove } from "./thread-worker.ts";
-import type { ClaudeWorkerState } from "../contract/threads.ts";
+import type { WorkerState } from "../contract/threads.ts";
 import type { LiveHash, ThreadId } from "../foundation/ids.ts";
 import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit.ts";
 import { addThread, workerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
 
 /** The states of a launch. A handoff's worker waits in `seeding` before them, which api/thread-routes-handoff.test.ts covers. */
-type LaunchState = Exclude<ClaudeWorkerState, "seeding">;
+type LaunchState = Exclude<WorkerState, "seeding">;
 const states: LaunchState[] = ["pending", "starting", "started", "stalled", "failed"];
 
 /** Every state change the worker made before its states were a table, by what made it. */

@@ -660,7 +660,7 @@ thread, it is read every 2 seconds. The review loop reads a Claude builder or re
 waits on at each pass, for up to 5 seconds, before it looks for the answer.
 
 `worker_messages` records each send to a Claude worker by request ID: `sending` before
-the probe is asked, then `sent` with a `ClaudeSent` (`session`, `outcome` of `sent` or
+the probe is asked, then `sent` with a `WorkerSent` (`session`, `outcome` of `sent` or
 `queued`, `resumed`). A repeat of a `sent` ID answers the stored result. A send that
 typed nothing, because the pylon was not running, Claude waited at a dialog or was not
 ready yet, or its terminal stopped running the session (`moved`), removes its row, so the same ID can be sent again. A row left `sending`
