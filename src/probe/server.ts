@@ -197,9 +197,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
    * A link or unlink, with its route bookkeeping, runs in the read queue: the control plane writes its preview as soon
    * as the call answers, and a read from before the call, published after that, would undo the write until the next read.
    */
-  function linkPort(pylonId: PylonId, port: number): Promise<ServiceName> {
+  function linkPort(pylonId: PylonId, port: number, title?: string): Promise<ServiceName> {
     return betweenReads(async () => {
-      const service = await backend.guest(pylonId).linkPort(port);
+      const service = await backend.guest(pylonId).linkPort(port, title);
       pylons.relinked(pylonId, service);
       return service;
     });

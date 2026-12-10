@@ -47,6 +47,7 @@ export const instanceFiles = (dir: string) => ({
 	services: join(dir, "services.json"),
 	adHoc: join(dir, "adhoc.json"),
 	linked: join(dir, "linked.json"),
+	linkedTitles: join(dir, "linked-titles.json"),
 	/** Nexus's adapter writes it, and the fork removes it with its instance. */
 	checkpoint: join(dir, "nexus-checkpoint.json"),
 });

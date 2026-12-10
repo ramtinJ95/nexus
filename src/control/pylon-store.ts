@@ -26,6 +26,8 @@ export interface ListedPylon { node: NodeName; failed: string | null; job: JobSt
 
 /** The https ports a node's previews are published on, both ends included. */
 export interface PortRange { first: number; last: number }
+/** A service name alone (keeps any stored title/description), or with the observed title and description to store. */
+export type PreviewAllocation = string | { service: string; title: string | null; description: string | null };
 
 const noAttemptsSql = `'${JSON.stringify(noAttempts)}'`;
 
@@ -141,6 +143,8 @@ export function pylonStore(
         pylon: r.pylon as PylonId, service, httpsPort: r.https_port as number,
         ready: r.ready === 1 && (fact === undefined || (fact.state === "ready" && fact.unrouted === undefined)), failed: fact === undefined ? null : previewFailed(fact),
         url: `https://${r.tailnet_host as string}:${r.https_port as number}/`,
+        title: r.title as string | null,
+        description: r.description as string | null,
       };
     });
   }
@@ -338,20 +342,32 @@ export function pylonStore(
      * until releasePreviews, so its URL survives pauses and restarts, and asking again changes nothing. Throws when
      * the range is used up, after allocating the services before it. `observation` is as for previews.
      */
-    allocatePreviews(pylonId: PylonId, services: readonly string[], range: PortRange, observation?: NodeObservation | null) {
+    allocatePreviews(pylonId: PylonId, services: readonly PreviewAllocation[], range: PortRange, observation?: NodeObservation | null) {
       const on = pylon(pylonId)?.node;
       if (on === undefined) throw new Error(`no pylon ${pylonId} to allocate previews for`);
       const last = observation === undefined ? node(on)!.observation : observation;
       const routed = (last?.previewRoutes ?? []).map((r) => r.httpsPort);
-      const held = new Set(previews(pylonId, last).map((p) => p.service));
-      for (const service of services) {
-        if (held.has(service)) continue;
+      const held = new Map(previews(pylonId, last).map((p) => [p.service, p]));
+      for (const entry of services) {
+        const service = typeof entry === "string" ? entry : entry.service;
+        const described = typeof entry === "string" ? null : { title: entry.title, description: entry.description };
+        const existing = held.get(service);
+        if (existing !== undefined) {
+          if (described !== null && (existing.title !== described.title || existing.description !== described.description)) {
+            sql("UPDATE previews SET title = ?, description = ? WHERE pylon = ? AND service = ?").run(described.title, described.description, pylonId, service);
+            held.set(service, { ...existing, ...described });
+          }
+          continue;
+        }
         const taken = new Set([...routed, ...(sql("SELECT https_port FROM previews WHERE node = ?").all(on) as Row[]).map((r) => r.https_port as number)]);
         let port = range.first;
         while (port <= range.last && taken.has(port)) port++;
         if (port > range.last) throw new Refusal("unavailable", `no https port is free for the preview of ${service}: pylons on ${on} hold or ${on} serves every port from ${range.first} to ${range.last}`);
-        sql("INSERT INTO previews (pylon, node, service, https_port, ready) SELECT id, node, ?, ?, 0 FROM pylons WHERE id = ?").run(service, port, pylonId);
-        held.add(service);
+        const title = described?.title ?? null;
+        const description = described?.description ?? null;
+        sql("INSERT INTO previews (pylon, node, service, https_port, ready, title, description) SELECT id, node, ?, ?, 0, ?, ? FROM pylons WHERE id = ?")
+          .run(service, port, title, description, pylonId);
+        held.set(service, { pylon: pylonId, service, httpsPort: port, ready: false, failed: null, url: "", title, description });
       }
     },
     /** Frees a deleted pylon's ports for other pylons on its node. */

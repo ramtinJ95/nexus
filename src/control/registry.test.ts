@@ -607,7 +607,7 @@ test("a registry from before node-unique preview ports keeps its previews", (t) 
   db.close();
 
   const registry = testRegistry(t, path);
-  assert.deepEqual(registry.threads.previews(pylonId), [{ pylon: pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" }]);
+  assert.deepEqual(registry.threads.previews(pylonId), [{ pylon: pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null }]);
   registry.threads.allocatePreviews(addPylon(registry, "th-2"), ["web"], ports);
   assert.deepEqual(portsOf(registry, "pylon-th-2" as PylonId), ["web 10201"]);
 });

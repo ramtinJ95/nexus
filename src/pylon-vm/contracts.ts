@@ -1,8 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { maxServiceLogLines } from "../guest-contract.ts";
-import type { ServiceFact } from "../protocol/observations.ts";
-import { serviceDecl, serviceName } from "../services-file.ts";
+import { maxPreviewTitleLength, previewControlChars, type ServiceFact } from "../protocol/observations.ts";
+import { previewText, serviceDecl, serviceName } from "../services-file.ts";
 import { pollUntil } from "../util/poll-until.ts";
 import { kinds } from "./instance-layout.ts";
 
@@ -214,6 +214,7 @@ export const actionSchema = z.discriminatedUnion("action", [
 		action: z.literal("preview"),
 		...identity,
 		port: z.number().int().min(1).max(65535),
+		title: previewText.min(1).max(maxPreviewTitleLength).refine((s) => !previewControlChars.test(s), "must not contain control characters").optional(),
 	}),
 	z.strictObject({
 		action: z.literal("unpreview"),
@@ -320,6 +321,8 @@ const serviceFacts = z.array(z.strictObject({
 	declared: z.boolean(),
 	wantsPreview: z.boolean(),
 	unrouted: z.string().exactOptional(),
+	title: z.string().exactOptional(),
+	description: z.string().exactOptional(),
 })) satisfies z.ZodType<ServiceFact[]>;
 const ignored = z.unknown();
 /**

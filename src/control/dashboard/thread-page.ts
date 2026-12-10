@@ -199,9 +199,10 @@ function strip(d: ThreadDetail): Html {
   return html`<button type="button" class="mini" data-open="inspect" data-pane="pylon">${dot(tone)}${label} · ${d.pylon.node}</button>
 ${d.previews.map((p) => {
   const look = lookOf(d, p);
+  const label = p.title === null ? p.service : `${p.title} (${p.service})`;
   return look.linked
-    ? html`<a class="mini mini-${look.tone}" href="${p.url}" target="_blank" rel="noopener">${p.service}${look.label !== null && `, ${look.label}`} ↗</a>`
-    : html`<span class="mini mini-${look.tone}">${p.service}, ${look.label}</span>`;
+    ? html`<a class="mini mini-${look.tone}" href="${p.url}" target="_blank" rel="noopener">${label}${look.label !== null && `, ${look.label}`} ↗</a>`
+    : html`<span class="mini mini-${look.tone}">${label}, ${look.label}</span>`;
 })}
 <button type="button" class="mini" data-open="inspect" data-pane="changes">Changes</button>
 <button type="button" class="mini" data-open="inspect" data-pane="pylon">${outputs} ${outputs === 1 ? "output" : "outputs"}</button>`;
@@ -243,9 +244,11 @@ function inspectorPanes(c: ThreadContext, d: ServerDetail, node: NodeRecord, usa
 <section aria-labelledby="previews-h"><h2 id="previews-h">Previews ${count(d.previews.length)}</h2>
 ${d.previews.length === 0 ? html`<p class="empty">No previews.</p>` : html`<ul class="list">${d.previews.map((p) => {
   const look = lookOf(d, p);
+  const label = p.title ?? p.service;
   return html`<li class="pv pv-${look.tone}">
-<div class="pv-top">${dot(look.tone)}<span class="pv-name">${p.service}</span>${look.label !== null && html`<span class="pv-note">${look.label}</span>`}${look.linked && html`<a class="btn btn-xs" href="${p.url}" target="_blank" rel="noopener" aria-label="Open ${p.service}">Open ↗</a>`}${open && linkedPort(p.service) !== null && html`<button type="button" class="btn btn-xs btn-ghost"${act("unpublish")} data-thread="${t.id}" data-port="${linkedPort(p.service)}" aria-label="Unpublish ${p.service}">Unpublish</button>`}</div>
+<div class="pv-top">${dot(look.tone)}<span class="pv-name">${label}</span>${p.title !== null && html`<span class="pv-note pv-svc">${p.service}</span>`}${look.label !== null && html`<span class="pv-note">${look.label}</span>`}${look.linked && html`<a class="btn btn-xs" href="${p.url}" target="_blank" rel="noopener" aria-label="Open ${label}">Open ↗</a>`}${open && linkedPort(p.service) !== null && html`<button type="button" class="btn btn-xs btn-ghost"${act("unpublish")} data-thread="${t.id}" data-port="${linkedPort(p.service)}" aria-label="Unpublish ${label}">Unpublish</button>`}</div>
 <div class="pv-url" title="${p.url}">${host(p.url)}</div>
+${p.description !== null && html`<div class="pv-desc">${p.description}</div>`}
 ${look.hint !== null && html`<div class="pv-hint">${look.hint}</div>`}
 </li>`;
 })}</ul>`}

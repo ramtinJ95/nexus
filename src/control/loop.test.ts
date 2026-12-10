@@ -2309,7 +2309,7 @@ test("a service that wants a preview gets a port, and the next spawn publishes i
   fake.setServices(thread.pylonId, [web, worker]);
   await until("the preview is ready", () => registry.threads.previews(thread.pylonId).some((p) => p.ready));
 
-  assert.deepEqual(registry.threads.previews(thread.pylonId), [{ pylon: thread.pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" }]);
+  assert.deepEqual(registry.threads.previews(thread.pylonId), [{ pylon: thread.pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null }]);
   const live = fake.lives.get(thread.pylonId);
   assert.deepEqual(live?.previews, [{ service: "web", httpsPort: 10200 }]);
   assert.deepEqual(previewsIn(live), [{ service: "web", url: "https://rj-firebat.tail.ts.net:10200/" }]);
@@ -2364,13 +2364,50 @@ test("preview ports are unique on a node and keep their port across pause, a con
 
   const after = openRegistry(path);
   run(t, after, fake.probe, { ingest: realIngest });
-  assert.deepEqual(after.threads.previews(a.pylonId), [{ pylon: a.pylonId, service: "web", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" }]);
+  assert.deepEqual(after.threads.previews(a.pylonId), [{ pylon: a.pylonId, service: "web", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null }]);
   after.threads.setThreadStatus(a.id, "active");
   after.threads.recordActivity(a.id, { human: Date.now() });
   await until("a's preview is ready again", () => after.threads.previews(a.pylonId)[0]?.ready === true);
   const wake = fake.submitted.at(-1)!;
   assert.ok(wake.kind === "spawn" && wake.boot.source.kind === "resume", "the wake resumes a from its checkpoint");
   assert.deepEqual(wake.live.previews, [{ service: "web", httpsPort: 10200 }], "the wake publishes the same port, though a reports no services yet");
+});
+
+test("a preview stores its observed title and description across a pause, and updates or clears them on later observations", async (t) => {
+  const { registry, thread, fake } = opened({ autoFinish: true });
+  run(t, registry, fake.probe, { ingest: realIngest });
+  await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
+
+  // Old probe (no title/description): Preview carries title: null, description: null.
+  fake.setServices(thread.pylonId, [web]);
+  await until("the untitled preview is ready", () => registry.threads.previews(thread.pylonId)[0]?.ready === true);
+  assert.deepEqual(
+    registry.threads.previews(thread.pylonId).map(({ title, description }) => ({ title, description })),
+    [{ title: null, description: null }],
+  );
+
+  // Titled service observation updates the stored row.
+  fake.setServices(thread.pylonId, [{ ...web, title: "Web App", description: "Main UI" }]);
+  await until("the preview learns its title", () => registry.threads.previews(thread.pylonId)[0]?.title === "Web App");
+  assert.equal(registry.threads.previews(thread.pylonId)[0]?.description, "Main UI");
+
+  // Pausing the pylon removes running service facts, yet the preview keeps its title and description.
+  registry.threads.setThreadStatus(thread.id, "archived");
+  await until("the pylon pauses", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
+  await until("the preview is no longer ready", () => registry.threads.previews(thread.pylonId)[0]?.ready === false);
+  assert.deepEqual(
+    registry.threads.previews(thread.pylonId).map(({ title, description }) => ({ title, description })),
+    [{ title: "Web App", description: "Main UI" }],
+    "a paused pylon's preview keeps its title and description while its facts are gone",
+  );
+
+  // Waking and observing the service without a title clears it.
+  registry.threads.setThreadStatus(thread.id, "active");
+  registry.threads.recordActivity(thread.id, { human: Date.now() });
+  await until("the pylon runs again", () => fake.pylons.get(thread.pylonId)?.phase === "running");
+  fake.setServices(thread.pylonId, [web]);
+  await until("the title is cleared", () => registry.threads.previews(thread.pylonId)[0]?.title === null);
+  assert.equal(registry.threads.previews(thread.pylonId)[0]?.description, null);
 });
 
 test("a deleted thread's ports go back only once its node no longer has the pylon", async (t) => {

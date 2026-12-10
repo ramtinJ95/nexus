@@ -11,8 +11,10 @@ import { pylonWaitMs, queryOf, route, type FileBytes, type QueryCodec } from "./
  * may publish it. A service the read does not list, such as a port linked since, is ready once published. `service` is
  * a declared or ad hoc service, or `port-<port>` for a linked port. `httpsPort` is the https port on the pylon's node,
  * fixed for the thread's life, and `url` is `https://<node's MagicDNS name>:<httpsPort>/`, which a client uses as it is.
+ * `title` and `description` come from the service's declaration or a linked port's `--title`, kept across pauses, and
+ * null when none was set.
  */
-export interface Preview { pylon: PylonId; service: string; httpsPort: number; ready: boolean; failed: string | null; url: string }
+export interface Preview { pylon: PylonId; service: string; httpsPort: number; ready: boolean; failed: string | null; url: string; title: string | null; description: string | null }
 
 /**
  * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This

@@ -700,7 +700,7 @@ test("service facts come from the controller's supervisor, a list starts nothing
   const { actions } = await fakeController(dir, "pylon-svc", (action) => {
     if (action.action === "services" || action.action === "service-start") return [web];
     if (action.action === "logs") return { exitCode: 0, output: "listening on 8000\n", truncated: false };
-    if (action.action === "preview") return { service: "port-6006" };
+    if (action.action === "preview") return { service: `port-${action.port}` };
     return assert.fail(`unexpected ${action.action}`);
   });
   const guest = backend.guest("pylon-svc" as PylonId);
@@ -708,6 +708,7 @@ test("service facts come from the controller's supervisor, a list starts nothing
   assert.deepEqual(await guest.services("list"), { services: [web] });
   assert.deepEqual(await guest.services("logs", "web", 50), { services: [web], logs: "listening on 8000\n" });
   assert.equal(await guest.linkPort(6006), "port-6006");
+  assert.equal(await guest.linkPort(6007, "Storybook"), "port-6007");
   assert.deepEqual(await guest.startService("web", { command: "npm run dev", port: 8000, preview: true }), [web]);
   assert.deepEqual(actions.map(({ name: _, ...a }) => a), [
     { action: "services", op: "ensure" },
@@ -715,8 +716,43 @@ test("service facts come from the controller's supervisor, a list starts nothing
     { action: "logs", service: "web", lines: 50 },
     { action: "services", op: "status", service: "web" },
     { action: "preview", port: 6006 },
+    { action: "preview", port: 6007, title: "Storybook" },
     { action: "service-start", service: "web", command: "npm run dev", cwd: ".", port: 8000, env: {}, preview: true, previews: [], timeoutMs: 30000 },
   ]);
+});
+
+test("pylonGuest falls back to untitled preview against a previous-release controller, and does not swallow other errors", async () => {
+  const prevPreviewSchema = z.strictObject({
+    action: z.literal("preview"),
+    name: z.string(),
+    port: z.number().int().min(1).max(65535),
+  });
+  const seen: Record<string, unknown>[] = [];
+  const run: Sandbox = (async (action: Record<string, unknown>) => {
+    seen.push(action);
+    if (action.action !== "preview") return assert.fail(`unexpected action ${String(action.action)}`);
+    const parsed = prevPreviewSchema.safeParse(action);
+    if (!parsed.success) throw new Error(`action: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
+    if (parsed.data.port === 22) throw new Error("Port 22 is Nexus's own, so it cannot be previewed");
+    return { service: `port-${parsed.data.port}` };
+  }) as Sandbox;
+
+  const guest = pylonGuest("pylon-old-preview" as PylonId, scratch, run, new Map(), new Map());
+  assert.equal(await guest.linkPort(6006, "Storybook"), "port-6006");
+  assert.deepEqual(seen.map(({ name: _, ...a }) => a), [
+    { action: "preview", port: 6006, title: "Storybook" },
+    { action: "preview", port: 6006 },
+  ]);
+  // A subsequent titled link on the same guest skips `title` directly.
+  assert.equal(await guest.linkPort(6007, "Docs"), "port-6007");
+  assert.deepEqual(seen.at(-1), { action: "preview", name: "pylon-old-preview", port: 6007 });
+
+  // Errors other than the strict schema's refusal of `title` are not swallowed.
+  const otherErrGuest = pylonGuest("pylon-other-err" as PylonId, scratch, (async (action: Record<string, unknown>) => {
+    if (action.action === "preview") throw new Error("Port 22 is Nexus's own, so it cannot be previewed");
+    return assert.fail("unexpected");
+  }) as Sandbox, new Map(), new Map());
+  await assert.rejects(otherErrGuest.linkPort(22, "SSH"), /Port 22 is Nexus's own/);
 });
 
 test("pylonGuest falls back to legacy quoted exec and timeout handling against a previous-release controller", async () => {
