@@ -798,11 +798,19 @@ test("parseProbeEvent cuts overly long service preview titles and descriptions i
   const pylonEv = parseProbeEvent(JSON.stringify({
     type: "pylon",
     pylon: runningPylon(pylonId as PylonId, {
-      services: [{ name: "web", state: "ready", port: 3000, declared: true, wantsPreview: true, title: longTitle, description: "" }],
+      services: [
+        { name: "web", state: "ready", port: 3000, declared: true, wantsPreview: true, title: longTitle, description: "" },
+        { name: "esc", state: "ready", port: 3002, declared: true, wantsPreview: true, title: "\x1b]52;c;YQ==\x07Web\r\n", description: "Line 1\n\x9b31mLine 2\x7f" },
+        { name: "ctrl", state: "ready", port: 3003, declared: true, wantsPreview: true, title: "\x1b\r\n\x9b", description: "\x00\x07" },
+      ],
     }),
   }));
   assert.equal(pylonEv.type, "pylon");
   assert.equal(pylonEv.pylon.phase, "running");
   assert.equal(pylonEv.pylon.services![0]!.title, "T".repeat(maxPreviewTitleLength));
   assert.equal("description" in pylonEv.pylon.services![0]!, false);
+  assert.equal(pylonEv.pylon.services![1]!.title, "]52;c;YQ==Web");
+  assert.equal(pylonEv.pylon.services![1]!.description, "Line 131mLine 2");
+  assert.equal("title" in pylonEv.pylon.services![2]!, false, "control-only title becomes absent");
+  assert.equal("description" in pylonEv.pylon.services![2]!, false, "control-only description becomes absent");
 });

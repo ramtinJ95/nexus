@@ -19,7 +19,7 @@ import type { PreviewAssignment } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
 import { efforts } from "../protocol/roles.ts";
 import type { PylonId } from "../foundation/ids.ts";
-import { maxPreviewDescriptionLength, maxPreviewTitleLength, pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
+import { maxPreviewDescriptionLength, maxPreviewTitleLength, previewControlChars, pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
 import { parseJson } from "../foundation/parse.ts";
 import { callTimeoutMs, maxServiceLogLines, servicesActions } from "../guest-contract.ts";
 import { type PylonInfo, pylonInfoFile, type sessionKinds } from "../../images/pylon/nexus-contract.ts";
@@ -97,13 +97,24 @@ class Invalid extends Error {}
 /** A request the pylon turns down for a reason the agent can act on, such as a port a service's preview owns. */
 class Refused extends Error {}
 
+const noControlChars = "must not contain control characters";
 const boundedServiceDecl = serviceDecl.superRefine((decl, ctx) => {
   if (typeof decl.preview !== "object") return;
-  if (decl.preview.title !== undefined && decl.preview.title.length > maxPreviewTitleLength) {
-    ctx.addIssue({ code: "custom", path: ["preview", "title"], message: `must be at most ${maxPreviewTitleLength} characters` });
+  if (decl.preview.title !== undefined) {
+    if (decl.preview.title.length > maxPreviewTitleLength) {
+      ctx.addIssue({ code: "custom", path: ["preview", "title"], message: `must be at most ${maxPreviewTitleLength} characters` });
+    }
+    if (previewControlChars.test(decl.preview.title)) {
+      ctx.addIssue({ code: "custom", path: ["preview", "title"], message: noControlChars });
+    }
   }
-  if (decl.preview.description !== undefined && decl.preview.description.length > maxPreviewDescriptionLength) {
-    ctx.addIssue({ code: "custom", path: ["preview", "description"], message: `must be at most ${maxPreviewDescriptionLength} characters` });
+  if (decl.preview.description !== undefined) {
+    if (decl.preview.description.length > maxPreviewDescriptionLength) {
+      ctx.addIssue({ code: "custom", path: ["preview", "description"], message: `must be at most ${maxPreviewDescriptionLength} characters` });
+    }
+    if (previewControlChars.test(decl.preview.description)) {
+      ctx.addIssue({ code: "custom", path: ["preview", "description"], message: noControlChars });
+    }
   }
 });
 
@@ -113,7 +124,11 @@ const requestSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("services"), action: z.enum(servicesActions), name: serviceName.optional() }),
   z.strictObject({ op: z.literal("service-logs"), name: serviceName, lines: z.int().min(1).max(maxServiceLogLines) }),
   z.strictObject({ op: z.literal("service-start"), name: serviceName, decl: boundedServiceDecl }),
-  z.strictObject({ op: z.literal("preview"), port: z.int().min(1).max(65535), title: previewText.min(1).max(maxPreviewTitleLength, `must be at most ${maxPreviewTitleLength} characters`).optional() }),
+  z.strictObject({
+    op: z.literal("preview"),
+    port: z.int().min(1).max(65535),
+    title: previewText.min(1).max(maxPreviewTitleLength, `must be at most ${maxPreviewTitleLength} characters`).refine((s) => !previewControlChars.test(s), noControlChars).optional(),
+  }),
   z.strictObject({ op: z.literal("unpreview"), port: z.int().min(1).max(65535) }),
   z.strictObject({
     op: z.literal("output-add"),

@@ -153,11 +153,15 @@ export interface RunningFacts {
 export interface GuestNotAnswering { since: string; timeouts: number }
 
 /**
- * Maximum lengths of a preview's title and description. The pylon API refuses anything longer, and the control plane
- * cuts longer text read from an observation so a verbose services file never costs a pylon its observation.
+ * Maximum lengths of a preview's title and description. The pylon API refuses anything longer (or containing C0/C1
+ * control characters), and the control plane strips control characters and cuts longer text read from an observation so
+ * a verbose services file never costs a pylon its observation.
  */
 export const maxPreviewTitleLength = 80;
 export const maxPreviewDescriptionLength = 240;
+/** C0, DEL and C1 control characters, refused in preview text on input and stripped from observations. */
+export const previewControlChars = /[\u0000-\u001f\u007f-\u009f]/;
+const stripPreviewControls = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 
 /**
  * `unrouted` says why a preview's port has no route into the pylon while it has none, such as a pylon VM relay port
@@ -314,10 +318,15 @@ export function parseProbeEvent(frame: string): ProbeEvent {
 function normalizePylon(p: PylonObservation): PylonObservation {
   if (p.phase === "broken" && !reportedCauses.includes(p.cause)) return { ...p, cause: "unknown" };
   if (p.phase !== "running" || !Array.isArray(p.services)) return p;
+  const clean = (value: unknown, max: number): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const cleaned = stripPreviewControls(value).slice(0, max);
+    return cleaned.length > 0 ? cleaned : undefined;
+  };
   let changed = false;
   const services = p.services.map((s) => {
-    const title = typeof s.title === "string" && s.title.length > 0 ? s.title.slice(0, maxPreviewTitleLength) : undefined;
-    const description = typeof s.description === "string" && s.description.length > 0 ? s.description.slice(0, maxPreviewDescriptionLength) : undefined;
+    const title = clean(s.title, maxPreviewTitleLength);
+    const description = clean(s.description, maxPreviewDescriptionLength);
     if (title === s.title && description === s.description && !("title" in s && title === undefined) && !("description" in s && description === undefined)) return s;
     changed = true;
     const { title: _t, description: _d, ...rest } = s;

@@ -62,7 +62,12 @@ const tokensText = (u: UsageTotals) => u.calls === 0 ? "none counted"
   : `${tokenCount(u.total)} (${tokenColumns.filter((col) => col.field !== "total").map((col) => `${col.short} ${tokenCount(u[col.field])}`).join(", ")})`;
 
 const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
-const previewName = (v: Pick<Preview, "service" | "title">) => v.title == null ? v.service : `${v.title} (${v.service})`;
+/** Strips C0, DEL and C1 control characters before printing agent- or repo-supplied preview text to a terminal. */
+const safePreviewText = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+const previewName = (v: Pick<Preview, "service" | "title">) => {
+  const title = v.title == null ? "" : safePreviewText(v.title);
+  return title.length === 0 ? v.service : `${title} (${v.service})`;
+};
 
 export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, worker, resume, noChange, attention, questions, judgments, planning, said, usage }: ShownThread): string {
   const observed = p.observedAt === null ? "" : `, observed ${when(Date.parse(p.observedAt))}`;
@@ -99,10 +104,13 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     // A session in no terminal is closed by its ID.
     ...sessions.map((s) => `session: ${s.harness}${s.title === null ? "" : ` ${JSON.stringify(s.title)}`} ${s.terminal === null ? `as ${s.id}` : `in terminal ${s.terminal}`}, ${s.state === "paused" ? said.paused
       : s.state === "failed" ? `failed: ${s.message}` : s.status}`),
-    ...previews.flatMap((v) => [
-      `preview: ${previewName(v)} at ${v.url}${v.failed !== null ? `, not ready: ${v.failed}` : v.ready ? "" : ", not ready"}`,
-      ...v.description == null ? [] : [`  ${v.description.replaceAll("\n", "\n  ")}`],
-    ]),
+    ...previews.flatMap((v) => {
+      const description = v.description == null ? "" : safePreviewText(v.description);
+      return [
+        `preview: ${previewName(v)} at ${v.url}${v.failed !== null ? `, not ready: ${v.failed}` : v.ready ? "" : ", not ready"}`,
+        ...description.length === 0 ? [] : [`  ${description}`],
+      ];
+    }),
     ...(ports ?? []).map((l) => `port: ${l.port}${l.service === null ? "" : `, service ${l.preview?.title == null ? l.service : previewName(l.preview)}`}${l.preview === null ? "" : `, previewed at ${l.preview.url}`}`),
     said.prWatch,
     ...prWatch.enabled && prWatch.error ? [prWatch.error] : [],

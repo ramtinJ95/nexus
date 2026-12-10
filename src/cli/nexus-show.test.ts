@@ -245,6 +245,17 @@ test("show and ports display a preview's title with its service in brackets, its
     (await s.nexus(["ports", thread.id])).stdout,
     `Port  Service        Preview\n8003  Web App (web)  https://rj-firebat.tail.ts.net:10200/\n8080  api            https://rj-firebat.tail.ts.net:10201/\n`,
   );
+
+  // Control characters stored in preview text are stripped before reaching the terminal.
+  s.registry.threads.allocatePreviews(thread.pylonId, [
+    { service: "web", title: "\x1b]52;c;YQ==\x07Web\r\n", description: "Desc\x9b31m\nspoof" },
+  ], { first: 10200, last: 10299 });
+  const safeShow = (await s.nexus(["show", thread.id])).stdout;
+  assert.doesNotMatch(safeShow, /[\u001b\u0007\u000d\u009b]/);
+  assert.match(safeShow, /^preview: \]52;c;YQ==Web \(web\) at https:\/\/rj-firebat\.tail\.ts\.net:10200\/\n  Desc31mspoof$/m);
+  const safePorts = (await s.nexus(["ports", thread.id])).stdout;
+  assert.doesNotMatch(safePorts, /[\u001b\u0007\u000d\u009b]/);
+  assert.equal(safePorts.trim().split("\n").length, 3, "ports table stays one row per port");
 });
 
 test("files, changes and diff read the pylon's checkout, and wait for a paused pylon to run", async (t) => {

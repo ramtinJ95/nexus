@@ -135,6 +135,20 @@ test("preview and service-start refuse titles and descriptions past their length
   const startLongDesc = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: "Web", description: "d".repeat(maxPreviewDescriptionLength + 1) } } });
   assert.equal(startLongDesc.status, 400);
   assert.match(String(startLongDesc.reply), new RegExp(`at most ${maxPreviewDescriptionLength} characters`));
+
+  for (const bad of ["bad\x1b]52;c;YQ==\x07", "line1\nline2", "cr\rhere", "c1\x9b31m", "del\x7f"]) {
+    const prevCtrl = await t.call({ op: "preview", port: 6006, title: bad });
+    assert.equal(prevCtrl.status, 400, JSON.stringify(bad));
+    assert.match(String(prevCtrl.reply), /must not contain control characters/);
+
+    const startCtrlTitle = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: bad } } });
+    assert.equal(startCtrlTitle.status, 400, JSON.stringify(bad));
+    assert.match(String(startCtrlTitle.reply), /must not contain control characters/);
+
+    const startCtrlDesc = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: "Web", description: bad } } });
+    assert.equal(startCtrlDesc.status, 400, JSON.stringify(bad));
+    assert.match(String(startCtrlDesc.reply), /must not contain control characters/);
+  }
 });
 
 test("preview answers with no URL when nothing is published within the wait", async () => {
