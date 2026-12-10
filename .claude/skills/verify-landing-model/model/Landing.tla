@@ -6,7 +6,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  Reviews,        \* reviews that were asked to land, each of one pull request of Nexus's own repository
+  Reviews,        \* reviews that were asked to land, each of one pull request of the repository the install releases from
   OffBranch,      \* the reviews whose pull request's base is not the branch the deployer releases from
   BaseChecked,    \* TRUE when `deploys` in src/control/landing.ts also requires the release branch as the base
   MaxHead,        \* how many heads a pull request can have
@@ -239,6 +239,10 @@ HeldNewHead(r) ==
   /\ round' = [round EXCEPT ![r] = prHead[r]]
   /\ UNCHANGED <<auth, waiting, requested, previous, merged, prVars, relVars, unitVars, deploysLeft>>
 
+\* review-merge.ts `stepWaitingPr`: a review held before its merge ends as merged, and deploys nothing, once its pull
+\* request merges outside it, unless the hold is over that very merge. Both stay "person" here: once the pull request
+\* is no longer open, neither `HeldNewHead` nor `PersonLand` is a step out, so no action stands for the end.
+
 (* ------------------- people, GitHub and the fleet ------------------- *)
 
 \* The builder, or GitHub after an update of the branch, pushes a head.
@@ -261,6 +265,7 @@ PersonLand(r) ==
   /\ UNCHANGED <<auth, waiting, round, requested, previous, merged, prVars, relVars, unitVars, deploysLeft>>
 
 \* api/release-routes.ts, the deploy route: the person's `nexus deploy`, which only a drain refuses.
+\* `main` and `latest` name the tip and the newest release tag of the release branch, so each is a commit of it, as C0 and X are.
 PersonDeploy(c) ==
   /\ deploysLeft > 0
   /\ deploysLeft' = deploysLeft - 1
@@ -275,7 +280,7 @@ InstallOk ==
   /\ UNCHANGED <<reviewVars, prVars, desired, desiredBy, deploysLeft>>
 
 \* The install fails before the link switch, or after it with a rollback on the node, so the fleet runs what it ran.
-\* install.ts `checkoutMerged` refuses a commit that is not on the release branch, so such a release always ends here.
+\* install.ts `checkoutMerged` refuses a commit that is not on the release branch of deployer.json's `releaseRepository`, so such a release always ends here.
 InstallFails ==
   /\ desired # None /\ result = "none" /\ ~(running = desired /\ healthy)
   /\ result' = "failed"
