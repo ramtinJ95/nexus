@@ -119,7 +119,7 @@ test("a GET over TLS whose handshake the control plane drops tries again, as one
 
 test("preview --wait on a terminal says the preview it published before its first poll answers", async () => {
   const { written, stderr } = terminal();
-  const published: Preview = { pylon: "pylon-th-1", service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" } as Preview;
+  const published: Preview = { pylon: "pylon-th-1", service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null } as Preview;
   let answer!: (detail: unknown) => void;
   const api: Api = async (method) => method === "POST" ? published : new Promise((resolve) => { answer = resolve; });
   const waiting = commands.preview!.run(api, ["th-1", "3000"], { wait: true }, null as never, { connect: null as never, versions: null as never, anyVersion: [], io: { ...process, stderr } });

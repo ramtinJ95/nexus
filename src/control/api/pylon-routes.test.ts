@@ -111,7 +111,7 @@ test("thread detail lists the pylon's listening ports with the service and previ
   s.registry.threads.allocatePreviews(s.thread.pylonId, ["web"], { first: 10200, last: 10299 });
   assert.deepEqual(await ports(), [
     { port: 3000, service: null, preview: null },
-    { port: 5173, service: "web", preview: { pylon: s.thread.pylonId, service: "web", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" } },
+    { port: 5173, service: "web", preview: { pylon: s.thread.pylonId, service: "web", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null } },
     { port: 8080, service: "api", preview: null },
   ]);
   observeRunning(s, { listening: null });
@@ -125,7 +125,7 @@ test("linking a port goes through the node's probe, gives it an https port at on
   s.registry.threads.recordActivity(s.thread.id, { human: 1 });
   s.woken.length = 0;
   const linked = await s.call("POST", `/v1/threads/${s.thread.id}/previews`, { port: 3000 });
-  const preview = { pylon: s.thread.pylonId, service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" };
+  const preview = { pylon: s.thread.pylonId, service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null };
   assert.deepEqual(linked, { status: 200, body: preview });
   assert.deepEqual(s.commands, [[s.thread.pylonId, { kind: "link-port", port: 3000 }]]);
   assert.ok(s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt > 1);

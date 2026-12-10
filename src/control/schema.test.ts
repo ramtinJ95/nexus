@@ -395,3 +395,28 @@ test("main at 60, synced multiplayer at 60 with arc 6, and pre-sync multiplayer 
   assert.throws(() => migrate(preSync, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
   preSync.close();
 });
+
+test("the previews title/description migration applies to a registry at the version before it, keeping existing previews with null title and description", async (t) => {
+  const path = join(await tempDir("nexus-schema-previews-", t), "registry.db");
+  const seeded = seedRegistry(openRegistry(path));
+  const thread = addThread(seeded);
+  seeded.threads.allocatePreviews(thread.pylonId, [{ service: "web", title: "Web", description: "Main UI" }], { first: 8443, last: 8443 });
+  seeded.threads.apply({ record: "preview", pylonId: thread.pylonId, service: "web", httpsPort: 8443, ready: true });
+  seeded.close();
+
+  const beforeVersion = versionBefore(/ALTER TABLE previews ADD COLUMN title\b/);
+  rewindTo(path, beforeVersion);
+  const rewound = new DatabaseSync(path);
+  assert.equal(userVersion(rewound), beforeVersion);
+  const cols = (rewound.prepare("SELECT name FROM pragma_table_info('previews')").all() as { name: string }[]).map((c) => c.name);
+  assert.ok(!cols.includes("title") && !cols.includes("description"), "rewound registry has no title or description columns");
+  rewound.close();
+
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  const [preview] = after.threads.previews(thread.pylonId);
+  assert.deepEqual(preview, {
+    pylon: thread.pylonId, service: "web", httpsPort: 8443, ready: true, failed: null,
+    url: "https://rj-firebat.tail.ts.net:8443/", title: null, description: null,
+  });
+});
