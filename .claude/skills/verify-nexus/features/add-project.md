@@ -66,5 +66,5 @@ Preconditions:
 - A scratch project's pylon gets an empty repository on its branch, as on a real node, so its `changes` base is the empty tree, with a null `commit`.
 - Click the `Empty (scratch)` label, not its radio input. The label's text covers the input, so `click '#project input[name=repoKind][value=scratch]'` times out.
 - The seed always has `spoon`, so the stack cannot show the dashboard's empty states. `scripts/new-project-shots.ts` runs its own control plane with no projects for them, on port 7490.
-- The dialog's nodes are those of the page it opened on. A node that came online since then is not the default until the page reloads.
+- The dialog's `Node` defaults to `auto, where it fits best`, whatever nodes there are. Its list of nodes is the control plane's config, which changes only with a restart, so a node added since then is listed only once the page reloads.
 - Start the thread on `quill`, not `quill-flags`. Its logins and allowed hosts change nothing in a Docker pylon, which has no network policy.

@@ -44,3 +44,5 @@ Preconditions:
 - The sidebar filter is client-side. It hides rows without a request, so prove it with a snapshot, not a network log.
 - The CLI's `threads` leaves out deleted threads unless `--all` is given. The dashboard keeps them: archived and deleted threads are counted together in each project's closed line on the overview and in the sidebar, such as `1 archived, 2 deleted`, which links to the project's closed page, `/threads/closed?project=<project>`, that lists them 100 to a page.
 - The plain-text output of `threads` is for people and may change. Assert on `--json`.
+- `browse-down` takes about 15 s. A read whose connection is refused is retried every second for 15 s, in case the control plane is restarting, and only then exits 2. Its `error` goes on to name `nexus connect <host>` and `systemctl status nexus-control`.
+- The home page opens on `By phase`, which hides the overview's project sections, so choose `By project` before asserting on them. The browser remembers the choice in `localStorage`.
