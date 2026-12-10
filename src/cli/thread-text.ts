@@ -3,7 +3,7 @@ import { tokenColumns, tokenCount, type UsageTotals } from "../contract/usage.ts
 import type { Question } from "../contract/reviews.ts";
 import { handoffLine } from "../contract/handoff.ts";
 import { reservedNames } from "../contract/reserved.ts";
-import type { Changes, Listing } from "../contract/pylon.ts";
+import type { Changes, Listing, Preview } from "../contract/pylon.ts";
 import { when, table, clip, type Tone } from "./format.ts";
 import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
@@ -62,6 +62,7 @@ const tokensText = (u: UsageTotals) => u.calls === 0 ? "none counted"
   : `${tokenCount(u.total)} (${tokenColumns.filter((col) => col.field !== "total").map((col) => `${col.short} ${tokenCount(u[col.field])}`).join(", ")})`;
 
 const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
+const previewName = (v: Pick<Preview, "service" | "title">) => v.title == null ? v.service : `${v.title} (${v.service})`;
 
 export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, worker, resume, noChange, attention, questions, judgments, planning, said, usage }: ShownThread): string {
   const observed = p.observedAt === null ? "" : `, observed ${when(Date.parse(p.observedAt))}`;
@@ -98,8 +99,11 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     // A session in no terminal is closed by its ID.
     ...sessions.map((s) => `session: ${s.harness}${s.title === null ? "" : ` ${JSON.stringify(s.title)}`} ${s.terminal === null ? `as ${s.id}` : `in terminal ${s.terminal}`}, ${s.state === "paused" ? said.paused
       : s.state === "failed" ? `failed: ${s.message}` : s.status}`),
-    ...previews.map((v) => `preview: ${v.service} at ${v.url}${v.failed !== null ? `, not ready: ${v.failed}` : v.ready ? "" : ", not ready"}`),
-    ...(ports ?? []).map((l) => `port: ${l.port}${l.service === null ? "" : `, service ${l.service}`}${l.preview === null ? "" : `, previewed at ${l.preview.url}`}`),
+    ...previews.flatMap((v) => [
+      `preview: ${previewName(v)} at ${v.url}${v.failed !== null ? `, not ready: ${v.failed}` : v.ready ? "" : ", not ready"}`,
+      ...v.description == null ? [] : [`  ${v.description.replaceAll("\n", "\n  ")}`],
+    ]),
+    ...(ports ?? []).map((l) => `port: ${l.port}${l.service === null ? "" : `, service ${l.preview?.title == null ? l.service : previewName(l.preview)}`}${l.preview === null ? "" : `, previewed at ${l.preview.url}`}`),
     said.prWatch,
     ...prWatch.enabled && prWatch.error ? [prWatch.error] : [],
     ...pullRequests.map((pr) => `PR #${pr.number}: ${pr.title} — ${pr.state}, checks ${pr.checks}, review ${pr.review} ${pr.url}`),
@@ -114,7 +118,7 @@ export function portsText(ports: ThreadDetail["ports"], id: string): string {
   if (ports === null) return "The pylon's listening ports could not be read.";
   if (ports.length === 0) return "No listening ports.";
   return [
-    table(["Port", "Service", "Preview"], ports.map((l) => [String(l.port), l.service ?? "-", l.preview === null ? "-" : `${l.preview.url}${l.preview.failed !== null ? ` (not ready: ${l.preview.failed})` : l.preview.ready ? "" : " (not served yet)"}`])),
+    table(["Port", "Service", "Preview"], ports.map((l) => [String(l.port), l.preview?.title != null ? previewName(l.preview) : l.service ?? "-", l.preview === null ? "-" : `${l.preview.url}${l.preview.failed !== null ? ` (not ready: ${l.preview.failed})` : l.preview.ready ? "" : " (not served yet)"}`])),
     ...ports.some((l) => l.preview === null) ? [`\`nexus preview ${id} <port>\` publishes a port.`] : [],
   ].join("\n");
 }
