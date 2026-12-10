@@ -8,13 +8,13 @@
 import type { Guest, PylonLog, RelaunchMark } from "../../backends/backend.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
-import { recordSessions, relaunchSessions, toPaused, type ClaudeSessionLock, type RelaunchOutcome } from "./sessions.ts";
+import { recordSessions, relaunchSessions, toPaused, type WorkerSessionLock, type RelaunchOutcome } from "./sessions.ts";
 import { harnessNamed } from "../../protocol/harnesses.ts";
 
 export type { PylonLog, RelaunchMark };
 
 /** Per-pylon worker session lock table, owned by one probe instance rather than the process. */
-export type ClaudeSessionLocks = (pylonId: PylonId) => ClaudeSessionLock;
+export type WorkerSessionLocks = (pylonId: PylonId) => WorkerSessionLock;
 
 /**
  * Before the checkpoint, while the guest still runs. Returns what the wake brings back, for the backend to keep beside
@@ -42,7 +42,7 @@ export async function pauseSessions(guest: Guest, log: PylonLog, mark: RelaunchM
 }
 
 /** After a spawn brings the guest up. `relaunch` false leaves a pending relaunch for a later spawn. */
-export async function finishRelaunch(pylonId: PylonId, guest: Guest, log: PylonLog, mark: RelaunchMark, relaunch: boolean, lock: ClaudeSessionLock): Promise<void> {
+export async function finishRelaunch(pylonId: PylonId, guest: Guest, log: PylonLog, mark: RelaunchMark, relaunch: boolean, lock: WorkerSessionLock): Promise<void> {
   if (!relaunch || !await mark.pending()) return;
   await relaunchAfterWake(pylonId, guest, log, lock);
   await mark.clear();
@@ -55,7 +55,7 @@ export async function finishRelaunch(pylonId: PylonId, guest: Guest, log: PylonL
  * never interleave in its prompt, and a launch sent again while the first still runs, as when the control plane lost
  * its answer, waits for it and then finds the terminal it started.
  */
-export function createClaudeSessionLocks(): ClaudeSessionLocks {
+export function createWorkerSessionLocks(): WorkerSessionLocks {
   const calls = new Map<string, Promise<unknown>>();
   return (pylonId) => (sessions, work) => {
     const keys = [...new Set(sessions)].map((session) => `${pylonId}:${session}`);
@@ -71,7 +71,7 @@ export function createClaudeSessionLocks(): ClaudeSessionLocks {
  * After a boot from an existing disk. Returns the outcomes, also logged. A sessions file that cannot be read or
  * written is an empty list, and the file stays as it was.
  */
-export async function relaunchAfterWake(pylonId: PylonId, guest: Guest, log: PylonLog, lock: ClaudeSessionLock): Promise<readonly RelaunchOutcome[]> {
+export async function relaunchAfterWake(pylonId: PylonId, guest: Guest, log: PylonLog, lock: WorkerSessionLock): Promise<readonly RelaunchOutcome[]> {
   let outcomes: readonly RelaunchOutcome[];
   try {
     outcomes = await relaunchSessions(guest, lock);

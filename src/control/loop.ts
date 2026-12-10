@@ -37,7 +37,7 @@ import { freeHeldRoom, probeSupports } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
 import type { InstallPolicy } from "./install-policy.ts";
-import { claudeLaunch } from "./claude-launch.ts";
+import { workerLaunch } from "./worker-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon } from "./thread-store.ts";
@@ -78,7 +78,7 @@ export interface LoopOptions {
   silenceMs?: number;
   reconnectMs?: number;
   /** How long a Claude launch that lost its probe connection waits for the probe to come back. Default 3 minutes. */
-  claudeLaunchRetryMs?: number;
+  workerLaunchRetryMs?: number;
   /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
   githubAppToken?: (() => Promise<string>) | undefined;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
@@ -124,10 +124,10 @@ export function startLoop(options: LoopOptions): Loop {
   const offlineAfterMs = options.offlineAfterMs ?? 30_000;
   const reconnectMs = options.reconnectMs ?? 2_000;
   const silenceMs = options.silenceMs ?? 90_000;
-  const claudeLaunchRetryMs = options.claudeLaunchRetryMs ?? 3 * 60_000;
+  const workerLaunchRetryMs = options.workerLaunchRetryMs ?? 3 * 60_000;
   const log = options.log ?? ((message: string) => console.error(message));
   const shutdown = new AbortController();
-  const launches = claudeLaunch({ registry, log, retryMs: claudeLaunchRetryMs, shutdown: shutdown.signal });
+  const launches = workerLaunch({ registry, log, retryMs: workerLaunchRetryMs, shutdown: shutdown.signal });
 
   const links = new Map<NodeName, Link>();
   const followers: Promise<void>[] = [];
@@ -275,7 +275,7 @@ export function startLoop(options: LoopOptions): Loop {
         initialSession: () => {
           const current = registry.threads.thread(found.thread);
           if (current === undefined || current.status !== "active") return undefined;
-          const worker = registry.threads.claudeWorker(current.id);
+          const worker = registry.threads.worker(current.id);
           if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
           // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
           const driver = threadWorkerDriver(registry, current, worker.harness);
@@ -285,7 +285,7 @@ export function startLoop(options: LoopOptions): Loop {
           // goes as the open-session that follows.
           if (worker.handoff !== undefined) return undefined;
           const session = worker.state === "starting" ? worker.session! : randomUUID();
-          if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
+          if (worker.state === "pending") registry.threads.moveWorker(current.id, { to: "starting", session });
           return driver.initialSession({ title: current.title, session, prompt: worker.prompt, model: worker.model });
         },
         uncountedFailed: (failure) => {

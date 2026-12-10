@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { testPylon, testReview, testThread, claudeWorkerAt, storedTranscripts } from "../test-support/registry-kit.ts";
+import { testPylon, testReview, testThread, workerAt, storedTranscripts } from "../test-support/registry-kit.ts";
 import { personPhase } from "./review-model.ts";
 import type { Phase } from "../contract/reviews.ts";
 import { agentInbox } from "./inbox.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { deadTurnResumer, resumeWaitsMs } from "./resume.ts";
-import { resumeStartMs } from "./claude-worker.ts";
-import { claudeLaunch } from "./claude-launch.ts";
+import { resumeStartMs } from "./thread-worker.ts";
+import { workerLaunch } from "./worker-launch.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { join } from "node:path";
@@ -47,8 +47,8 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
 
   function add(id: string, startedBy = "nLAPTOP", worker: "started" | "pending" = "started"): ThreadId {
     const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: null, startedBy, createdAt: 1, lastHumanActivityAt: 1 });
-    registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } }), { claude: { prompt: "/poteto-mode fix it" } });
-    if (worker === "started") claudeWorkerAt(registry, thread.id, "started", { session });
+    registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } }), { worker: { prompt: "/poteto-mode fix it" } });
+    if (worker === "started") workerAt(registry, thread.id, "started", { session });
     pylons.push(thread.pylonId);
     registry.threads.ingested(testObservation(node, { pylons: pylons.map((p) => runningPylon(p, { liveHash: "hash" as LiveHash })) }), []);
     seq.set(thread.id, 0);
@@ -58,7 +58,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   /** A read of the worker's transcript. `reset` replaces every entry kept so far, as a read of a new session does. */
   function transcript(id: ThreadId, entries: WorkerEntry[], reset = false) {
     const from = seq.get(id)!;
-    registry.threads.appendClaudeRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
+    registry.threads.appendWorkerRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
     seq.set(id, from + 1);
   }
   /** A hook's report from the worker's session, stamped now by the pylon's clock. */
@@ -169,7 +169,7 @@ test("each death in a row waits longer, and the death after the last resume goes
   f.tick(60 * minute);
   await f.resumer.poll();
   assert.equal(f.typed.length, resumeWaitsMs.length, "a provider outage does not loop");
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state, "person");
   assert.equal(record.state === "person" ? record.why : null, "Its turn died (API Error: Request timed out.). It died 4 times in a row, so Nexus stopped resuming it.");
   assert.equal(f.registry.threads.attention(id), "died");
@@ -179,7 +179,7 @@ test("each death in a row waits longer, and the death after the last resume goes
   f.transcript(id, [{ kind: "reply", at: f.now, text: "Done." }]);
   f.report(id, "session.turn-ended");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null, "a turn that ends without dying ends the hold");
+  assert.equal(f.registry.threads.workerResume(id), null, "a turn that ends without dying ends the hold");
   assert.equal(f.registry.threads.attention(id), "reply");
 });
 
@@ -194,7 +194,7 @@ test("a turn that ends without dying ends the deaths in a row", async (t) => {
   f.tick(1_000);
   f.turn(id, "ok");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null);
+  assert.equal(f.registry.threads.workerResume(id), null);
   f.tick(1_000);
   f.turn(id, "session-ended");
   await f.resumer.poll();
@@ -213,7 +213,7 @@ test("a resume that starts no turn goes to the person", async (t) => {
   assert.equal(f.typed.length, 1);
   f.tick(10 * minute);
   await f.resumer.poll();
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state === "person" ? record.why : null, "Its turn died (its Claude session ended during the turn). Nexus resumed it, and no turn started within 10 minutes.");
   assert.equal(f.registry.threads.attention(id), "died");
 });
@@ -227,12 +227,12 @@ test("a resume the session could not take yet is sent again under the same reque
   f.outcome = "blocked";
   await f.resumer.poll();
   assert.equal(f.typed.length, 1);
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "sending");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "sending");
   f.outcome = "sent";
   await f.resumer.poll();
   assert.equal(f.typed.length, 2);
   assert.equal(f.typed[0]!.requestId, f.typed[1]!.requestId);
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
   assert.equal(f.resumed(id).length, 1);
 });
 
@@ -244,10 +244,10 @@ test("a resume delivered just before a crash, whose record says sending, is not 
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
   const turn = f.registry.threads.thread(id)!.turnDied!.at;
-  f.registry.threads.saveClaudeResume(id, { state: "sending", turn, count: 1, from: f.now, since: f.now });
+  f.registry.threads.saveWorkerResume(id, { state: "sending", turn, count: 1, from: f.now, since: f.now });
   await f.resumer.poll();
   assert.equal(f.typed.length, 1, "the inbox answers the request ID it already typed");
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
 });
 
 test("a builder the person wrote to before its turn died is resumed, as a conductor's steering answers no later death", async (t) => {
@@ -267,7 +267,7 @@ test("a builder the person wrote to before its turn died is resumed, as a conduc
   assert.equal(f.typed.length, 1);
   assert.ok(f.typed[0]!.text.startsWith(senders.resume.prefix));
   assert.match(f.typed[0]!.text, /its worker session ended, or its model's API failed/);
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
 });
 
 test("a death the person wrote to the thread after is theirs, and one whose message starts no turn is told as died", async (t) => {
@@ -280,10 +280,10 @@ test("a death the person wrote to the thread after is theirs, and one whose mess
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
   assert.deepEqual(f.typed, [], "the person's message answers the death");
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "answered");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "answered");
   f.tick(10 * minute);
   await f.resumer.poll();
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state === "person" ? record.why : null, "Its turn died (its Claude session ended during the turn). You wrote to it since, and no turn started within 10 minutes.");
   assert.equal(f.registry.threads.attention(id), "died");
   assert.deepEqual(f.typed, []);
@@ -292,8 +292,8 @@ test("a death the person wrote to the thread after is theirs, and one whose mess
 test("a thread an older release left alone for good is resumed at its next death", async (t) => {
   const f = fixture(t);
   const id = f.add("th-1");
-  f.registry.threads.saveClaudeResume(id, { state: "left-alone" } as never);
-  assert.equal(f.registry.threads.claudeResume(id), null);
+  f.registry.threads.saveWorkerResume(id, { state: "left-alone" } as never);
+  assert.equal(f.registry.threads.workerResume(id), null);
   f.turn(id, "session-ended");
   await f.resumer.poll();
   f.tick(resumeWaitsMs[0]!);
@@ -332,11 +332,11 @@ test("a turn end the transcript has not been read past yet keeps the deaths in a
   f.tick(3_000);
   f.report(id, "session.turn-ended");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed", "a read from before the turn's end shows no error yet");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed", "a read from before the turn's end shows no error yet");
   f.tick(1_000);
   f.transcript(id, [{ kind: "notice", at: f.now - 1_000, tone: "error", text: "API Error: Request timed out." }]);
   await f.resumer.poll();
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.deepEqual(record, { state: "waiting", turn: f.now - 1_000, count: 2, from: f.now, due: f.now + resumeWaitsMs[1]! });
 });
 
@@ -348,13 +348,13 @@ test("a resume delivered just before a crash, whose turn then died, counts towar
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
   const first = f.registry.threads.thread(id)!.turnDied!.at;
-  f.registry.threads.saveClaudeResume(id, { state: "sending", turn: first, count: 1, from: f.now, since: f.now });
+  f.registry.threads.saveWorkerResume(id, { state: "sending", turn: first, count: 1, from: f.now, since: f.now });
   f.tick(1_000);
   f.turn(id, "session-ended");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
   await f.resumer.poll();
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state === "waiting" ? record.count : null, 2);
   f.tick(resumeWaitsMs[1]!);
   await f.resumer.poll();
@@ -369,7 +369,7 @@ test("a turn the person's message started is resumed when it dies", async (t) =>
   f.registry.threads.recordActivity(id, { human: f.now });
   f.report(id, "session.turn-started");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null);
+  assert.equal(f.registry.threads.workerResume(id), null);
   f.tick(3_000);
   f.report(id, "session.ended");
   await f.resumer.poll();
@@ -404,26 +404,26 @@ test("a death in a builder whose review waits on the person is told to them with
   const id = f.add("th-1");
   f.registry.reviews.saveReview(testReview({ id: "rv-1", builder: id, reviewer: "th-reviewer" as ThreadId, phase: personPhase("agent", "The builder gave no answer Nexus could read within 3 hours in round 1.") }));
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null, "a builder that did not die has no record");
+  assert.equal(f.registry.threads.workerResume(id), null, "a builder that did not die has no record");
   f.report(id, "session.turn-started");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null, "nor has one whose turn runs");
+  assert.equal(f.registry.threads.workerResume(id), null, "nor has one whose turn runs");
   f.tick(3_000);
   f.report(id, "session.ended");
   const died = f.registry.threads.thread(id)!.turnDied!;
   await f.resumer.poll();
   const record = { state: "person", turn: died.at, count: 0, why: `Its turn died (${died.reason}). Its review waits on you, so Nexus did not resume it.`, review: true };
-  assert.deepEqual(f.registry.threads.claudeResume(id), record);
+  assert.deepEqual(f.registry.threads.workerResume(id), record);
   assert.equal(f.registry.threads.attention(id), "decision", "the review still comes first");
   f.tick(resumeWaitsMs[0]! + resumeStartMs);
   await f.resumer.poll();
   assert.equal(f.typed.length, 0, "and no resume goes out");
-  assert.deepEqual(f.registry.threads.claudeResume(id), record);
+  assert.deepEqual(f.registry.threads.workerResume(id), record);
 
   f.tick(1_000);
   f.report(id, "session.turn-started");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id), null, "the turn the person's message started ends the death");
+  assert.equal(f.registry.threads.workerResume(id), null, "the turn the person's message started ends the death");
 });
 
 test("a death left to the person only for a review that waits on them is resumed once the review moves on", async (t) => {
@@ -438,24 +438,24 @@ test("a death left to the person only for a review that waits on them is resumed
   f.turn(fresh, "session-ended");
   f.turn(gone, "session-ended");
   await f.resumer.poll();
-  for (const id of [fresh, old, gone]) assert.equal(f.registry.threads.claudeResume(id)?.state, "person");
+  for (const id of [fresh, old, gone]) assert.equal(f.registry.threads.workerResume(id)?.state, "person");
 
   for (const [i, id] of [fresh, old, gone].entries()) f.registry.reviews.saveReview(testReview({ id: `rv-${i}`, builder: id, reviewer: `th-reviewer-${i}` as ThreadId, phase: { kind: "fixing" } }));
   f.tick(1_000);
   f.report(gone, "session.turn-started");
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(fresh)?.state, "waiting", "the death waits for its resume, as one in a builder under no held review");
-  const kept = f.registry.threads.claudeResume(old);
+  assert.equal(f.registry.threads.workerResume(fresh)?.state, "waiting", "the death waits for its resume, as one in a builder under no held review");
+  const kept = f.registry.threads.workerResume(old);
   assert.equal(kept?.state === "person" && kept.review, undefined, "a death more than an hour old stays the person's, for that reason now");
   assert.match(kept?.state === "person" ? kept.why : "", /more than 60 minutes before Nexus saw it/);
-  assert.equal(f.registry.threads.claudeResume(gone), null, "a turn that started since ends the record");
+  assert.equal(f.registry.threads.workerResume(gone), null, "a turn that started since ends the record");
   for (let cycle = 0; cycle < 4; cycle++) {
     f.registry.reviews.saveReview(testReview({ id: "rv-0", builder: fresh, reviewer: "th-reviewer-0" as ThreadId, phase: held }));
     await f.resumer.poll();
-    assert.deepEqual([f.registry.threads.claudeResume(fresh)?.state, f.registry.threads.claudeResume(fresh)?.count], ["person", 0]);
+    assert.deepEqual([f.registry.threads.workerResume(fresh)?.state, f.registry.threads.workerResume(fresh)?.count], ["person", 0]);
     f.registry.reviews.saveReview(testReview({ id: "rv-0", builder: fresh, reviewer: "th-reviewer-0" as ThreadId, phase: { kind: "fixing" } }));
     await f.resumer.poll();
-    assert.deepEqual([f.registry.threads.claudeResume(fresh)?.state, f.registry.threads.claudeResume(fresh)?.count], ["waiting", 1], "a review that goes to the person and back counts the one death once");
+    assert.deepEqual([f.registry.threads.workerResume(fresh)?.state, f.registry.threads.workerResume(fresh)?.count], ["waiting", 1], "a review that goes to the person and back counts the one death once");
   }
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
@@ -492,7 +492,7 @@ test("a death more than an hour old, as one from before this control plane watch
   }
   await f.resumer.poll();
   assert.equal(f.typed.length, 0);
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state === "person" ? record.why : null, "Its turn died (API Error: Request timed out.). It died more than 60 minutes before Nexus saw it, so Nexus did not resume it.");
   assert.equal(f.registry.threads.attention(id), "died");
 });
@@ -507,10 +507,10 @@ test("a resume the session never takes goes to the person once it has tried for 
   await f.resumer.poll();
   f.tick(10 * minute - 1);
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "sending");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "sending");
   f.tick(1);
   await f.resumer.poll();
-  const record = f.registry.threads.claudeResume(id);
+  const record = f.registry.threads.workerResume(id);
   assert.equal(record?.state === "person" ? record.why : null, "Its turn died (its Claude session ended during the turn). Nexus could not type its resume into the session for 10 minutes.");
   assert.equal(f.registry.threads.attention(id), "died");
   const tries = f.typed.length;
@@ -526,7 +526,7 @@ test("a first prompt a pause cut before its turn's hook reached Nexus is resumed
   const id = f.add("th-050a77cdcaa3");
   const pylon = f.registry.threads.thread(id)!.pylonId;
   const launched = f.now;
-  f.registry.threads.moveClaudeWorker(id, { to: "started", at: launched });
+  f.registry.threads.moveWorker(id, { to: "started", at: launched });
   assert.equal(f.registry.threads.thread(id)!.turnDied, undefined, "a launched turn that runs did not die");
   f.tick(15_000);
   f.registry.threads.ingested(testObservation(node, { pylons: [stoppedPylon(pylon, { sessions: null })] }), []);
@@ -535,7 +535,7 @@ test("a first prompt a pause cut before its turn's hook reached Nexus is resumed
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
   assert.equal(f.typed.length, 0, "the paused pylon takes no message yet");
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "sending");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "sending");
   f.registry.threads.ingested(testObservation(node, { pylons: [runningPylon(pylon, { liveHash: "hash" as LiveHash, bootedAt: new Date(f.now).toISOString() })] }), []);
   f.registry.threads.reportSession(node, { sequence: 1_000, pylon, time: f.now, event: { kind: "session.turn-started", session, at: launched } });
   assert.equal(f.registry.threads.thread(id)!.working, false, "a turn from before the wake does not run");
@@ -605,19 +605,19 @@ test("a resume's ten minutes to be typed, and then to start a turn, count only w
     f.tick(5 * minute);
     await f.resumer.poll();
   }
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "sending", "twenty minutes offline use none of the ten");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "sending", "twenty minutes offline use none of the ten");
   f.registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
   await f.resumer.poll();
   assert.equal(f.typed.length, 1);
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
   f.registry.threads.apply({ record: "node", node, state: "offline", capacity: testCapacity() });
   f.tick(20 * minute);
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed", "a turn the offline node could not report yet may have started");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed", "a turn the offline node could not report yet may have started");
   f.registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
   f.tick(10 * minute);
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "person");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "person");
 });
 
 test("a launch's turn whose hooks come late, stamped before the control plane heard the launch answer, ends, and a pause after it cuts nothing", async (t) => {
@@ -632,11 +632,11 @@ test("a launch's turn whose hooks come late, stamped before the control plane he
       return { kind: "open-session", terminal: "t1" };
     },
   };
-  const launches = claudeLaunch({ registry: f.registry, log: assert.fail, retryMs: 1_000, shutdown: new AbortController().signal });
+  const launches = workerLaunch({ registry: f.registry, log: assert.fail, retryMs: 1_000, shutdown: new AbortController().signal });
   assert.equal(launches.step(f.registry.threads.thread(id)!, pylon, f.registry.nodes.node(node)!.observation, { probe, snapshot: async () => true, wake() {} }), "skip");
   await launches.settled();
-  assert.equal(f.registry.threads.claudeWorker(id)?.state, "started");
-  const launched = f.registry.threads.claudeWorker(id)!.session!;
+  assert.equal(f.registry.threads.worker(id)?.state, "started");
+  const launched = f.registry.threads.worker(id)!.session!;
   f.registry.threads.reportSession(node, { sequence: 2_000, pylon, time: hookAt, event: { kind: "session.turn-started", session: launched, at: hookAt } });
   f.registry.threads.reportSession(node, { sequence: 2_001, pylon, time: hookAt, event: { kind: "session.turn-ended", session: launched, at: hookAt + 10 } });
   f.registry.threads.ingested(testObservation(node, { pylons: [stoppedPylon(pylon, { sessions: null })] }), []);
@@ -669,7 +669,7 @@ test("a resume keeps its pylon's hold while its node is offline, and so does a w
   await f.resumer.poll();
   f.tick(resumeWaitsMs[0]!);
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(id)?.state, "resumed");
+  assert.equal(f.registry.threads.workerResume(id)?.state, "resumed");
   f.registry.threads.apply({ record: "node", node, state: "offline", capacity: testCapacity() });
   for (let i = 0; i < 6; i++) {
     f.tick(minute);
@@ -679,7 +679,7 @@ test("a resume keeps its pylon's hold while its node is offline, and so does a w
   const old = f.add("th-2");
   f.turn(old, "session-ended");
   const died = f.registry.threads.thread(old)!.turnDied!.at;
-  f.registry.threads.saveClaudeResume(old, { state: "waiting", turn: died, count: 2, due: f.now + resumeWaitsMs[1]! } as never);
+  f.registry.threads.saveWorkerResume(old, { state: "waiting", turn: died, count: 2, due: f.now + resumeWaitsMs[1]! } as never);
   f.tick(6 * minute);
   assert.ok((f.registry.threads.thread(old)!.awaitedUntil ?? 0) > f.now, "an older waiting record is held from its death");
 });
@@ -695,8 +695,8 @@ test("an upgrade keeps a death a session's end recorded mid-turn, so it is resum
   const died = (id: ThreadId) => f.registry.threads.thread(id)!.turnDied?.at;
   const waitedOn = died(waiting)!;
   await f.resumer.poll();
-  assert.equal(f.registry.threads.claudeResume(waiting)?.state, "waiting");
-  f.registry.threads.saveClaudeResume(unrecorded, null);
+  assert.equal(f.registry.threads.workerResume(waiting)?.state, "waiting");
+  f.registry.threads.saveWorkerResume(unrecorded, null);
   const before = { unrecorded: died(unrecorded), waiting: waitedOn };
   f.upgradeFrom(versionBefore(/ADD COLUMN turn_ended_at\b/));
   assert.deepEqual({ unrecorded: died(unrecorded), waiting: died(waiting) }, before, "the upgrade keeps both deaths");

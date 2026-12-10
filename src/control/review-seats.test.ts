@@ -25,9 +25,9 @@ const fakeHarnesses = harnessDefinitionsSchema.parse(Object.fromEntries([["fake-
 }])));
 
 test("a harness builder gets a Claude reviewer only where the project grants a Claude token, and its prompt runs as given", async (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   await assert.rejects(f.loop().start(f.builder, { land: null }), /no reviewer on another model can run/);
-  const g = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
+  const g = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   const gLoop = g.loop();
   const review = await gLoop.start(g.builder, { land: null });
   assert.deepEqual(review.models, { builder: "gpt-6-astra", reviewer: "claude-opus-5-5" });
@@ -482,7 +482,7 @@ test("a second reviewer is archived once both approve and the review waits on th
 });
 
 test("a harness builder's pull request that no reviewer on another model can review raises its attention with why", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
+  const f = fixture(t, { workerBuilder: false, autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
   const loop = f.loop();
   await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
   assert.equal(f.registry.reviews.review(f.builder), null);
@@ -584,7 +584,7 @@ test("a project's second seat without a Claude token starts the review without i
 });
 
 test("a project's Nexus reviewer seat reviews a harness builder in the harness, and its approval holds as the builder's own model", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, projectRoles: { reviewer: { agent: "nexus" } } });
+  const f = fixture(t, { workerBuilder: false, projectRoles: { reviewer: { agent: "nexus" } } });
   const loop = await reviewing(f, { land: "nLAPTOP" });
   assert.deepEqual([f.review().reviewerKind, f.review().models, f.started[0]!.request.claude], ["harness", { builder: "gpt-6-astra", reviewer: "gpt-6-astra" }, undefined]);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
@@ -595,7 +595,7 @@ test("a project's Nexus reviewer seat reviews a harness builder in the harness, 
 });
 
 test("a project's Nexus reviewer seat lets a harness builder's pull request start its review on its own with no Claude token", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, projectRoles: { reviewer: { agent: "nexus" } }, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+  const f = fixture(t, { workerBuilder: false, projectRoles: { reviewer: { agent: "nexus" } }, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
   assert.deepEqual(f.registry.threads.needs(f.builder), [], "no attention names a missing Claude token");
   await f.loop().poll();
   assert.deepEqual([f.review().auto, f.review().pr.number, f.review().reviewerKind, f.review().models.reviewer], [true, 7, "harness", "gpt-6-astra"]);

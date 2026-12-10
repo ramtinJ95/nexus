@@ -5,7 +5,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { ClaudeConversations } from "./claude-conversation.ts";
+import type { WorkerConversations } from "./worker-conversation.ts";
 import { errorStop, type WorkerEntry } from "./claude-transcript.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import { busyOf } from "./conversation-view.ts";
@@ -37,10 +37,10 @@ export function harnessView(harness: Pick<HarnessHost, "watch">): (t: Pick<Threa
   };
 }
 
-const claudeReadMs = 5_000;
-/** Reads what the transcript of `t`'s worker gained, or stops waiting after `claudeReadMs`. */
-export const refreshClaude = (claude: Pick<ClaudeConversations, "refresh">, t: Thread) =>
-  Promise.race([claude.refresh(t), sleep(claudeReadMs, undefined, { ref: false })]);
+const workerReadMs = 5_000;
+/** Reads what the transcript of `t`'s worker gained, or stops waiting after `workerReadMs`. */
+export const refreshWorker = (workers: Pick<WorkerConversations, "refresh">, t: Thread) =>
+  Promise.race([workers.refresh(t), sleep(workerReadMs, undefined, { ref: false })]);
 
 function harnessConversation(view: ConversationView): Conversation {
   const models = view.entries.flatMap((entry) => (entry.model ?? []).map((message) => ({ entry, message })));
@@ -52,7 +52,7 @@ function harnessConversation(view: ConversationView): Conversation {
   };
 }
 
-function claudeConversation(registry: AgentConversationRegistry, thread: ThreadId, entries: readonly WorkerEntry[]): Conversation {
+function workerConversation(registry: AgentConversationRegistry, thread: ThreadId, entries: readonly WorkerEntry[]): Conversation {
   // Only a prompt the transcript says the person typed needs the messages Nexus typed, which take a query.
   let sender: PromptSenders | undefined;
   return {
@@ -99,7 +99,7 @@ export interface AgentRead {
   busy(t: Pick<Thread, "id">): Promise<boolean>;
 }
 
-export function agentReads(registry: AgentConversationRegistry, harness: Pick<HarnessHost, "watch">, claude: Pick<ClaudeConversations, "refresh">): Record<ThreadAgent["kind"], AgentRead> {
+export function agentReads(registry: AgentConversationRegistry, harness: Pick<HarnessHost, "watch">, workers: Pick<WorkerConversations, "refresh">): Record<ThreadAgent["kind"], AgentRead> {
   const view = harnessView(harness);
   /**
    * A conversation in the control plane is opened only once a turn ended after `since`. Until then it can hold no
@@ -128,16 +128,16 @@ export function agentReads(registry: AgentConversationRegistry, harness: Pick<Ha
       },
     },
     claude: {
-      conversation: async (t) => claudeConversation(registry, t.id, registry.threads.claudeEntries(t.id)),
+      conversation: async (t) => workerConversation(registry, t.id, registry.threads.workerEntries(t.id)),
       // The session events that read the transcript can miss a reply the hook reported, so a turn that ended would
       // otherwise be heard without its answer.
       async state(t, since) {
-        await refreshClaude(claude, t);
-        const entries = registry.threads.claudeEntries(t.id);
-        const c = claudeConversation(registry, t.id, entries);
+        await refreshWorker(workers, t);
+        const entries = registry.threads.workerEntries(t.id);
+        const c = workerConversation(registry, t.id, entries);
         return { ...heard(t, entries, since), replies: repliesOf(c), failure: c.failure };
       },
-      brief: async (t) => registry.threads.claudeWorker(t.id)!.prompt,
+      brief: async (t) => registry.threads.worker(t.id)!.prompt,
       // Its turns run in its pylon, which a deploy of the control plane leaves alone.
       busy: async () => false,
     },
@@ -145,8 +145,8 @@ export function agentReads(registry: AgentConversationRegistry, harness: Pick<Ha
   };
 }
 
-export function agentReader(registry: AgentConversationRegistry, harness: Pick<HarnessHost, "watch">, claude: Pick<ClaudeConversations, "refresh">) {
-  const reads = agentReads(registry, harness, claude);
+export function agentReader(registry: AgentConversationRegistry, harness: Pick<HarnessHost, "watch">, workers: Pick<WorkerConversations, "refresh">) {
+  const reads = agentReads(registry, harness, workers);
   const of = (t: Thread) => reads[registry.threads.agent(t).kind];
   return {
     conversation: (t: Thread) => of(t).conversation(t),

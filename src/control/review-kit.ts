@@ -54,7 +54,7 @@ export const tempDb = () => join(registries, `${randomUUID()}.db`);
 export const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-export function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
+export function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; workerBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
   const policy = installPolicy(options.people ?? solo);
   const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles, options.harnesses, policy);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
@@ -65,14 +65,14 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
     registry.projects.createProject(project);
   }
   /** A Claude worker thread, a harness thread, or with `bare` one with neither agent. */
-  function add(id: string, claude: boolean, startedBy = "test", bare = false, harness?: HarnessId): ThreadId {
+  function add(id: string, isWorker: boolean, startedBy = "test", bare = false, harness?: HarnessId): ThreadId {
     if (registry.threads.thread(id as ThreadId) !== undefined) return id as ThreadId;
-    const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: claude || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
+    const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: isWorker || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: project.repoUrl, ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
+    registry.threads.createThread(thread, pylon, isWorker ? { worker: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
     return thread.id;
   }
-  const builder = add("th-builder", options.claudeBuilder ?? true, "test", false, options.builderHarness);
+  const builder = add("th-builder", options.workerBuilder ?? true, "test", false, options.builderHarness);
   const pr = testPr({ repo, number: 7, title: "Add the cache" });
   registry.prWatches.savePrWatch(builder, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
 
@@ -170,7 +170,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
     }, mayLand: (caller) => deployers.has(caller) },
     inbox: async (target, message) => { delivering++; if (held !== null) { held.entered(); await held.released; } if (delivery === "delivered") sent.push({ to: target.id, message }); return delivery; },
     agentState: options.agentState?.(registry) ?? (async (target, since) => ({
-      ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.claudeEntries(target.id) : null, since),
+      ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.workerEntries(target.id) : null, since),
       replies: replies.get(target.id) ?? [], failure: failures.get(target.id) ?? null,
     })),
     runs: () => ({
@@ -321,9 +321,9 @@ export function shown(phase: Review["phase"]) {
 }
 
 /** A read of the Claude builder's transcript that finds `entries`, and the pylon's reports of `kinds` for its session. */
-export function claudeRead(f: ReturnType<typeof fixture>, entries: WorkerEntry[], kinds: readonly ("session.turn-started" | "session.heartbeat")[]) {
-  const from = f.registry.threads.claudeTranscript(f.builder)?.cursor ?? transcriptStart;
-  f.registry.threads.appendClaudeRead(f.builder, { session: "s1", from, entries, cursor: { ...from, offset: from.offset + 1 }, reset: false, readAt: f.now });
+export function workerRead(f: ReturnType<typeof fixture>, entries: WorkerEntry[], kinds: readonly ("session.turn-started" | "session.heartbeat")[]) {
+  const from = f.registry.threads.workerTranscript(f.builder)?.cursor ?? transcriptStart;
+  f.registry.threads.appendWorkerRead(f.builder, { session: "s1", from, entries, cursor: { ...from, offset: from.offset + 1 }, reset: false, readAt: f.now });
   for (const kind of kinds) {
     f.registry.threads.reportSession(node, { sequence: (f.registry.threads.eventReceipt(node) ?? 0) + 1, time: f.now, pylon: "pylon-th-builder" as PylonId, event: { kind, session: "s1", at: f.now } });
   }

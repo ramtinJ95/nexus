@@ -481,7 +481,7 @@ export function reviewLoop(deps: ReviewDeps) {
         const { inTurn, ...phase } = r.phase;
         // A worker's transcript is read apart from its turn's end, so it holds what the person wrote in that turn
         // only once a read since then ended, and since the landing for a turn whose end was never reported.
-        const transcript = registry.threads.claudeWorker(r.builder) === undefined ? null : registry.threads.claudeTranscript(r.builder);
+        const transcript = registry.threads.worker(r.builder) === undefined ? null : registry.threads.workerTranscript(r.builder);
         if (builder !== undefined && isOpenStatus(builder.status) && transcript !== null && (transcript?.readAt ?? -Infinity) < Math.max(inTurn, builder.lastReplyAt ?? -Infinity)) continue;
         const theirs = builder === undefined || !isOpenStatus(builder.status) || await deps.personWrote(builder, inTurn);
         // The read yields, so a turn, an archive or a delete meanwhile decides instead.

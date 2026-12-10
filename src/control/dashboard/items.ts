@@ -168,7 +168,7 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
  * worker's rows show the images its text and calls name. A message the worker queued and has not taken shows queued
  * at the end. A pull request shows once.
  */
-export function claudeItems({ entries, working }: WorkerConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
+export function workerItems({ entries, working }: WorkerConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
   const from = (text: string | null | undefined): PromptFrom => (text == null ? null : senderOf(text)) ?? "person";
   const items: Item[] = [];
   const tools = new Map<string, ToolItem>();

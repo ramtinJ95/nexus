@@ -17,7 +17,7 @@ import { acpBridge, checkoutDir, claudeProjects, helpersDir, home } from "../../
 import { secretsProfile } from "../guest-contract.ts";
 import { applyArgv, placesOf, seededBy } from "../control/handoff.ts";
 import { transcriptIn } from "../control/worker-driver.ts";
-import type { WorkerHandoff } from "../control/claude-worker.ts";
+import type { WorkerHandoff } from "../control/thread-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { claudeConversation, filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";

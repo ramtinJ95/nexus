@@ -141,11 +141,11 @@ const workerTablesBefore = `ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE
 test("the arc's worker migration renames the worker tables and index, keeps their rows, and rewrites each stored value that said claude", async (t) => {
   const path = join(await tempDir("nexus-schema-worker-", t), "registry.db");
   const seeded = seedRegistry(openRegistry(path));
-  const builder = addThread(seeded, { claudePrompt: "fix the build" });
-  const reviewer = addThread(seeded, { claudePrompt: "review it" });
-  seeded.threads.moveClaudeWorker(builder.id, { to: "starting", session: "s1" });
-  seeded.threads.appendClaudeRead(builder.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "done" }], cursor: { offset: 9, skipping: false, before: "h" }, reset: false, readAt: 2 });
-  seeded.threads.setClaudeMessage(builder.id, "msg:1", { state: "sending" }, { sender: "person", sha256: "0".repeat(64) });
+  const builder = addThread(seeded, { workerPrompt: "fix the build" });
+  const reviewer = addThread(seeded, { workerPrompt: "review it" });
+  seeded.threads.moveWorker(builder.id, { to: "starting", session: "s1" });
+  seeded.threads.appendWorkerRead(builder.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "done" }], cursor: { offset: 9, skipping: false, before: "h" }, reset: false, readAt: 2 });
+  seeded.threads.setWorkerMessage(builder.id, "msg:1", { state: "sending" }, { sender: "person", sha256: "0".repeat(64) });
   assert.ok(seeded.reviews.saveReview(testReview({ builder: builder.id, reviewer: reviewer.id }), [builder.id]));
   seeded.close();
 
@@ -174,8 +174,8 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
 
   const after = openRegistry(path);
   t.after(() => after.close());
-  assert.equal(after.threads.claudeWorker(builder.id)?.session, "s1");
-  assert.deepEqual(after.threads.claudeEntries(builder.id), [{ kind: "reply", at: 1, text: "done" }]);
+  assert.equal(after.threads.worker(builder.id)?.session, "s1");
+  assert.deepEqual(after.threads.workerEntries(builder.id), [{ kind: "reply", at: 1, text: "done" }]);
   const review = after.reviews.reviews().find((r) => r.id === "rv-1")!;
   assert.deepEqual([review.reviewerKind, review.second?.kind, review.waiver?.codes], ["worker", "worker", ["worker-approved", "conflict"]]);
   assert.equal(review.pr.branch, "claude-approved", "a branch of that name is not a hold");
@@ -200,10 +200,10 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
 test("the arc's handoff migration gives every worker from before it no handoff, and keeps its rows otherwise", async (t) => {
   const path = join(await tempDir("nexus-schema-handoff-", t), "registry.db");
   const seeded = seedRegistry(openRegistry(path));
-  const pending = addThread(seeded, { claudePrompt: "fix the build" });
-  const started = addThread(seeded, { claudePrompt: "review it" });
-  seeded.threads.moveClaudeWorker(started.id, { to: "starting", session: "s1" });
-  seeded.threads.moveClaudeWorker(started.id, { to: "started" });
+  const pending = addThread(seeded, { workerPrompt: "fix the build" });
+  const started = addThread(seeded, { workerPrompt: "review it" });
+  seeded.threads.moveWorker(started.id, { to: "starting", session: "s1" });
+  seeded.threads.moveWorker(started.id, { to: "started" });
   seeded.close();
 
   const handoff = arcMigrations.findIndex((sql) => sql.includes("ADD COLUMN handoff"));
@@ -221,7 +221,7 @@ test("the arc's handoff migration gives every worker from before it no handoff, 
 
   const after = openRegistry(path);
   assert.deepEqual([pending.id, started.id].map((id) => {
-    const { state, session, handoff: moved } = after.threads.claudeWorker(id)!;
+    const { state, session, handoff: moved } = after.threads.worker(id)!;
     return { state, session, moved };
   }), [{ state: "pending", session: null, moved: undefined }, { state: "started", session: "s1", moved: undefined }]);
   after.close();

@@ -122,10 +122,10 @@ function talk(d: Demo, t: Thread, messages: readonly Message[]) {
   d.fake.commit(t.id);
 }
 
-function claudeTranscript(d: Demo, t: Thread, entries: readonly WorkerEntry[], session = `${t.id}-s1`) {
-  d.registry.threads.moveClaudeWorker(t.id, { to: "starting", session });
-  d.registry.threads.moveClaudeWorker(t.id, { to: "started" });
-  d.registry.threads.appendClaudeRead(t.id, { session, from: transcriptStart, entries, cursor: { ...transcriptStart, offset: entries.length }, reset: false, readAt: now() });
+function workerTranscript(d: Demo, t: Thread, entries: readonly WorkerEntry[], session = `${t.id}-s1`) {
+  d.registry.threads.moveWorker(t.id, { to: "starting", session });
+  d.registry.threads.moveWorker(t.id, { to: "started" });
+  d.registry.threads.appendWorkerRead(t.id, { session, from: transcriptStart, entries, cursor: { ...transcriptStart, offset: entries.length }, reset: false, readAt: now() });
 }
 
 const threads: ThreadSpec[] = [
@@ -158,7 +158,7 @@ const threads: ThreadSpec[] = [
         .pr(401, "ramtinJ95/nexus")
         .reply("Pushed and opened #401. Now checking the CLI's `nexus attach` against a simulated deploy.");
       c.open("Bash", { command: "node scripts/simulate-deploy.ts --drain 20s", description: "Simulate a deploy" });
-      claudeTranscript(d, t, c.entries);
+      workerTranscript(d, t, c.entries);
       linkPr(d, t, pr("nexus", 401, "feat: the dashboard's terminal and nexus attach survive a deploy and a slow pylon", { checks: "pending" }));
       d.registry.threads.apply({ record: "sessions", pylonId: t.pylonId, sessions: [
         { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: `${t.id}-s1`, status: "working", title: "worker", message: null },
@@ -285,7 +285,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
         .reply("The cursors exist but the backfill ignores them. Wiring them in.")
         .tool("Edit", { file_path: "/home/user/workspace/repo/src/control/usage-backfill.ts", old_string: "from: 0", new_string: "from: cursor?.position ?? 0" }, "The file has been updated.");
       c.notice("error", `${senders["usage-limit"].prefix} Claude usage limit reached. Your limit will reset at 6pm (Europe/Stockholm).`, now() + 2 * hour);
-      claudeTranscript(d, t, c.entries);
+      workerTranscript(d, t, c.entries);
     },
   },
   {
@@ -317,7 +317,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
         ] },
       ];
       const id = c.open("AskUserQuestion", { questions });
-      claudeTranscript(d, t, c.entries);
+      workerTranscript(d, t, c.entries);
       d.registry.questions.setWaitingAsks(t.id, [{ ask: { session: `${t.id}-s1`, toolUseId: id, questions }, at: now() - 12 * minute }]);
     },
   },
@@ -364,7 +364,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
         .prompt("Nexus review round 1 found two problems. Answer each finding.", "nexus")
         .reply("Fixing F1 now; F2 I'll reject with a reason.");
       c.open("Edit", { file_path: "src/cart/totals.ts", old_string: "Math.round(line * 100) / 100", new_string: "line" });
-      claudeTranscript(d, t, c.entries);
+      workerTranscript(d, t, c.entries);
       const p = pr("storefront", 91, "fix(cart): keep totals in integer cents", { checks: "failed" });
       linkPr(d, t, p);
       d.registry.reviews.saveReview(review(t, p, {
@@ -418,7 +418,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
         .tool("Bash", { command: "python -m tagger.train --data exports/2026-10.jsonl --epochs 4" }, "epoch 1/4  loss 0.912  val_f1 0.71\nepoch 2/4  loss 0.604  val_f1 0.79\nepoch 3/4  loss 0.511  val_f1 0.82")
         .reply("Epoch 3 is at 0.82 F1. One more epoch, then the per-tag report.");
       c.open("Bash", { command: "python -m tagger.train --resume --epochs 4" });
-      claudeTranscript(d, t, c.entries);
+      workerTranscript(d, t, c.entries);
       w.live.working.push(t);
     },
   },
@@ -443,7 +443,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
   },
   {
     key: "export", project: "field-notes", title: "Export notes to Markdown", ago: 6 * hour, worker: "claude", pylon: "paused", replied: 4 * hour, seen: true,
-    extra(d, t) { claudeTranscript(d, t, claudeTalk(t.createdAt).prompt("/poteto-mode Export a notebook as a folder of Markdown files.").reply("Done: `notes export --format md <notebook>`. Front matter keeps tags and dates.").turn(14 * minute).entries); },
+    extra(d, t) { workerTranscript(d, t, claudeTalk(t.createdAt).prompt("/poteto-mode Export a notebook as a folder of Markdown files.").reply("Done: `notes export --format md <notebook>`. Front matter keeps tags and dates.").turn(14 * minute).entries); },
   },
   {
     key: "fts", project: "field-notes", title: "Benchmark SQLite FTS against Tantivy", ago: 5 * day, worker: "harness", pylon: "paused", archived: true,

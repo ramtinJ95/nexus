@@ -13,8 +13,8 @@ import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange } from "./thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
-import { addThread, seedRegistry, claudeWorkerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
+import { addThread, seedRegistry, workerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskHoldMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
@@ -301,24 +301,24 @@ async function settled(fake: ReturnType<typeof fakeNode>, loop: Loop) {
 const dir = await tempDir("nexus-loop-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);
 
-function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt" | "owner">> = {}, claudePrompt?: string): Thread {
+function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt" | "owner">> = {}, workerPrompt?: string): Thread {
   seedRegistry(registry, { nodes: [node] });
-  return addThread(registry, { node, boot: { image }, thread: activity, claudePrompt });
+  return addThread(registry, { node, boot: { image }, thread: activity, workerPrompt });
 }
 
 /** A fresh registry, the thread `seed` adds to it, and a fake node: how most tests open. */
-function opened(options: Parameters<typeof fakeNode>[0], claudePrompt?: string) {
+function opened(options: Parameters<typeof fakeNode>[0], workerPrompt?: string) {
   const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, claudePrompt);
+  const thread = seed(registry, {}, workerPrompt);
   const fake = fakeNode(options);
   return { registry, thread, fake };
 }
 
-function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: People; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
+function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; workerLaunchRetryMs?: number; intervalMs?: number; people?: People; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
   const loop = polled(startLoop({ guide: undefined,
     ...(overrides.githubAppToken === undefined ? {} : { githubAppToken: overrides.githubAppToken }),
     policy: overrides.people === undefined ? soloPolicy : installPolicy(overrides.people),
-    ...(overrides.claudeLaunchRetryMs === undefined ? {} : { claudeLaunchRetryMs: overrides.claudeLaunchRetryMs }),
+    ...(overrides.workerLaunchRetryMs === undefined ? {} : { workerLaunchRetryMs: overrides.workerLaunchRetryMs }),
     gitIdentity: overrides.gitIdentity,
     ...(overrides.onSnapshot === undefined ? {} : { onSnapshot: overrides.onSnapshot }),
     registry, probes: Array.isArray(probe) ? probe : [probe], ingest: overrides.ingest ?? ingest, previewPorts: overrides.previewPorts ?? previewPorts, intervalMs: overrides.intervalMs ?? 10, reconnectMs: 10,
@@ -518,7 +518,7 @@ test("a pylon archived 24 hours ago is deleted, its thread and conversation kept
   seedRegistry(registry, { nodes: [node] });
   const thread = addThread(registry, { node, boot: { image }, thread: { conversationId: "conv-1" as Thread["conversationId"] } });
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: true });
   const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, policy: soloPolicy, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
@@ -530,8 +530,8 @@ test("a pylon archived 24 hours ago is deleted, its thread and conversation kept
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "delete"]);
   const kept = registry.threads.thread(thread.id)!;
   assert.deepEqual([kept.status, kept.conversationId], ["archived", "conv-1"]);
-  assert.deepEqual(registry.threads.claudeEntries(thread.id), entries);
-  assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, transcriptStart, "the session's new transcript reads from its start");
+  assert.deepEqual(registry.threads.workerEntries(thread.id), entries);
+  assert.deepEqual(registry.threads.workerTranscript(thread.id)?.cursor, transcriptStart, "the session's new transcript reads from its start");
   registry.close();
 
   const after = openRegistry(path);
@@ -601,7 +601,7 @@ test("a thread unarchived while its pylon's delete runs boots fresh, its Claude 
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
   run(t, registry, fake.probe);
   await until("the spawn runs", () => fake.running().length === 1);
@@ -615,8 +615,8 @@ test("a thread unarchived while its pylon's delete runs boots fresh, its Claude 
   fake.finish(fake.running()[0]!);
   await until("the fresh spawn runs", () => fake.running().length === 1);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "delete", "spawn fresh"]);
-  assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, transcriptStart);
-  assert.deepEqual(registry.threads.claudeEntries(thread.id), entries);
+  assert.deepEqual(registry.threads.workerTranscript(thread.id)?.cursor, transcriptStart);
+  assert.deepEqual(registry.threads.workerEntries(thread.id), entries);
 });
 
 test("only a failed pylon whose archived disk was deleted loses its failure and boots fresh on unarchive", async (t) => {
@@ -657,7 +657,7 @@ test("a fresh spawn the disk delete did not cause, as a retry of a failed setup,
   const registry = openRegistry(tempDb());
   const thread = seed(registry);
   const cursor = { ...transcriptStart, offset: 9 };
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the spawn runs", () => fake.running().length === 1);
@@ -667,7 +667,7 @@ test("a fresh spawn the disk delete did not cause, as a retry of a failed setup,
   void loop.wake(node);
   await until("a fresh spawn runs", () => fake.running().length === 1 && fake.submitted.length === 2);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "spawn fresh"]);
-  assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, cursor);
+  assert.deepEqual(registry.threads.workerTranscript(thread.id)?.cursor, cursor);
 });
 
 test("a disk delete the probe forgot across a control-plane and probe restart still keeps the Claude entries and clears the failure", async (t) => {
@@ -675,7 +675,7 @@ test("a disk delete the probe forgot across a control-plane and probe restart st
   const { registry, shift } = shiftedRegistry(path);
   const thread = seed(registry);
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
   const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, policy: soloPolicy, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
@@ -702,19 +702,19 @@ test("a disk delete the probe forgot across a control-plane and probe restart st
   await until("the disk delete is finished", () => after.threads.diskDeleteRequestedAt(thread.pylonId) === undefined && after.threads.pylon(thread.pylonId)?.submitted === null);
   assert.equal(after.threads.pylon(thread.pylonId)?.failed, null);
   assert.deepEqual(after.threads.pylon(thread.pylonId)?.attempts, { count: 0, last: null }, "the deleted disk's failed attempts go with it");
-  assert.deepEqual(after.threads.claudeTranscript(thread.id)?.cursor, transcriptStart);
+  assert.deepEqual(after.threads.workerTranscript(thread.id)?.cursor, transcriptStart);
   after.threads.setThreadStatus(thread.id, "active");
   after.threads.recordActivity(thread.id, { human: Date.now() });
   await until("the fresh spawn runs", () => fake.running().length === 1);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "delete", "spawn fresh"]);
-  assert.deepEqual(after.threads.claudeEntries(thread.id), entries);
+  assert.deepEqual(after.threads.workerEntries(thread.id), entries);
 });
 
 test("an unarchive before the disk's delete ran keeps the old disk and the transcript's read, and a disk that never stopped keeps the disk delete", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
   const cursor = { ...transcriptStart, offset: 9 };
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: true });
   let refused = 0;
   const probe: ProbeClient = {
@@ -737,7 +737,7 @@ test("an unarchive before the disk's delete ran keeps the old disk and the trans
   assert.notEqual(registry.threads.diskDeleteRequestedAt(thread.pylonId), undefined, "a boot from before the request proves nothing");
   assert.equal(fake.pylons.get(thread.pylonId)?.phase, "running", "the old disk stays");
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh"]);
-  assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, cursor);
+  assert.deepEqual(registry.threads.workerTranscript(thread.id)?.cursor, cursor);
 });
 
 for (const listed of ["stopped", "running"] as const) {
@@ -746,7 +746,7 @@ test(`a stale ${listed} listing of a pylon whose delete the probe forgot keeps t
   const { registry, shift } = shiftedRegistry(path);
   const thread = seed(registry);
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
   const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, policy: soloPolicy, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
@@ -771,13 +771,13 @@ test(`a stale ${listed} listing of a pylon whose delete the probe forgot keeps t
   if (listed === "stopped") await until("the resume is sent", () => fake.running().length === 1);
   for (let i = 0; i < 3; i++) await settled(fake, loop);
   assert.notEqual(after.threads.diskDeleteRequestedAt(thread.pylonId), undefined, "a listing alone keeps the disk delete");
-  assert.deepEqual(after.threads.claudeTranscript(thread.id)?.cursor, { ...transcriptStart, offset: 9 });
+  assert.deepEqual(after.threads.workerTranscript(thread.id)?.cursor, { ...transcriptStart, offset: 9 });
 
   fake.pylons.delete(thread.pylonId);
   fake.announce();
   await until("the disk delete is finished", () => after.threads.diskDeleteRequestedAt(thread.pylonId) === undefined);
-  assert.deepEqual(after.threads.claudeTranscript(thread.id)?.cursor, transcriptStart);
-  assert.deepEqual(after.threads.claudeEntries(thread.id), entries);
+  assert.deepEqual(after.threads.workerTranscript(thread.id)?.cursor, transcriptStart);
+  assert.deepEqual(after.threads.workerEntries(thread.id), entries);
 });
 }
 
@@ -785,7 +785,7 @@ test("an old disk resumed after an unarchive before the disk's delete ran drops 
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
   const cursor = { ...transcriptStart, offset: 9 };
-  assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
+  assert.ok(registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries: [], cursor, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
   let refused = 0;
   const probe: ProbeClient = {
@@ -819,7 +819,7 @@ test("an old disk resumed after an unarchive before the disk's delete ran drops 
   await until("the disk delete is dropped", () => registry.threads.diskDeleteRequestedAt(thread.pylonId) === undefined);
   assert.equal(fake.pylons.get(thread.pylonId)?.phase, "running");
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "pause", "spawn resume"]);
-  assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, cursor);
+  assert.deepEqual(registry.threads.workerTranscript(thread.id)?.cursor, cursor);
 });
 
 test("each pass sends its pylons' spawns first and then the template builds recorded for its node", async (t) => {
@@ -1790,13 +1790,13 @@ test("a builder whose resume waits ten minutes keeps its pylon up past the agent
   const registry = openRegistry(tempDb());
   const longAgo = Date.now() - 60 * 60_000;
   const thread = seed(registry, { agentTurnRunning: true, lastAgentActivityAt: longAgo, lastHumanActivityAt: longAgo }, "fix it");
-  claudeWorkerAt(registry, thread.id, "started", { session: "s1" });
+  workerAt(registry, thread.id, "started", { session: "s1" });
   const fake = fakeNode({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   const since = Date.now() - 9 * 60_000;
   registry.threads.recordActivity(thread.id, { agentTurnRunning: false, agent: since });
-  registry.threads.saveClaudeResume(thread.id, { state: "waiting", turn: since, count: 2, from: since, due: since + 10 * 60_000 });
+  registry.threads.saveWorkerResume(thread.id, { state: "waiting", turn: since, count: 2, from: since, due: since + 10 * 60_000 });
   for (let pass = 0; pass < 20; pass++) {
     await settled(fake, loop);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1804,7 +1804,7 @@ test("a builder whose resume waits ten minutes keeps its pylon up past the agent
   assert.equal(fake.pylons.get(thread.pylonId)?.phase, "running", "nine minutes into its ten-minute wait, past the five idle ones");
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh"]);
   const over = Date.now() - 21 * 60_000;
-  registry.threads.saveClaudeResume(thread.id, { state: "waiting", turn: over, count: 2, from: over, due: over + 10 * 60_000 });
+  registry.threads.saveWorkerResume(thread.id, { state: "waiting", turn: over, count: 2, from: over, due: over + 10 * 60_000 });
   await until("the pylon pauses once the hold is over", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
 });
 
@@ -2569,10 +2569,10 @@ test("a deleted thread whose Claude launch was cut off has the launch failed, th
   const registry = openRegistry(tempDb());
   const thread = seed(registry, {}, "hello");
   registry.threads.setThreadStatus(thread.id, "deleted");
-  claudeWorkerAt(registry, thread.id, "starting", { session: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30" });
+  workerAt(registry, thread.id, "starting", { session: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30" });
   const fake = fakeNode({ autoFinish: true });
   run(t, registry, fake.probe);
-  await until("worker failed", () => registry.threads.claudeWorker(thread.id)?.state === "failed");
+  await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
   assert.deepEqual(fake.submitted, []);
 });
 
@@ -2849,7 +2849,7 @@ test("a queued Claude worker launches once after its pylon runs", async (t) => {
     return { kind: "open-session", terminal: "t1" };
   } };
   const loop = run(t, registry, probe);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   assert.deepEqual(commands, [{ kind: "open-session", harness: "claude-code", title: "t", resume: (commands[0] as { resume: string }).resume, prompt: "/poteto-mode implement it", model: "claude-opus-5-5" }]);
 });
@@ -2862,10 +2862,10 @@ test("a stalled Claude launch reports its screen and failed attention without re
     return { kind: "open-session", terminal: "t1", stalled: "no UserPromptSubmit within 30 seconds. The terminal showed:\nChoose the text style" };
   } };
   const loop = run(t, registry, probe, { log: () => {} });
-  await until("worker stalled", () => registry.threads.claudeWorker(thread.id)?.state === "stalled");
+  await until("worker stalled", () => registry.threads.worker(thread.id)?.state === "stalled");
   await loop.wake(node);
   assert.equal(launches, 1);
-  assert.match(registry.threads.claudeWorker(thread.id)!.message!, /Choose the text style/);
+  assert.match(registry.threads.worker(thread.id)!.message!, /Choose the text style/);
   assert.ok(registry.threads.events().some((e) => e.kind === "thread.failed" && String(e.payload.message).includes("Choose the text style")));
   assert.ok(registry.threads.events().some((e) => e.kind === "attention.changed" && e.payload.attention === "failed"));
 });
@@ -2876,8 +2876,8 @@ test("a launch error that says the launch stalled is a failed launch, since only
     throw new Error("Claude launch stalled: no UserPromptSubmit within 30 seconds");
   } };
   run(t, registry, probe, { log: () => {} });
-  await until("worker failed", () => registry.threads.claudeWorker(thread.id)?.state === "failed");
-  assert.match(registry.threads.claudeWorker(thread.id)!.message!, /Claude launch stalled: no UserPromptSubmit/);
+  await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
+  assert.match(registry.threads.worker(thread.id)!.message!, /Claude launch stalled: no UserPromptSubmit/);
 });
 
 test("a submission receipt wins over a late launch error without a contradictory failed event", async (t) => {
@@ -2891,10 +2891,10 @@ test("a submission receipt wins over a late launch error without a contradictory
     throw new Error("Herdr timed out waiting for readiness");
   } };
   const loop = run(t, registry, probe);
-  await until("worker submitted", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker submitted", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   assert.equal(launches, 1);
-  assert.equal(registry.threads.claudeWorker(thread.id)!.message, undefined);
+  assert.equal(registry.threads.worker(thread.id)!.message, undefined);
   assert.equal(registry.threads.events().some((e) => e.kind === "thread.failed"), false);
   assert.equal(registry.threads.events().filter((e) => e.kind === "attention.changed").at(-1)?.payload.attention, "working");
 });
@@ -2907,9 +2907,9 @@ test("a submission receipt wins over a late stalled result without a contradicto
     return { kind: "open-session", terminal: "t1", stalled: "no UserPromptSubmit within 30 seconds" };
   } };
   const loop = run(t, registry, probe);
-  await until("worker submitted", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker submitted", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
-  assert.equal(registry.threads.claudeWorker(thread.id)!.state, "started");
+  assert.equal(registry.threads.worker(thread.id)!.state, "started");
   assert.equal(registry.threads.events().some((e) => e.kind === "thread.failed"), false);
 });
 
@@ -2921,10 +2921,10 @@ test("a failed launch persists the same diagnostic it publishes and never resubm
     throw new Error("seeding Claude state failed: invalid JSON");
   } };
   const loop = run(t, registry, probe, { log: () => {} });
-  await until("worker failed", () => registry.threads.claudeWorker(thread.id)?.state === "failed");
+  await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
   await loop.wake(node);
   assert.equal(launches, 1);
-  const worker = registry.threads.claudeWorker(thread.id)!;
+  const worker = registry.threads.worker(thread.id)!;
   assert.match(worker.message!, /seeding Claude state failed: invalid JSON/);
   assert.equal(registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, worker.message);
   assert.equal(registry.threads.events().filter((e) => e.kind === "attention.changed").at(-1)?.payload.attention, "failed");
@@ -2950,9 +2950,9 @@ test("a Claude launch whose probe restarts mid-way is sent again under its sessi
   const commands: PylonCommand[] = [];
   const logged: string[] = [];
   run(t, registry, restartingProbe(fake, ["restart", "restart", { kind: "open-session", terminal: "t1" }], commands), { log: (line) => logged.push(line) });
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   assert.equal(commands.length, 3);
-  assert.deepEqual(new Set(commands.map((c) => c.kind === "open-session" && c.resume)), new Set([registry.threads.claudeWorker(thread.id)!.session]), "every send names the session recorded before the first");
+  assert.deepEqual(new Set(commands.map((c) => c.kind === "open-session" && c.resume)), new Set([registry.threads.worker(thread.id)!.session]), "every send names the session recorded before the first");
   assert.equal(registry.threads.events().some((e) => e.kind === "thread.failed"), false);
   assert.ok(logged.some((line) => line.includes("the Claude launch lost its probe (rj-firebat: socket hang up). Sending it again")));
 });
@@ -2977,8 +2977,8 @@ test("a pass wakes a paused pylon while another's Claude launch on its node wait
   await until("the pylon is paused", () => registry.threads.pylon(paused.pylonId)?.pauses === 1);
 
   // Its pylon sorts first, so a pass that waited on its launch would never reach the paused pylon.
-  const builder = addThread(registry, { node, boot: { image }, thread: { id: "th-aaaaaaaaaaaa" as Thread["id"] }, claudePrompt: "hello" });
-  await until("the launch waits on the probe", () => registry.threads.claudeWorker(builder.id)?.state === "starting");
+  const builder = addThread(registry, { node, boot: { image }, thread: { id: "th-aaaaaaaaaaaa" as Thread["id"] }, workerPrompt: "hello" });
+  await until("the launch waits on the probe", () => registry.threads.worker(builder.id)?.state === "starting");
   registry.threads.setThreadStatus(paused.id, "active");
   registry.threads.recordActivity(paused.id, { human: Date.now() });
   await until("the wake's pass ends", watch(loop.wake(node)));
@@ -2986,8 +2986,8 @@ test("a pass wakes a paused pylon while another's Claude launch on its node wait
   assert.equal(commands.length, 0, "the launch has not been answered");
 
   answer();
-  await until("worker started", () => registry.threads.claudeWorker(builder.id)?.state === "started");
-  assert.deepEqual(commands.map((c) => c.kind === "open-session" && c.resume), [registry.threads.claudeWorker(builder.id)!.session, registry.threads.claudeWorker(builder.id)!.session]);
+  await until("worker started", () => registry.threads.worker(builder.id)?.state === "started");
+  assert.deepEqual(commands.map((c) => c.kind === "open-session" && c.resume), [registry.threads.worker(builder.id)!.session, registry.threads.worker(builder.id)!.session]);
   assert.ok(logged.some((line) => line.includes("the Claude launch lost its probe")));
 });
 
@@ -2999,21 +2999,21 @@ test("a Claude launch whose probe stays away fails once the wait is over", async
     fake.disconnect();
     throw Object.assign(new Error(`${node}: socket hang up`), { code: "unreachable" });
   } };
-  run(t, registry, probe, { log: () => {}, claudeLaunchRetryMs: 200 });
-  await until("worker failed", () => registry.threads.claudeWorker(thread.id)?.state === "failed");
+  run(t, registry, probe, { log: () => {}, workerLaunchRetryMs: 200 });
+  await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
   assert.equal(commands.length, 1);
-  assert.match(registry.threads.claudeWorker(thread.id)!.message!, /socket hang up, and the probe did not come back within 0\.2 seconds$/);
+  assert.match(registry.threads.worker(thread.id)!.message!, /socket hang up, and the probe did not come back within 0\.2 seconds$/);
   assert.ok(registry.threads.events().some((e) => e.kind === "thread.failed"));
 });
 
 test("a Claude launch a control plane restart cut off goes again under its session", async (t) => {
   const registry = openRegistry(tempDb());
   const thread = seed(registry, {}, "hello");
-  claudeWorkerAt(registry, thread.id, "starting", { session: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30" });
+  workerAt(registry, thread.id, "starting", { session: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30" });
   const fake = fakeNode({ autoFinish: true });
   const commands: PylonCommand[] = [];
   run(t, registry, restartingProbe(fake, [{ kind: "open-session", terminal: "t1" }], commands));
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   assert.deepEqual(commands.map((c) => c.kind === "open-session" && c.resume), ["6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30"]);
 });
 
@@ -3041,8 +3041,8 @@ test("a Claude launch a control plane restart cut off before it recorded a sessi
   const fake = fakeNode({ autoFinish: true });
   const sent: PylonCommand[] = [];
   run(t, registry, restartingProbe(fake, [], sent));
-  await until("worker failed", () => registry.threads.claudeWorker(thread.id)?.state === "failed");
-  assert.equal(registry.threads.claudeWorker(thread.id)!.message, "Claude launch was interrupted; attach to check before starting another session");
+  await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
+  assert.equal(registry.threads.worker(thread.id)!.message, "Claude launch was interrupted; attach to check before starting another session");
   assert.deepEqual(sent, []);
 });
 
@@ -3177,11 +3177,11 @@ test("a fresh spawn on a probe with initialLaunch fences the Claude session ID a
     },
   };
   const loop = run(t, registry, probe);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   const spawn = fake.submitted.find((j) => j.kind === "spawn");
   assert.ok(spawn?.kind === "spawn" && spawn.initialSession !== undefined, "fresh spawn carries initialSession");
-  const session = registry.threads.claudeWorker(thread.id)!.session;
+  const session = registry.threads.worker(thread.id)!.session;
   assert.equal(spawn.initialSession.resume, session);
   assert.equal(spawn.initialSession.prompt, "/poteto-mode ship it");
   assert.equal(spawn.initialSession.model, "claude-opus-5-5");
@@ -3206,16 +3206,16 @@ test("a fresh spawn's initialSession uses the thread worker's harness rather tha
     },
   };
   const thread = testThread();
-  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "ship it", harness: "alt-terminal" } });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { worker: { prompt: "ship it", harness: "alt-terminal" } });
   const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
   const commands: PylonCommand[] = [];
   const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "open-session", terminal: "t1" }; } };
   const loop = run(t, registry, probe);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   const spawn = fake.submitted.find((j) => j.kind === "spawn");
   assert.ok(spawn?.kind === "spawn" && spawn.initialSession !== undefined, "terminal worker spawn carries initialSession");
-  const session = registry.threads.claudeWorker(thread.id)!.session;
+  const session = registry.threads.worker(thread.id)!.session;
   assert.deepEqual(spawn.initialSession, { harness: "alt-terminal", title: thread.title, resume: session, prompt: "ship it" });
   assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
 });
@@ -3225,17 +3225,17 @@ test("an ACP worker's fresh spawn carries no initialSession, and its launch send
   seedRegistry(registry, { nodes: [node] });
   const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
   const thread = testThread();
-  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "fix the bug", harness: "fake-acp" } });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { worker: { prompt: "fix the bug", harness: "fake-acp" } });
   const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
   const commands: PylonCommand[] = [];
   const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-worker", outcome: "sent", terminal: "/home/user/.nexus/workers/s.jsonl", resumed: true }; } };
   const loop = run(t, registry, probe);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   const spawn = fake.submitted.find((j) => j.kind === "spawn");
   assert.ok(spawn?.kind === "spawn");
   assert.equal(spawn.initialSession, undefined, "an initialSession is a prompted Claude launch");
-  const { session } = registry.threads.claudeWorker(thread.id)!;
+  const { session } = registry.threads.worker(thread.id)!;
   assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session, text: "fix the bug", requestId: `launch:${session}` }]);
 });
 
@@ -3248,18 +3248,18 @@ test("an ACP worker a handoff started launches once its seed is applied, and its
     from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) },
     conversation: { harness: "fake-acp", session: "s-laptop", files: [{ path: "s-laptop.jsonl" }] }, session: "s-laptop", seeded: null,
   } satisfies WorkerHandoff;
-  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "recall", harness: "fake-acp", handoff } });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { worker: { prompt: "recall", harness: "fake-acp", handoff } });
   const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
   const commands: PylonCommand[] = [];
   const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-worker", outcome: "sent", terminal: "/home/user/.nexus/workers/s-laptop.jsonl", resumed: true }; } };
   const loop = run(t, registry, probe);
   await until("the pylon runs", () => fake.submitted.some((j) => j.kind === "spawn"));
   await loop.wake(node);
-  assert.deepEqual([registry.threads.claudeWorker(thread.id)!.state, commands], ["seeding", []], "no launch goes before the seed");
+  assert.deepEqual([registry.threads.worker(thread.id)!.state, commands], ["seeding", []], "no launch goes before the seed");
 
-  registry.threads.seedClaudeWorker(thread.id, null, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
+  registry.threads.seedWorker(thread.id, null, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
   await loop.wake(node);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session: "s-laptop", text: "recall", requestId: "launch:s-laptop", load: "s-laptop" }]);
 });
 
@@ -3267,7 +3267,7 @@ test("a probe without initialLaunch receives no initialSession on spawn", async 
   const { registry, thread, fake } = opened({ autoFinish: true }, "/poteto-mode older probe");
   const probe: ProbeClient = { ...fake.probe, command: async () => ({ kind: "open-session", terminal: "t1" }) };
   const loop = run(t, registry, probe);
-  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await until("worker started", () => registry.threads.worker(thread.id)?.state === "started");
   await loop.wake(node);
   const spawn = fake.submitted.find((j) => j.kind === "spawn");
   assert.ok(spawn?.kind === "spawn");

@@ -14,7 +14,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
-import type { ClaudeSent } from "../contract/threads.ts";
+import type { WorkerSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { probeSupports } from "./placement.ts";
 import { bootWorkerDriver, resolveWorkerHarness, textSha256 } from "./worker-driver.ts";
@@ -39,8 +39,8 @@ export interface AutomatedMessage { id: string; text: string; sender: Sender }
 /** `later` typed nothing, such as while the pylon wakes. Send the same message again on a later pass. */
 export type Inbox = (t: Thread, message: AutomatedMessage) => Promise<"delivered" | "later">;
 
-type ClaudeTyped =
-  | { kind: "sent"; sent: ClaudeSent }
+type WorkerTyped =
+  | { kind: "sent"; sent: WorkerSent }
   /** Nothing was typed and the request ID is forgotten, so a resend types it. */
   | { kind: "nothing"; outcome: "blocked" | "starting" | "moved"; terminal: string }
   /**
@@ -55,7 +55,7 @@ type ClaudeTyped =
  * only a pylon found not running, which typed nothing, forgets it. A fenced ID is asked after, never typed: its first
  * answer may only have been lost, as when the wait for it ran out while the probe still had it queued.
  */
-export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<ClaudeTyped> {
+export function sendToWorker(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<WorkerTyped> {
   const held = attempts.get(registry) ?? keyedSerialQueue<string>();
   attempts.set(registry, held);
   return held.run(`${thread} ${requestId}`, () => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
@@ -67,8 +67,8 @@ export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, sessio
  */
 const attempts = new WeakMap<InboxRegistry, ReturnType<typeof keyedSerialQueue<string>>>();
 
-async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<ClaudeTyped> {
-  const stored = registry.threads.claudeMessage(thread, requestId);
+async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<WorkerTyped> {
+  const stored = registry.threads.workerMessage(thread, requestId);
   if (stored?.state === "sent") return { kind: "sent", sent: stored.result };
   let result: Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
   if (stored?.state === "sending") {
@@ -87,26 +87,26 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     const t = registry.threads.thread(thread);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
     const node = pylon === undefined ? undefined : registry.nodes.node(pylon.node);
-    const worker = registry.threads.claudeWorker(thread);
+    const worker = registry.threads.worker(thread);
     const harness = resolveWorkerHarness(worker?.harness);
     const driver = bootWorkerDriver(harness, pylon?.boot.harnesses);
     if (text.length > inlinePromptChars && !probeSupports.longPrompts(node?.observation)) {
       throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send ${driver.shortName} a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
     }
-    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });
+    registry.threads.setWorkerMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });
     try {
       result = await ask(driver.sendCommand({ session, text, requestId, model, handoff: worker?.handoff })) as Extract<CommandResult, { kind: "send-worker" }>;
     } catch (err) {
-      if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
+      if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setWorkerMessage(thread, requestId, null);
       throw err;
     }
   }
   if (result.outcome === "blocked" || result.outcome === "starting" || result.outcome === "moved") {
-    registry.threads.setClaudeMessage(thread, requestId, null);
+    registry.threads.setWorkerMessage(thread, requestId, null);
     return { kind: "nothing", outcome: result.outcome, terminal: result.terminal };
   }
-  const sent: ClaudeSent = { session, outcome: result.outcome, resumed: result.resumed };
-  registry.threads.setClaudeMessage(thread, requestId, { state: "sent", result: sent });
+  const sent: WorkerSent = { session, outcome: result.outcome, resumed: result.resumed };
+  registry.threads.setWorkerMessage(thread, requestId, { state: "sent", result: sent });
   return { kind: "sent", sent };
 }
 
@@ -122,7 +122,7 @@ export type PromptSenders = (text: string) => Sender | null;
 export function promptSenders(registry: InboxRegistry, thread: ThreadId): PromptSenders {
   const typed = new Map<string, Sender | "person">();
   let before = false;
-  for (const { sender, sha256 } of registry.threads.claudeMessageSenders(thread)) {
+  for (const { sender, sha256 } of registry.threads.workerMessageSenders(thread)) {
     if (sender === "unknown") before = true;
     // The person typing what Nexus once did is the person.
     else if (sha256 !== null && typed.get(sha256) !== "person") typed.set(sha256, sender);
@@ -154,9 +154,9 @@ export function agentInbox(options: { registry: InboxRegistry; harness: Pick<Har
     const { worker } = agent;
     const probe = runningProbe(registry, probes, t, "work");
     if (worker.session === null || probe === null) return "later";
-    let typed: ClaudeTyped;
+    let typed: WorkerTyped;
     try {
-      typed = await typeIntoClaude(registry, t.id, worker.session, worker.model, message.id, typeable(message.text), (command) => probe.command(t.pylonId, command), message.sender);
+      typed = await sendToWorker(registry, t.id, worker.session, worker.model, message.id, typeable(message.text), (command) => probe.command(t.pylonId, command), message.sender);
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") return "later";
       throw err;

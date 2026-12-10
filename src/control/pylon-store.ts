@@ -12,7 +12,7 @@ import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import type { NodeObservation, TerminalStatus } from "../protocol/observations.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { PylonRecord } from "./tick.ts";
-import { clockSkewMs } from "./claude-worker.ts";
+import { clockSkewMs } from "./thread-worker.ts";
 import { observedIn, type NodeStore } from "./node-store.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import type { AppendEvent } from "./event-log.ts";

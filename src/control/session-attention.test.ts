@@ -1,5 +1,5 @@
 import { test, type TestContext } from "node:test";
-import { claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { workerAt } from "../test-support/registry-kit.ts";
 import assert from "node:assert/strict";
 import type { Thread, ThreadRow } from "../contract/threads.ts";
 import type { ImageId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
@@ -22,7 +22,7 @@ async function claudeThread(t: TestContext, failed?: string) {
   const res = await s.call("POST", "/v1/threads", { project: "acme", title: "Fix checkout", claude: "Fix checkout" });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   const thread = res.body as Thread;
-  claudeWorkerAt(s.registry, thread.id, failed === undefined ? "started" : "failed", { session: "builder", ...failed === undefined ? {} : { message: failed } });
+  workerAt(s.registry, thread.id, failed === undefined ? "started" : "failed", { session: "builder", ...failed === undefined ? {} : { message: failed } });
   let sequence = 0;
   const report = (kind: "session.turn-started" | "session.turn-ended" | "session.ended", session: string) =>
     s.registry.threads.reportSession(node, { sequence: ++sequence, pylon: thread.pylonId, time: Date.now(), event: { kind, session, at: Date.now() + sequence } });

@@ -55,7 +55,7 @@ test("bob's pylon never receives alice's files, and hers boots with them staged 
   assert.equal(his.boot.ownerSetup, undefined);
   assert.ok(!his.text.includes(line) && !his.text.includes(".nexus/own"), "nothing bob's pylon is sent holds alice's files or the hook");
   const started = await s.start(tailnet.alice);
-  assert.equal(s.registry.threads.claudeWorker(started.id as ThreadId)?.prompt, "work on it", "a shared install does not prefix Claude prompts with /poteto-mode");
+  assert.equal(s.registry.threads.worker(started.id as ThreadId)?.prompt, "work on it", "a shared install does not prefix Claude prompts with /poteto-mode");
 });
 
 test("a pylon keeps the files of its start for life, as the loop renders its overlay again", async (t) => {
@@ -289,10 +289,10 @@ test("on a solo install, operator's synced files, bundle and Claude prefix reach
   const hooks = bootHooks(pylon.boot);
   assert.ok(hooks.some((h) => h.includes("own setup: kept")), "keeps image settings before dotfiles pull");
   assert.ok(hooks.some((h) => h.includes("own setup: unpacked bundle")), "boot hook unpacks the bundle");
-  assert.equal(s.registry.threads.claudeWorker(started.body.id as ThreadId)?.prompt, "/work-mode fix the bug");
+  assert.equal(s.registry.threads.worker(started.body.id as ThreadId)?.prompt, "/work-mode fix the bug");
 
   const reviewer = await s.startThread({ request: { project: "acme", title: "Review #1", claude: "Review PR" }, caller: "nexus-review", owner: operator, role: "reviewer" });
-  assert.equal(s.registry.threads.claudeWorker(reviewer.id)?.prompt, "Review PR", "a reviewer prompt gets no prefix");
+  assert.equal(s.registry.threads.worker(reviewer.id)?.prompt, "Review PR", "a reviewer prompt gets no prefix");
 });
 
 test("on a shared install, a person's configured Claude prefix applies only to their own threads", async (t) => {
@@ -301,8 +301,8 @@ test("on a shared install, a person's configured Claude prefix applies only to t
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const hers = await s.start(tailnet.alice);
   const his = await s.start(tailnet.bob);
-  assert.equal(s.registry.threads.claudeWorker(hers.id as ThreadId)?.prompt, "/work-mode work on it");
-  assert.equal(s.registry.threads.claudeWorker(his.id as ThreadId)?.prompt, "work on it");
+  assert.equal(s.registry.threads.worker(hers.id as ThreadId)?.prompt, "/work-mode work on it");
+  assert.equal(s.registry.threads.worker(his.id as ThreadId)?.prompt, "work on it");
 });
 
 test("a files-only sync on a solo install refuses a probe without ownerGrants or initialLaunch with probe-too-old, while a start with no synced files still works", async (t) => {
@@ -411,7 +411,7 @@ test("a pipeline item refused for Claude prompt length before queuing is held in
   assert.equal(started.status, 200);
   assert.equal(started.body.phase.kind, "building", JSON.stringify(started.body));
   assert.ok(started.body.thread !== null);
-  assert.equal(s.registry.threads.claudeWorker(started.body.thread as ThreadId)?.prompt, atLimit);
+  assert.equal(s.registry.threads.worker(started.body.thread as ThreadId)?.prompt, atLimit);
 
   // Shortening the brief also lets a held item start under the configured prefix.
   const second = await s.call("POST", "/v1/items", { project: "acme", title: "Shortened later", claude: atLimit });
@@ -428,7 +428,7 @@ test("a pipeline item refused for Claude prompt length before queuing is held in
   await s.queue!.poll();
   const secondStarted = await s.call("GET", `/v1/items/${secondId}`);
   assert.equal(secondStarted.body.phase.kind, "building", JSON.stringify(secondStarted.body));
-  assert.equal(s.registry.threads.claudeWorker(secondStarted.body.thread as ThreadId)?.prompt, `/work-mode ${shorter}`);
+  assert.equal(s.registry.threads.worker(secondStarted.body.thread as ThreadId)?.prompt, `/work-mode ${shorter}`);
 });
 
 test("a pipeline item cancelled while its owner's prefix read is in flight is neither queued nor started", async (t) => {

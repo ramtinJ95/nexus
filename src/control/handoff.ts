@@ -15,7 +15,7 @@ import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../foundation/ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import { workerDriverFor } from "./worker-driver.ts";
@@ -213,7 +213,7 @@ export function recordSeed(registry: Pick<Registry, "threads" | "now" | "harness
   const { conversation } = handoff;
   const transcript = conversation !== undefined && workerDriverFor(conversation.harness, registry.harnesses).handoff.seedsTranscript ? seeded : null;
   const at = registry.now();
-  if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
+  if (!registry.threads.seedWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
 
 /** What the pipe's client is told when the script ran but the control plane could not record its seed. */

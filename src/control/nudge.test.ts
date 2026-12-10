@@ -5,7 +5,7 @@ import { cpSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { testPr, testPylon, testQueued, testRegistry, testThread, claudeWorkerAt, storedTranscripts } from "../test-support/registry-kit.ts";
+import { testPr, testPylon, testQueued, testRegistry, testThread, workerAt, storedTranscripts } from "../test-support/registry-kit.ts";
 import { agentInbox, type Inbox } from "./inbox.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { builderNudger } from "./nudge.ts";
@@ -106,8 +106,8 @@ function fixture(t: import("node:test").TestContext) {
     const thread = testThread({ id: id as ThreadId, title: id, project: (options.project ?? "reviewed") as ProjectId, conversationId: options.claude ? null : "1", startedBy: options.startedBy ?? "nLAPTOP", createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: `https://github.com/${repo}.git`, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: `https://github.com/${repo}.git`, ref: "main" } } });
     if (options.claude) {
-      registry.threads.createThread(thread, pylon, { claude: { prompt: "build the cache", model: "claude-opus-5-5" } });
-      claudeWorkerAt(registry, thread.id, "started", { session });
+      registry.threads.createThread(thread, pylon, { worker: { prompt: "build the cache", model: "claude-opus-5-5" } });
+      workerAt(registry, thread.id, "started", { session });
       claudes.add(thread.id);
       claudeSeq.set(thread.id, 0);
       transcript(thread.id, [{ kind: "prompt", at: 1, text: "build the cache", from: "person" }]);
@@ -123,7 +123,7 @@ function fixture(t: import("node:test").TestContext) {
   /** A read of the worker's transcript. `reset` replaces every entry kept so far, as a read of a new session does. */
   function transcript(id: ThreadId, entries: WorkerEntry[], reset = false) {
     const from = claudeSeq.get(id)!;
-    registry.threads.appendClaudeRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
+    registry.threads.appendWorkerRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
     claudeSeq.set(id, from + 1);
   }
   /** The agent answers and its turn ends now. */
@@ -467,7 +467,7 @@ test("a Claude worker builder is nudged by typing into its session, and a person
   assert.equal(f.typed.length, 2);
   assert.deepEqual(f.registry.nudges.nudge(theirs), { state: "left-alone" });
   f.transcript(theirs, [{ kind: "prompt", at: f.now, text: "build the cache", from: "person" }], true);
-  assert.ok(!f.registry.threads.claudeEntries(theirs).some((e) => e.kind === "prompt" && e.text.startsWith("Wait for me")));
+  assert.ok(!f.registry.threads.workerEntries(theirs).some((e) => e.kind === "prompt" && e.text.startsWith("Wait for me")));
   f.tick(1_000);
   f.turn(theirs);
   f.tick(gitPollMs);

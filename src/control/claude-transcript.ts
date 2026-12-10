@@ -327,7 +327,7 @@ const blocks = table<Block>({
   tool_use: (block, at) => [{ kind: "tool", at, id: cut(str(block.id, "id"), textLimits.summary), name: cut(str(block.name, "name"), textLimits.summary), input: cutStrings(fields(block.input, "input")) as Record<string, unknown> }],
 });
 
-/** The text of the notice entry written when a Claude Code turn is interrupted by the person, matched by claude-worker.ts. */
+/** The text of the notice entry written when a Claude Code turn is interrupted by the person, matched by thread-worker.ts. */
 export const interruptedNotice = "Interrupted";
 
 const interruptions = new Set(["[Request interrupted by user]", "[Request interrupted by user for tool use]"]);

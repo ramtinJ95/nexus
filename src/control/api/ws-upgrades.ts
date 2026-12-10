@@ -94,7 +94,7 @@ export function wsUpgrades(options: WsUpgradesOptions) {
 
   /** The Core terminal an attach to the thread shows: its worker's, while the node reports it running. */
   function agentTerminal(t: Thread): string | null {
-    const worker = registry.threads.claudeWorker(t.id);
+    const worker = registry.threads.worker(t.id);
     if (worker === undefined || worker.session === null) return null;
     return registry.threads.sessions(t.pylonId).find((s) => s.state === "running" && s.harness === worker.harness && s.harnessSessionId === worker.session)?.terminal ?? null;
   }
@@ -230,7 +230,7 @@ export function wsUpgrades(options: WsUpgradesOptions) {
     if (files.some((bytes) => bytes === 0 || bytes > maxFileBytes)) throw new Refusal("invalid", sizes);
     const t = thread(id);
     guard(t, { status: "active" });
-    const worker = registry.threads.claudeWorker(t.id);
+    const worker = registry.threads.worker(t.id);
     const handoff = worker?.handoff;
     if (worker === undefined || handoff === undefined) throw new Refusal("conflict", `thread ${t.id} was not started by a handoff, so it takes no seed`);
     if (worker.state !== "seeding") throw new Refusal("conflict", `thread ${t.id} has its handoff's seed already, and a second would overwrite what its session did since`);

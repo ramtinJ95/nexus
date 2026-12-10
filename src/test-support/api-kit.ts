@@ -1,6 +1,6 @@
 /** The API wired as the control plane wires it, over a fake harness and probe, for the API, dashboard and CLI suites. */
 import type { BootInputs } from "../protocol/spawn.ts";
-import { claudeWorkerAt } from "./registry-kit.ts";
+import { workerAt } from "./registry-kit.ts";
 import type { DeploymentOptions } from "../control/api/release-routes.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -193,7 +193,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
-    registry: _r, people: _p, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
+    registry: _r, people: _p, logins: _l, setups: _s, harness: _h, workers: _w2, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
     host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride,
@@ -202,7 +202,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const composed = await composeControlPlane({
     registry,
     probes,
-    claudeProbes: apiProbes ?? probes,
+    workerProbes: apiProbes ?? probes,
     people,
     policy,
     logins,
@@ -461,7 +461,7 @@ export async function withClaude(t: import("node:test").TestContext) {
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix it" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const thread = started.body as Thread;
-  claudeWorkerAt(s.registry, thread.id, "started", { session: claudeSession });
+  workerAt(s.registry, thread.id, "started", { session: claudeSession });
   const projects = await tempDir("nexus-claude-projects-", t);
   await mkdir(join(projects, "-home-user-workspace-repo"));
   // The asks the pylon's hook reports waiting, which a test sets.

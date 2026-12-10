@@ -183,7 +183,7 @@ export async function launchPlan(row: Row): Promise<PlanResult> {
     const launchedFor = (id: ThreadId | undefined) => {
       const thread = id === undefined ? undefined : s.registry.threads.thread(id);
       return thread !== undefined && jobs.some((job) => job.kind === "spawn" && job.pylonId === thread.pylonId)
-        && (s.registry.threads.claudeWorker(thread.id) === undefined || commands.some(([pylonId]) => pylonId === thread.pylonId));
+        && (s.registry.threads.worker(thread.id) === undefined || commands.some(([pylonId]) => pylonId === thread.pylonId));
     };
     await until("the builder's pylon spawns and its Claude launch is sent", () => launchedFor(builder.id), 10_000);
     const recorded = {
@@ -204,7 +204,7 @@ export async function launchPlan(row: Row): Promise<PlanResult> {
         poll: async () => ({ pr, detail: { head: "1".repeat(40), branch: "fix-checkout", base: "main", body: "Fixes the checkout.", mergeCommit: null }, failures: [], comments: [] }),
       },
       inbox: async () => "delivered",
-      agentState: async (target, since) => ({ ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }),
+      agentState: async (target, since) => ({ ...heard(target, s.registry.threads.workerEntries(target.id), since), replies: [], failure: null }),
       personWrote: async () => false, brief: async () => null,
       runs: () => { const none = { start: async () => ({ refused: "no check here", room: false }), step: () => ({ kind: "void" as const }), result: () => null, discard: () => {} }; return { checks: none, live: none }; },
       release: { self: undefined, repo: "ramtinJ95/nexus", branch: "main" }, wake: () => {}, log: () => {},

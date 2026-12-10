@@ -1,6 +1,6 @@
 /**
  * The launch of a worker thread's session, moved along before each tick of its pylon through the worker's
- * states (claude-worker.ts).
+ * states (thread-worker.ts).
  *
  * A launch waits up to 40 seconds on the probe, and longer across a probe restart, so it runs beside the node's pass,
  * one per thread. The pass skips the pylon's tick while its launch runs, and the launch wakes the node when it ends.
@@ -16,11 +16,11 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
-import { clockSkewMs, type ClaudeWorker } from "./claude-worker.ts";
+import { clockSkewMs, type ThreadWorker } from "./thread-worker.ts";
 import type { Thread } from "../contract/threads.ts";
 import { bootWorkerDriver, threadWorkerDriver } from "./worker-driver.ts";
 
-type ClaudeLaunchRegistry = Pick<Registry, "threads">;
+type WorkerLaunchRegistry = Pick<Registry, "threads">;
 
 /** The node's probe and its observe link. */
 export interface LaunchLink {
@@ -31,7 +31,7 @@ export interface LaunchLink {
   wake(): void;
 }
 
-export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (message: string) => void; retryMs: number; shutdown: AbortSignal }): {
+export function workerLaunch(options: { registry: WorkerLaunchRegistry; log: (message: string) => void; retryMs: number; shutdown: AbortSignal }): {
   /**
    * Moves the thread's worker launch along before its pylon's tick, and starts it beside the pass when it is due.
    * "skip" means this pass does not tick the pylon, because its launch runs.
@@ -39,23 +39,23 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
   step(thread: Thread, pylonId: PylonId, observation: NodeObservation | null, link: LaunchLink): "tick" | "skip";
   settled(): Promise<void>;
 } {
-  const { registry, log, retryMs: claudeLaunchRetryMs, shutdown } = options;
+  const { registry, log, retryMs: workerLaunchRetryMs, shutdown } = options;
   const running = new Map<ThreadId, Promise<void>>();
 
   function step(thread: Thread, pylonId: PylonId, nodeObservation: NodeObservation | null, link: LaunchLink): "tick" | "skip" {
     // Its worker stays starting until the launch ends, which the checks below would read as a launch cut off.
     if (running.has(thread.id)) return "skip";
-    const worker = registry.threads.claudeWorker(thread.id);
+    const worker = registry.threads.worker(thread.id);
     const listed = listsRunning(registry, nodeObservation, pylonId, "work");
     // A launch this process did not finish, as one a control plane restart cut off, goes again under the session it
     // recorded. It fails without one, and for a deleted thread, whose pylon does not run again.
     if (worker?.state === "starting" && nodeObservation !== null && (worker.session === null || thread.status === "deleted")) {
       const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
-      registry.threads.moveClaudeWorker(thread.id, { to: "failed", message: `${name} launch was interrupted; attach to check before starting another session` });
+      registry.threads.moveWorker(thread.id, { to: "failed", message: `${name} launch was interrupted; attach to check before starting another session` });
     } else if ((worker?.state === "pending" || worker?.state === "starting") && thread.status === "active" && listed) {
       // A handoff's seed wrote its transcript under the session picked at its start, which is the one to resume.
       const session = worker.state === "starting" ? worker.session! : worker.handoff?.session ?? randomUUID();
-      registry.threads.moveClaudeWorker(thread.id, { to: "starting", session });
+      registry.threads.moveWorker(thread.id, { to: "starting", session });
       running.set(thread.id, send(thread, worker, session, pylonId, link).finally(() => {
         running.delete(thread.id);
         link.wake();
@@ -65,19 +65,19 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     return "tick";
   }
 
-  async function send(thread: Thread, worker: ClaudeWorker, session: string, pylonId: PylonId, link: LaunchLink): Promise<void> {
+  async function send(thread: Thread, worker: ThreadWorker, session: string, pylonId: PylonId, link: LaunchLink): Promise<void> {
     const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
     // A launch a shutdown cut off has not failed.
     const unfinished = (to: "stalled" | "failed", why: string) =>
-      !shutdown.aborted && registry.threads.moveClaudeWorker(thread.id, { to, message: `${name} launch did not complete; attach to check before starting another session: ${why}` });
+      !shutdown.aborted && registry.threads.moveWorker(thread.id, { to, message: `${name} launch did not complete; attach to check before starting another session: ${why}` });
     // A minute before it is sent, so the turn's own hook, stamped by the pylon's clock, comes after it and replaces it.
     const sent = Date.now() - clockSkewMs;
     try {
       // A send names its request after the session, so one sent again sends nothing more.
       const driver = threadWorkerDriver(registry, thread, worker.harness);
-      const result = await launchClaude(link, pylonId, driver.launchCommand({ title: thread.title, session, prompt: worker.prompt, model: worker.model, handoff: worker.handoff }), driver.shortName);
+      const result = await launchWorker(link, pylonId, driver.launchCommand({ title: thread.title, session, prompt: worker.prompt, model: worker.model, handoff: worker.handoff }), driver.shortName);
       const stalled = result.kind === "open-session" ? result.stalled : undefined;
-      if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });
+      if (stalled === undefined) registry.threads.moveWorker(thread.id, { to: "started", at: sent });
       else unfinished("stalled", stalled);
     } catch (err) {
       if (unfinished("failed", (err as Error).message)) log(`${pylonId}: the ${name} launch failed: ${(err as Error).message}`);
@@ -91,14 +91,14 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
    * pylon how far the launch got (sessions.ts openSession), and an ACP worker's first send carries a request ID the
    * probe sends once.
    */
-  async function launchClaude(link: LaunchLink, pylonId: PylonId, command: PylonCommand, name: string): Promise<CommandResult> {
-    const until = Date.now() + claudeLaunchRetryMs;
+  async function launchWorker(link: LaunchLink, pylonId: PylonId, command: PylonCommand, name: string): Promise<CommandResult> {
+    const until = Date.now() + workerLaunchRetryMs;
     for (;;) {
       try {
         return await link.probe.command(pylonId, command);
       } catch (err) {
         if ((err as Partial<ProbeError>).code !== "unreachable") throw err;
-        if (!await link.snapshot(until - Date.now())) throw new Error(`${(err as Error).message}, and the probe did not come back within ${claudeLaunchRetryMs / 1000} seconds`);
+        if (!await link.snapshot(until - Date.now())) throw new Error(`${(err as Error).message}, and the probe did not come back within ${workerLaunchRetryMs / 1000} seconds`);
         log(`${pylonId}: the ${name} launch lost its probe (${(err as Error).message}). Sending it again`);
       }
     }

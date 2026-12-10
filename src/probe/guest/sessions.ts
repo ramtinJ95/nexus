@@ -443,7 +443,7 @@ function relaunchedFrom(file: SessionsFile): RecordedSession[] {
  * closed. `lock` runs the relaunch while no send or launch of those sessions does, so none of them starts a session the
  * relaunch is bringing back.
  */
-export async function relaunchSessions(guest: Guest, lock: ClaudeSessionLock): Promise<readonly RelaunchOutcome[]> {
+export async function relaunchSessions(guest: Guest, lock: WorkerSessionLock): Promise<readonly RelaunchOutcome[]> {
   const file = await readSessionsFile(guest);
   if (file === null) return [];
   const records = [...file.sessions, ...file.failed.map((f) => f.record)];
@@ -452,8 +452,8 @@ export async function relaunchSessions(guest: Guest, lock: ClaudeSessionLock): P
   return lock(records.flatMap((r) => launcherIn(known, r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records, known));
 }
 
-/** Runs `work` while no other work holds any of `claudeSessions`, and holds them until it settles. */
-export type ClaudeSessionLock = <T>(claudeSessions: readonly string[], work: () => Promise<T>) => Promise<T>;
+/** Runs `work` while no other work holds any of `sessions`, and holds them until it settles. */
+export type WorkerSessionLock = <T>(sessions: readonly string[], work: () => Promise<T>) => Promise<T>;
 
 async function relaunch(guest: Guest, file: SessionsFile, records: readonly SessionRecord[], known: HarnessDefinitions): Promise<readonly RelaunchOutcome[]> {
   let unclaimed: LiveTerminal[];

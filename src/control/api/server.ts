@@ -22,7 +22,7 @@ import type { GitIdentity } from "../../protocol/spawn.ts";
 import { version } from "../../version.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import { attachTiming, type AttachTiming } from "../attach.ts";
-import type { ClaudeConversations } from "../claude-conversation.ts";
+import type { WorkerConversations } from "../worker-conversation.ts";
 import { asset, entry } from "../dashboard/assets.ts";
 import { isDraining, type TurnGate } from "../drain.ts";
 import type { Features } from "../features.ts";
@@ -100,7 +100,7 @@ export interface ApiServicesOptions {
   gate: TurnGate;
   harness: ThreadHarness;
   /** The workers' conversations, which the review loop's reads share. Whoever starts the API closes it. */
-  claude: ClaudeConversations;
+  workers: WorkerConversations;
   startThread(start: Start): Promise<Thread>;
   /** Asks the loop for a pass over the node's pylons. */
   wake(node: NodeName): void;
@@ -149,12 +149,12 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const { listen, auth, services, features, policy } = options;
   const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000, clock, streamTimers } = listen;
   const { whois, allowed, deployment, people, joins } = auth;
-  const { registry, gate, harness, claude, startThread, wake, woken, probes, nexusAgentOff, loop, log } = services;
+  const { registry, gate, harness, workers, startThread, wake, woken, probes, nexusAgentOff, loop, log } = services;
 
   const access = apiAccess(registry, wake, { deployment, allowed, people, policy });
   const { guard, wakeThread } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current: access.current });
-  const agents: ThreadAgents = threadAgents({ registry, harness, claude, inPylon: pylon.inPylon, whileRunning: pylon.whileRunning, wake: wakeThread, planning: features.planning });
+  const agents: ThreadAgents = threadAgents({ registry, harness, workers, inPylon: pylon.inPylon, whileRunning: pylon.whileRunning, wake: wakeThread, planning: features.planning });
   const viewsOf = (reads: Registry) => threadViews(reads, agents, { prWatchEnabled: features.prWatchEnabled });
   const views = viewsOf(registry);
 
@@ -186,7 +186,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   }
 
   const draining = () => isDraining(registry.releases.drain(), registry.now());
-  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
+  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, workers, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   function joinRoute(j: NonNullable<ApiAuthOptions["joins"]>): RouteEntry {
     return on(systemRoutes.join, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {

@@ -10,7 +10,7 @@ import { itemThread } from "../pipeline.ts";
 import type { PipelineItem } from "../../contract/projects.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import type { Thread, ThreadDetail } from "../../contract/threads.ts";
-import { addThread, observeNode, testPr, testReview, claudeWorkerAt, testThread, testPylon } from "../../test-support/registry-kit.ts";
+import { addThread, observeNode, testPr, testReview, workerAt, testThread, testPylon } from "../../test-support/registry-kit.ts";
 import { holdShownAfterMs } from "../attention.ts";
 import { personPhase } from "../review-model.ts";
 import type { HoldsQuestion, Question, Review } from "../../contract/reviews.ts";
@@ -29,10 +29,10 @@ import type { WorkerConversation, WorkerEntry } from "../../contract/worker-entr
 import { callText, runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { personJsonPath } from "../person-files.ts";
 import { setupStore } from "../setups.ts";
-import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
+import { workerItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
-import { promptSenders, typeIntoClaude } from "../inbox.ts";
+import { promptSenders, sendToWorker } from "../inbox.ts";
 import { senders } from "../agent-protocol.ts";
 import { startHint, type HintPart } from "./start-hint.ts";
 import { agoText, clock } from "./elapsed.ts";
@@ -152,7 +152,7 @@ function conversationOf(html: string) {
 
 /** A view's rows as the route reads them, with the questions and prompt senders a test gives a Claude transcript. */
 const itemsWith = (thread: ThreadId, questions = (): readonly Question[] => [], senders = (): PromptSenders => () => null): ItemsOf => (view) =>
-  view.kind === "worker" ? claudeItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
+  view.kind === "worker" ? workerItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
 
 test("the overview lists each project's open threads with their phases, node and activity, and folds the archived", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -556,7 +556,7 @@ test("a Claude worker's open AskUserQuestion is a form in the dock from the pylo
   const asked = (await s.call("GET", `/threads/${thread.id}`)).text;
   assert.match(questionsOf(asked), /<form class="ask" data-thread="[^"]+" data-question="ask-toolu_1">/, "the pylon's report alone, before Claude writes the call");
   assert.deepEqual(askCardsOf(asked), {});
-  assert.ok(s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: { ...transcriptStart, offset: 1 }, readAt: Date.now(), reset: false, cursor: { ...transcriptStart, offset: 2 }, entries: [askCall("toolu_1", at + 1)] }));
+  assert.ok(s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: { ...transcriptStart, offset: 1 }, readAt: Date.now(), reset: false, cursor: { ...transcriptStart, offset: 2 }, entries: [askCall("toolu_1", at + 1)] }));
 
   const page = (await s.call("GET", `/threads/${thread.id}`)).text;
   const card = questionsOf(page);
@@ -592,7 +592,7 @@ test("an answered AskUserQuestion leaves the dock and shows in the conversation 
   s.registry.questions.setWaitingAsks(thread.id, [waitingAsk("toolu_1", 2)]);
   s.registry.questions.answerQuestion(s.registry.questions.question("ask-toolu_1")!, { option: "Drink: Tea; Extras: Milk, Oat cream", by: laptop, at: Date.now(), choices: [{ picked: ["Tea"], notes: "no rush" }, { picked: ["Milk"], own: "Oat cream" }] });
   const terminal = 'User has answered your questions: "Which drink?"="Coffee", "What goes in it?"="Sugar".';
-  assert.ok(s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: { ...transcriptStart, offset: 1 }, readAt: Date.now(), reset: false, cursor: { ...transcriptStart, offset: 2 }, entries: [
+  assert.ok(s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: { ...transcriptStart, offset: 1 }, readAt: Date.now(), reset: false, cursor: { ...transcriptStart, offset: 2 }, entries: [
     { kind: "result", at: 3, toolUseId: "toolu_1", output: 'User has answered your questions: "Which drink?"="Tea".', isError: false },
     askCall("toolu_2", 4), { kind: "result", at: 5, toolUseId: "toolu_2", output: terminal, isError: false },
   ] }));
@@ -603,7 +603,7 @@ test("an answered AskUserQuestion leaves the dock and shows in the conversation 
     toolu_1: `Claude asked Drink Which drink? ✓ Tea Hot a cup of tea Coffee Strong Notes: no rush Extras What goes in it? ✓ Milk Sugar Own answer: Oat cream Answered from ${laptop}, just now .`,
     toolu_2: `Claude asked Drink Which drink? Tea Hot Coffee Strong Extras What goes in it? Milk Sugar ${terminal} Answered in the terminal.`,
   });
-  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "worker", session: "s1", entries: s.registry.threads.claudeEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "worker", session: "s1", entries: s.registry.threads.workerEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
   assert.equal(askCardsOf(`id="convo"${(frame as { convo: string }).convo}`)["toolu_1"], askCardsOf(page)["toolu_1"], "the page's stream shows the answer as the page does");
 });
 
@@ -744,11 +744,11 @@ test("Needs you lists, oldest first, each held review, open question and ask, an
   s.registry.threads.reportSession(node, { sequence: 1, pylon: dialog.pylonId, time: now, event: { kind: "session.waiting", session: "s1", at: now, message: "Claude needs your permission to use Bash" } });
   s.registry.threads.recordReply(dialog.id, now);
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "beta", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete: executable missing" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete: executable missing" });
   const limited = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Write the docs", claude: "write them" })).text) as Thread;
-  claudeWorkerAt(s.registry, limited.id, "started", { session: "s1" });
+  workerAt(s.registry, limited.id, "started", { session: "s1" });
   const resetsAt = now + 3_600_000;
-  assert.ok(s.registry.threads.appendClaudeRead(limited.id, { session: "s1", from: transcriptStart, entries: [{ kind: "notice", at: Date.now(), tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: now }));
+  assert.ok(s.registry.threads.appendWorkerRead(limited.id, { session: "s1", from: transcriptStart, entries: [{ kind: "notice", at: Date.now(), tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: now }));
   const replied = await s.start("acme", "Answer a reply");
   s.registry.threads.recordReply(replied.id, now);
   await s.start("acme", "Quiet");
@@ -820,7 +820,7 @@ test("a thread in Needs you has its call to action once, in its card, with where
   const asked = await s.start("acme", "Rebuild the image");
   s.registry.questions.askQuestion({ kind: "judgment", id: "qn-image", thread: asked.id, text: "Rebuild the pylon image?", options: ["Rebuild", "Not now"], reserved: null, answerer: "person", askedAt: Date.now(), failure: 0 });
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "beta", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete: executable missing" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete: executable missing" });
   const approved = await s.start("acme", "Name the TTL");
   s.registry.reviews.saveReview(approvedReview(approved.id, { kind: "approved" }, { id: "rv-8", reviewer: "th-reviewer-8" as ThreadId, pr: { repo: "acme/nexus", number: 8, url: "https://github.com/acme/nexus/pull/8", title: "TTL", branch: "ttl" } }));
   s.registry.prWatches.savePrWatch(approved.id, { links: [{ pr: testPr({ repo: "acme/nexus", number: 8, title: "TTL", state: "closed" }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
@@ -1039,12 +1039,12 @@ test("every source of a thread's decision has a card on its page with the action
 test("a Claude worker whose turn died and that Nexus does not resume has a card on its page and in Needs you that says why and writes to it", async (t) => {
   const s = await seeded(t, landingOptions());
   const th = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Kept dying", claude: "fix it" })).text) as Thread;
-  claudeWorkerAt(s.registry, th.id, "started", { session: "s1" });
+  workerAt(s.registry, th.id, "started", { session: "s1" });
   const died = Date.now();
   s.registry.threads.reportSession(node, { sequence: 1, pylon: th.pylonId, time: died, event: { kind: "session.turn-started", session: "s1", at: died - 3_000 } });
   s.registry.threads.reportSession(node, { sequence: 2, pylon: th.pylonId, time: died, event: { kind: "session.ended", session: "s1", at: died } });
   const why = "Its turn died (its Claude session ended during the turn). It died 4 times in a row, so Nexus stopped resuming it.";
-  s.registry.threads.saveClaudeResume(th.id, { state: "person", turn: died, count: 3, why });
+  s.registry.threads.saveWorkerResume(th.id, { state: "person", turn: died, count: 3, why });
   const page = (await s.call("GET", `/threads/${th.id}`)).text;
   assert.equal(chipOf(page), "its turn died");
   const dock = dockOf(page);
@@ -1083,7 +1083,7 @@ test("acting on a card through the route its button calls takes the card off the
   const asked = await s.start("acme", "Rebuild the image");
   s.registry.questions.askQuestion({ kind: "judgment", id: "qn-image", thread: asked.id, text: "Rebuild the pylon image?", options: ["Rebuild", "Not now"], reserved: null, answerer: "person", askedAt: Date.now(), failure: 0 });
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
   assert.equal(needsCount((await s.call("GET", "/")).text), "3");
 
   assert.equal((await s.call("POST", "/v1/questions/qn-image/answer", { option: "Not now" })).status, 200);
@@ -1100,7 +1100,7 @@ test("acting on a card through the route its button calls takes the card off the
 test("every page links Needs you with its count in the sidebar, and on a phone from its bar, and no page's title counts it", async (t) => {
   const s = await seeded(t);
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
   for (const path of ["/", "/usage", "/cluster", `/threads/${failed.id}`, "/threads/th-000000000000"]) {
     const page = (await s.call("GET", path)).text;
     assert.match(page, /<a class="side-link" href="\/#needs-you">[\s\S]*?Needs you<span class="side-count" id="needs-count" data-live>1<\/span><\/a>/, path);
@@ -1223,9 +1223,9 @@ test("a thread's state reads the same in its sidebar row, the home table and its
     await start("Decision"), await start("Parked"), await start("Paused"), await start("Archived"),
   ];
   const limited = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Limited", claude: "write them" })).text) as Thread;
-  claudeWorkerAt(s.registry, limited.id, "started", { session: "s1" });
+  workerAt(s.registry, limited.id, "started", { session: "s1" });
   const resetsAt = now + 3_600_000;
-  assert.ok(s.registry.threads.appendClaudeRead(limited.id, { session: "s1", from: transcriptStart, entries: [{ kind: "notice", at: now, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: now }));
+  assert.ok(s.registry.threads.appendWorkerRead(limited.id, { session: "s1", from: transcriptStart, entries: [{ kind: "notice", at: now, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: now }));
   const running = [idle, working, replied, waiting, decision, parked];
   s.registry.threads.apply({ record: "node", node, state: "online", capacity });
   s.registry.threads.ingested(testObservation(node, { pylons: [...running.map((th) => runningPylon(th.pylonId)), stoppedPylon(paused.pylonId, { sessions: null })] }), []);
@@ -1338,7 +1338,7 @@ test("the thread page shows a paused session as resuming on wake, or on unarchiv
 test("the thread page's sessions open, show in the terminal and close from the page, but not the Claude worker's own, and an archived thread's do none", async (t) => {
   const s = await seeded(t);
   const worker = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, worker.id, "started", { session: "5f0c" });
+  workerAt(s.registry, worker.id, "started", { session: "5f0c" });
   s.observe(worker);
   s.registry.threads.apply({ record: "sessions", pylonId: worker.pylonId, sessions: [
     { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: "5f0c", title: "Port the CLI", status: "working", message: null },
@@ -2324,8 +2324,8 @@ async function claudeThread(s: Awaited<ReturnType<typeof seeded>>, entries: Work
   const res = await s.call("POST", "/v1/threads", { project: "acme", title: "Count lines", claude: "count the lines" });
   assert.equal(res.status, 201, res.text);
   const thread = JSON.parse(res.text) as Thread;
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
-  assert.ok(s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt }));
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
+  assert.ok(s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt }));
   return thread;
 }
 
@@ -2517,7 +2517,7 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   const res = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix the bug", model: "gemini-4-neon-high" });
   assert.equal(res.status, 201, res.text);
   const thread = JSON.parse(res.text) as Thread;
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "acp-1" });
+  workerAt(s.registry, thread.id, "started", { session: "acp-1" });
   s.observe(thread);
   const page = async () => (await s.call("GET", `/threads/${thread.id}`)).text;
 
@@ -2527,7 +2527,7 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   assert.match(textOf(unread), /Fake ACP worker started · gemini-4-neon-high/, "the inspector heads its worker with its label");
   assert.match(textOf(unread), /Started by [^·]+ · Fake ACP, gemini-4-neon-high/, "the timeline names its worker and model");
 
-  s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [
+  s.registry.threads.appendWorkerRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [
     { kind: "prompt", at: Date.now() - 3_000, text: "See /home/user/workspace/repo/shots/before.png", from: "person" },
     { kind: "tool", at: Date.now() - 2_500, id: "c-1", name: "Read", input: { file_path: "/home/user/workspace/repo/shots/home.png" } },
     { kind: "reply", at: Date.now() - 2_000, text: "Fixed in ![after](/home/user/workspace/repo/shots/fixed.png)." },
@@ -2554,7 +2554,7 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   const failedRes = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fail launch" });
   assert.equal(failedRes.status, 201, failedRes.text);
   const failed = JSON.parse(failedRes.text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "bridge exited" });
+  workerAt(s.registry, failed.id, "failed", { message: "bridge exited" });
   const homeHtml = (await s.call("GET", "/")).text;
   assert.match(textOf(homeHtml), /The Fake ACP worker failed: bridge exited/, "a failed thread of a control.json worker names it by its label");
 });
@@ -2721,7 +2721,7 @@ test("a Claude worker's prompt is Nexus's only when Nexus typed it, the usage li
   const theirs = "[Nexus review] got this wrong, so leave the cache as it is.";
   const entries: WorkerEntry[] = [{ kind: "prompt", at: 1, text: continued, from: "person" }, { kind: "prompt", at: 2, text: theirs, from: "person" }];
   const thread = await claudeThread(s, entries);
-  const typed = await typeIntoClaude(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
+  const typed = await sendToWorker(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
   assert.equal(typed.kind, "sent");
   const rows = conversationOf((await s.call("GET", `/threads/${thread.id}`)).text).rows;
   assert.ok(rows.includes(`Nexus usage limit ${continued}`), rows.join("\n"));
@@ -2735,7 +2735,7 @@ test("a failed Claude worker's dashboard agrees with its registry event and API 
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "worker", claude: "fix it", model: "custom-model" });
   const id = JSON.parse(started.text).id;
   const message = "Claude launch did not complete: executable missing";
-  claudeWorkerAt(s.registry, id, "failed", { message });
+  workerAt(s.registry, id, "failed", { message });
   const detail = JSON.parse((await s.call("GET", `/v1/threads/${id}`)).text);
   assert.deepEqual(detail.worker, { harness: "claude-code", state: "failed", model: "custom-model", session: "launch", message });
   assert.equal(detail.attention, "failed");
@@ -2749,10 +2749,10 @@ test("a failed Claude worker's dashboard agrees with its registry event and API 
 test("a Claude worker stopped on its usage limit shows the stop and when the limit resets", async (t) => {
   const s = await seeded(t);
   const id = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "worker", claude: "fix it" })).text).id;
-  claudeWorkerAt(s.registry, id, "started", { session: "s1" });
+  workerAt(s.registry, id, "started", { session: "s1" });
   const resetsAt = Date.now() + 3_600_000;
   const entries: WorkerEntry[] = [{ kind: "notice", at: Date.now(), tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
-  assert.ok(s.registry.threads.appendClaudeRead(id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() }));
+  assert.ok(s.registry.threads.appendWorkerRead(id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() }));
   const page = textOf((await s.call("GET", `/threads/${id}`)).text);
   const until = new Date(resetsAt).toISOString().slice(11, 16);
   assert.ok(page.includes(`stopped on its usage limit until ${until} UTC`), page);
@@ -3131,7 +3131,7 @@ test("the sidebar's Needs you count, the phone's tab and the list count the same
   s.registry.projects.editProject("acme" as ProjectId, (p) => ({ ...p, pipeline: { autoStart: false } }));
   assert.equal((await s.call("POST", "/v1/items", { project: "acme", title: "Greet by name", message: "Build it.", after: [] })).status, 201);
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Port the CLI", claude: "port it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
   const page = (await s.call("GET", "/")).text;
   const list = page.split('id="needs-you"')[1]!.split('id="peek"')[0]!;
   assert.deepEqual([...list.matchAll(/<article class="need need-(\w+)"/g)].map((m) => m[1]), ["thread", "held"]);
@@ -3381,9 +3381,9 @@ test("a page reads as often however many threads closed before it, and reads no 
       s.registry.pipeline.saveItem({ id: item, project: "acme" as ProjectId, title: `Item ${i}`, request: { project: "acme", title: `Item ${i}`, claude: "Build it" }, message: null,
         after: [], addedBy: laptop, addedAt: Date.now(), approved: null, cancelled: null, lastError: null });
       const thread = testThread({ title: `Item ${i}` });
-      s.registry.threads.createThread(thread, testPylon(thread), { claude: { prompt: "Build it" }, key: { requestId: requestIds.pipeline(item), body: "{}" } });
-      claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
-      s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: Date.now(), text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
+      s.registry.threads.createThread(thread, testPylon(thread), { worker: { prompt: "Build it" }, key: { requestId: requestIds.pipeline(item), body: "{}" } });
+      workerAt(s.registry, thread.id, "started", { session: "s1" });
+      s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: Date.now(), text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
       return thread;
     };
     const gone = Array.from({ length: closed }, (_, i) => {
@@ -3418,8 +3418,8 @@ test("the home page reads as many statements for many open threads as for a few"
     for (let i = 0; i < n; i++) {
       const project = (i % 2 === 0 ? "acme" : "beta") as ProjectId;
       const kind = i < 4 ? 4 + i % 2 : i % 4;
-      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { claudePrompt: "Do it" } : {} });
-      if (kind === 1) claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { workerPrompt: "Do it" } : {} });
+      if (kind === 1) workerAt(s.registry, thread.id, "started", { session: "s1" });
       if (kind === 2) s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.waiting", session: "s1", message: "Claude needs your permission to use Bash" } });
       if (kind === 3) s.registry.prWatches.savePrWatch(thread.id, { links: [{ pr: testPr({ repo: "acme/nexus", number: i }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
       if (kind === 4) s.registry.nudges.saveNudge(thread.id, { state: "person", turn: Date.now() });
@@ -3620,7 +3620,7 @@ test("a non-Claude queued thread, pipeline item peek, and thread session row use
   assert.equal(started.status, 201, started.text);
   const codexThread = JSON.parse(started.text) as Thread;
   const codexSession = "codex-session-own";
-  claudeWorkerAt(s.registry, codexThread.id, "started", { session: codexSession });
+  workerAt(s.registry, codexThread.id, "started", { session: codexSession });
   s.registry.threads.apply({
     record: "sessions",
     pylonId: codexThread.pylonId,
@@ -3638,7 +3638,7 @@ test("a non-Claude queued thread, pipeline item peek, and thread session row use
 test("/usage performs none of the heavy per-thread detail reads that Home needs for its inbox cards", async (t) => {
   const s = await seeded(t, landingOptions());
   const failed = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "Failed work", claude: "fix it" })).text) as Thread;
-  claudeWorkerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
+  workerAt(s.registry, failed.id, "failed", { message: "Claude launch did not complete" });
   const asked = await s.start("acme", "Needs judgment");
   s.registry.questions.askQuestion({ kind: "judgment", id: "judgment:1", thread: asked.id, failure: 1, text: "The pylon failed.", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: Date.now() });
 

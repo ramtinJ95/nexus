@@ -48,7 +48,7 @@ test("a handoff start makes a thread whose Claude worker waits for its seed and 
   const s = await handedOff(t);
   const worker = (await s.call("GET", `/v1/threads/${s.thread.id}`)).body.worker;
   assert.deepEqual({ state: worker.state, session: worker.session, handoff: worker.handoff }, { state: "seeding", session: null, handoff: { from: handoff.from } });
-  const stored = s.registry.threads.claudeWorker(s.thread.id)!;
+  const stored = s.registry.threads.worker(s.thread.id)!;
   assert.match(stored.handoff!.session, /^[0-9a-f-]{36}$/, "Nexus picks the session the conversation continues under");
   assert.ok(stored.prompt.startsWith("This conversation was handed off to Nexus with `nexus handoff`. It began on laptop in /work/acme") && stored.prompt.endsWith("\n\nThen run the tests."));
   assert.deepEqual(s.registry.threads.pylon(s.thread.pylonId)!.boot.repo, { kind: "clone", url: "git@example.com:acme.git", checkout: { branch: "feature", commit } }, "its pylon clones at the commit origin has");
@@ -61,7 +61,7 @@ test("a handoff start makes a thread whose Claude worker waits for its seed and 
   const again = await s.call("POST", "/v1/threads", start);
   assert.equal(again.status, 201);
   assert.equal(again.body.id, s.thread.id);
-  assert.equal(s.registry.threads.claudeWorker(s.thread.id)!.handoff!.session, stored.handoff!.session);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.handoff!.session, stored.handoff!.session);
   const other = await s.call("POST", "/v1/threads", { ...start, claude: "Something else." });
   assert.equal(other.status, 409);
   assert.match(other.body.error, new RegExp(`request ID handoff:one started thread ${s.thread.id} with another body`));
@@ -127,7 +127,7 @@ test("a handoff of a session whose agent the pylon's boot would not sign in is r
   assert.equal(granted.status, 200, JSON.stringify(granted.body));
   const started = await s.call("POST", "/v1/threads", moved);
   assert.equal(started.status, 201, JSON.stringify(started.body));
-  assert.equal(s.registry.threads.claudeWorker((started.body as Thread).id)!.harness, "antigravity");
+  assert.equal(s.registry.threads.worker((started.body as Thread).id)!.harness, "antigravity");
 
   // Pi's adapter lists a session from its file, signed in or not, so a project without the chatgpt login still takes one.
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { logins: [] })).status, 200);
@@ -142,7 +142,7 @@ test("a handoff start that names its worker as agent claude-code, with the messa
   const { claude: message, ...rest } = start;
   const named = await s.call("POST", "/v1/threads", { ...rest, agent: "claude-code", message });
   assert.equal(named.status, 201, JSON.stringify(named.body));
-  const { harness, state, prompt, handoff: moved } = s.registry.threads.claudeWorker((named.body as Thread).id)!;
+  const { harness, state, prompt, handoff: moved } = s.registry.threads.worker((named.body as Thread).id)!;
   assert.deepEqual({ harness, state, from: moved?.from }, { harness: "claude-code", state: "seeding", from: handoff.from });
   assert.ok(prompt.endsWith(`\n\n${message}`), prompt);
 });
@@ -182,8 +182,8 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
     ran.push(argv);
     return processStream("sh", ["-c", script], () => {});
   });
-  const waiting = () => s.registry.threads.claudeWorker(s.thread.id)!.state;
-  const { session } = s.registry.threads.claudeWorker(s.thread.id)!.handoff!;
+  const waiting = () => s.registry.threads.worker(s.thread.id)!.state;
+  const { session } = s.registry.threads.worker(s.thread.id)!.handoff!;
 
   const cut = await seed(s.port, s.thread.id, [5], Buffer.from("hello"));
   assert.equal(cut.exit, 65);
@@ -208,12 +208,12 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
   const woken = s.woken.length;
   const applied = await seed(s.port, s.thread.id, [5], Buffer.from("hello"));
   assert.equal(applied.exit, 0);
-  const worker = s.registry.threads.claudeWorker(s.thread.id)!;
+  const worker = s.registry.threads.worker(s.thread.id)!;
   assert.equal(worker.state, "pending", "the launch may go");
   assert.deepEqual(worker.handoff!.seeded, { offset: 5, skipping: false, before: hash });
   assert.ok(s.woken.length > woken, "and the node is woken for it");
-  assert.deepEqual(s.registry.threads.claudeTranscript(s.thread.id), { session, cursor: { offset: 5, skipping: false, before: hash }, dropped: 0, readAt: s.registry.threads.claudeTranscript(s.thread.id)!.readAt });
-  assert.deepEqual(s.registry.threads.claudeEntries(s.thread.id).map((e) => e.kind === "notice" ? e.text : e.kind), [
+  assert.deepEqual(s.registry.threads.workerTranscript(s.thread.id), { session, cursor: { offset: 5, skipping: false, before: hash }, dropped: 0, readAt: s.registry.threads.workerTranscript(s.thread.id)!.readAt });
+  assert.deepEqual(s.registry.threads.workerEntries(s.thread.id).map((e) => e.kind === "notice" ? e.text : e.kind), [
     "This thread continues the Claude Code session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
   ]);
 
@@ -233,7 +233,7 @@ test("a handoff of a harness without a function of its own keeps its session's I
   const started = await s.call("POST", "/v1/threads", { ...rest, agent: "notes", message, handoff: { ...handoff, conversation: moved } });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const id = (started.body as Thread).id;
-  const worker = s.registry.threads.claudeWorker(id)!;
+  const worker = s.registry.threads.worker(id)!;
   assert.deepEqual([worker.harness, worker.state, worker.handoff!.session], ["notes", "seeding", "n-7"], "its files keep their names, so the session keeps its ID");
   assert.match(worker.prompt, /\nYou may resume in the folder this session started in on laptop\. When that folder is outside \/work\/acme, the work is not in it here: it is in \/home\/user\/workspace\/repo\.\n/);
   const swapped = await s.call("POST", "/v1/threads", { ...rest, agent: "notes", message, requestId: "handoff:two", handoff: { ...handoff, conversation: { ...moved, files: [...moved.files].reverse() } } });
@@ -252,10 +252,10 @@ test("a handoff of a harness without a function of its own keeps its session's I
     "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", "", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
     "--", "node", "/usr/local/bin/nexus-acp-bridge.mjs", "recorded", "n-7", "--", "notes", "acp",
   ], "each place is under the store, which the script puts under its user's home, and then the bridge's command that asks the agent where the session started");
-  const seeded = s.registry.threads.claudeWorker(id)!;
+  const seeded = s.registry.threads.worker(id)!;
   assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", { offset: 5, skipping: false, before: hash }], "the handoff keeps where its first file ends");
-  assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0, "the reader of an ACP worker's log does not start after the files the seed wrote");
-  assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), [
+  assert.equal(s.registry.threads.workerTranscript(id)!.cursor.offset, 0, "the reader of an ACP worker's log does not start after the files the seed wrote");
+  assert.deepEqual(s.registry.threads.workerEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), [
     "This thread continues the Notes session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
   ]);
 });
@@ -276,7 +276,7 @@ test("a handoff of the checkout alone starts its worker fresh on the message, on
   const started = await s.call("POST", "/v1/threads", { ...rest, agent: "antigravity", message, handoff: checkout });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const id = (started.body as Thread).id;
-  const worker = s.registry.threads.claudeWorker(id)!;
+  const worker = s.registry.threads.worker(id)!;
   assert.deepEqual([worker.harness, worker.state, worker.prompt], ["antigravity", "seeding", message], "its first prompt is the message, with no note that a session moved");
   const waiting = await s.call("POST", `/v1/threads/${id}/messages`, { text: "are you there?", requestId: "msg:1" });
   assert.equal(waiting.status, 409);
@@ -294,6 +294,6 @@ test("a handoff of the checkout alone starts its worker fresh on the message, on
   const applied = await seed(s.port, id, [], Buffer.from("pack"));
   assert.equal(applied.exit, 0);
   assert.equal(ran[0]!.length, 13, "the script is given no file");
-  assert.equal(s.registry.threads.claudeWorker(id)!.state, "pending");
-  assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), ["This thread continues work from laptop:/work/acme in a new Antigravity session."]);
+  assert.equal(s.registry.threads.worker(id)!.state, "pending");
+  assert.deepEqual(s.registry.threads.workerEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), ["This thread continues work from laptop:/work/acme in a new Antigravity session."]);
 });

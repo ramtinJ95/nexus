@@ -120,10 +120,10 @@ export interface ArchiveFacts {
  */
 export type ActualState = "spawning" | "running" | "pausing" | "paused" | "deleting" | "absent" | "failed" | "unknown";
 
-export type ClaudeWorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
+export type WorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
 
 /** What stopped the worker's latest turn, when no turn of a session runs since. */
-export interface ClaudeStop {
+export interface WorkerStop {
   /** Its session stopped on its usage limit. `resetsAt` is null when Claude Code did not say when the limit resets. */
   usageLimit?: { stoppedAt: number; resetsAt: number | null };
   /**
@@ -142,14 +142,14 @@ export interface ClaudeStop {
  * the attention `died` while that death stands, and `why` says why in a line: the last resume in a row was used, the
  * death is over an hour old, a resume or the person's message started no turn, or the session took no resume.
  */
-export type ClaudeResume =
+export type WorkerResume =
   | { state: "waiting"; turn: number; count: number; from: number; due: number }
   | { state: "sending"; turn: number; count: number; from: number; since: number }
   | { state: "resumed" | "answered"; turn: number; count: number; from: number; at: number }
   /** `review` marks a death left to the person only because the builder's review waits on them, which is judged again once the review moves on. */
   | { state: "person"; turn: number; count: number; why: string; review?: true };
 
-export interface ClaudeSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
+export interface WorkerSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
 
 /**
  * The node a thread's pylon boots on, and why. An `auto` placement keeps every node it weighed: the room a node that
@@ -188,7 +188,7 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
   standingRulesRevision?: number;
 }
 
-export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
+export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, WorkerStop {
   ownerLeft?: true;
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
@@ -245,9 +245,9 @@ export interface ThreadDetail {
    * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
    */
-  worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string; handoff?: HandoffView };
+  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView };
   /** Nexus resuming the worker after its turns died, or null. */
-  resume?: ClaudeResume | null;
+  resume?: WorkerResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
   noChange: string | null;
   attention: Attention;
@@ -331,7 +331,7 @@ export interface ListeningPort { port: number; service: string | null; preview: 
 export type ThreadRow = Thread & { attention: Attention; desired: DesiredPhase; pylon: Pick<ThreadDetail["pylon"], "node" | "actualState" | "failed">; pullRequestNumbers: number[] };
 
 /** What a send answers: the harness's submission, or what sending to the worker's session did. */
-export type Sent = { submission: Submission["id"] } | { worker: ClaudeSent };
+export type Sent = { submission: Submission["id"] } | { worker: WorkerSent };
 
 export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "worker"; view: WorkerConversation };
 

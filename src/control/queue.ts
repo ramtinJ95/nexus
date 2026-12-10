@@ -88,13 +88,13 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   const after = record.after.map((id) => waitOf(registry, id));
   const ahead = record.startNow === null && after.every((w) => w.state === "landed") ? gateAhead(registry.reviews.reviewsToStep()) : null;
   const waits = ahead === null ? after : [...after, waiting(ahead.builder, behindGate(behindOf(ahead)))];
-  const claude = request.claude !== undefined;
-  const harness = claude ? resolveWorkerHarness(request.agent) : null;
+  const isWorker = request.claude !== undefined;
+  const harness = isWorker ? resolveWorkerHarness(request.agent) : null;
   const model = harness === null ? null : workerDriverFor(harness, registry.harnesses).modelFor(request.model);
   return {
     id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",
-    worker: claude ? "worker" : "harness", harness, model,
+    worker: isWorker ? "worker" : "harness", harness, model,
     prompt: record.message ?? request.claude ?? null, branch: request.branch ?? null, commit: request.commit ?? null,
     resources: request.resources, startNow: record.startNow, lastError: record.lastError,
   };

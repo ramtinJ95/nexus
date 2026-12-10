@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { addThread, claudeWorkerAt, observeNode, seedRegistry, testPr, testPylon, testQueued, testRegistry, testReview, testThread, type PylonOptions } from "../test-support/registry-kit.ts";
+import { addThread, workerAt, observeNode, seedRegistry, testPr, testPylon, testQueued, testRegistry, testReview, testThread, type PylonOptions } from "../test-support/registry-kit.ts";
 import { stoppedPylon, tempDir } from "../test-support/kit.ts";
 import { withThread } from "../test-support/api-kit.ts";
 import { openRegistry, type Registry } from "./registry.ts";
@@ -36,8 +36,8 @@ function rowsNaming(path: string, id: string): Record<string, number> {
 function deletedWithEverything(registry: Registry): ThreadId {
   const t = testThread({ conversationId: "conv-purged" });
   const { id, pylonId } = t;
-  registry.threads.createThread(t, testPylon(t), { claude: { prompt: "fix it" }, key: { requestId: "req-1", body: "{}" } });
-  claudeWorkerAt(registry, id, "started", { session: "s1" });
+  registry.threads.createThread(t, testPylon(t), { worker: { prompt: "fix it" }, key: { requestId: "req-1", body: "{}" } });
+  workerAt(registry, id, "started", { session: "s1" });
   registry.threads.apply({ record: "sessions", pylonId, sessions: [{ id: "t1", terminal: "t1", harness: "claude-code", harnessSessionId: "s1", title: null, state: "running", status: "idle", message: null }] });
   registry.threads.apply({ record: "output", pylonId, kind: "branch", ref: "origin/fix" });
   registry.threads.apply({ record: "job", status: { subject: pylonId, jobId: "j1" as JobId, kind: "pause", state: "succeeded", finishedAt: "2027-01-01T00:00:00Z" } });

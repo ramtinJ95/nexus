@@ -8,7 +8,7 @@ import type { Thread } from "../contract/threads.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { usageCounter } from "./usage-counter.ts";
 import { recordSeed } from "./handoff.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { usageFilter } from "./usage.ts";
 import { tokenCount, utc } from "../contract/usage.ts";
 import type { AgentCall } from "./agent-usage.ts";
@@ -37,7 +37,7 @@ function openOnline(t: TestContext, path = join(dir, `${randomUUID()}.db`)): Reg
 function addThread(registry: Registry, options: { startedBy?: string; owner?: Person; conversationId?: string | null; phase?: "running" | "paused" } = {}): Thread {
   const conversationId = options.conversationId ?? null;
   // As a start does: a harness thread has no Claude worker.
-  const { id, pylonId } = addTestThread(registry, { node, boot: { image }, thread: { conversationId, startedBy: options.startedBy ?? "nLAPTOP", ...options.owner === undefined ? {} : { owner: options.owner } }, claudePrompt: conversationId === null ? "hello" : undefined });
+  const { id, pylonId } = addTestThread(registry, { node, boot: { image }, thread: { conversationId, startedBy: options.startedBy ?? "nLAPTOP", ...options.owner === undefined ? {} : { owner: options.owner } }, workerPrompt: conversationId === null ? "hello" : undefined });
   observe(registry, pylonId, options.phase ?? "running");
   return registry.threads.thread(id)!;
 }
@@ -165,7 +165,7 @@ test("a handed-off pi session counts only the calls after the bytes its seed wro
     session: "01a17f87-262c-71b1-937e-ee435ee114b8", seeded: null,
   };
   const thread = testThread({ startedBy: "nLAPTOP" });
-  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image } }), { claude: { prompt: "go on", harness: "pi", handoff } });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image } }), { worker: { prompt: "go on", harness: "pi", handoff } });
   observe(registry, thread.pylonId, "running");
   recordSeed(registry, thread.id, handoff, [imported.length], `seeded ${imported.length} ${createHash("sha256").update(imported.subarray(-4096)).digest("hex")}\n`, "pi");
   const call = { input: 300, output: 3, cacheRead: 30, cacheWrite: 0 };

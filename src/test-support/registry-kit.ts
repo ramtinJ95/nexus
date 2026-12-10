@@ -16,7 +16,7 @@ import { openRegistry, type Registry } from "../control/registry.ts";
 import type { StoredPylon } from "../control/thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Review } from "../contract/reviews.ts";
-import type { ClaudeConversations } from "../control/claude-conversation.ts";
+import type { WorkerConversations } from "../control/worker-conversation.ts";
 
 export const testNode = "rj-firebat" as NodeName;
 /** The tailnet IDs tests assert for their nodes. Another node gets `n<name>`. */
@@ -77,10 +77,10 @@ export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testN
   return { ...pylon, thread: thread.id, ...booted && { bootedAt: 0 } };
 }
 
-/** Creates a thread and its pylon. `claudePrompt` makes it a Claude thread whose worker gets that prompt. */
-export function addThread(registry: Registry, options: PylonOptions & { thread?: Partial<Thread>; claudePrompt?: string | undefined } = {}): Thread {
+/** Creates a thread and its pylon. `workerPrompt` makes it a Claude thread whose worker gets that prompt. */
+export function addThread(registry: Registry, options: PylonOptions & { thread?: Partial<Thread>; workerPrompt?: string | undefined } = {}): Thread {
   const thread = testThread(options.thread);
-  registry.threads.createThread(thread, testPylon(thread, options), options.claudePrompt === undefined ? {} : { claude: { prompt: options.claudePrompt } });
+  registry.threads.createThread(thread, testPylon(thread, options), options.workerPrompt === undefined ? {} : { worker: { prompt: options.workerPrompt } });
   return thread;
 }
 
@@ -88,10 +88,10 @@ export function addThread(registry: Registry, options: PylonOptions & { thread?:
  * Moves the thread's pending Claude worker to `to` as its launch would, starting under `session`. A stall or failure
  * says `message`, and appends its thread.failed event.
  */
-export function claudeWorkerAt(registry: Registry, thread: ThreadId, to: "starting" | "started" | "stalled" | "failed", { session = "launch", message = "" }: { session?: string; message?: string } = {}) {
-  assert.ok(registry.threads.moveClaudeWorker(thread, { to: "starting", session }), `${thread} has a pending Claude worker`);
-  if (to === "started") registry.threads.moveClaudeWorker(thread, { to });
-  else if (to !== "starting") registry.threads.moveClaudeWorker(thread, { to, message });
+export function workerAt(registry: Registry, thread: ThreadId, to: "starting" | "started" | "stalled" | "failed", { session = "launch", message = "" }: { session?: string; message?: string } = {}) {
+  assert.ok(registry.threads.moveWorker(thread, { to: "starting", session }), `${thread} has a pending Claude worker`);
+  if (to === "started") registry.threads.moveWorker(thread, { to });
+  else if (to !== "starting") registry.threads.moveWorker(thread, { to, message });
 }
 
 /** Ingests a snapshot of `over.node` (testNode by default) together with the node online, as the loop ingests one. */
@@ -127,4 +127,4 @@ export function testReview(over: Partial<Review> = {}): Review {
 }
 
 /** Claude transcripts that no refresh reads, so a read of a Claude worker answers what the registry stores. */
-export const storedTranscripts: Pick<ClaudeConversations, "refresh"> = { refresh: async () => {} };
+export const storedTranscripts: Pick<WorkerConversations, "refresh"> = { refresh: async () => {} };

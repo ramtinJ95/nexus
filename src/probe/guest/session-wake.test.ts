@@ -4,13 +4,13 @@ import { seedClaudeState } from "./launchers.ts";
 import { coreError, coreNotRunning, fakeCore, fakeGuest, sessionsFileReply, type ExecReply, type FakeCore } from "../../test-support/fake-guest.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
-import { createClaudeSessionLocks, finishRelaunch, pauseSessions, recordBeforePause, relaunchAfterWake, type RelaunchMark } from "./session-wake.ts";
+import { createWorkerSessionLocks, finishRelaunch, pauseSessions, recordBeforePause, relaunchAfterWake, type RelaunchMark } from "./session-wake.ts";
 import { openSession, sendToClaude, sessionFacts, type SessionRecord } from "./sessions.ts";
 import { ensureCore } from "../../guest-contract.ts";
 import { claudeProjects, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 
 const pylonId = "pyl-session-wake" as PylonId;
-const sessionLock = createClaudeSessionLocks()(pylonId);
+const sessionLock = createWorkerSessionLocks()(pylonId);
 
 function logged() {
   const lines: string[] = [];

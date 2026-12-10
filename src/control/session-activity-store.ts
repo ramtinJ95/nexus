@@ -8,7 +8,7 @@ import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { pylonEventSchema, type ReportedEvent } from "../protocol/observations.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import { bootWorkerDriver } from "./worker-driver.ts";
-import type { ClaudeWorker } from "./claude-worker.ts";
+import type { ThreadWorker } from "./thread-worker.ts";
 import type { AppendEvent } from "./event-log.ts";
 import type { StoredPylon } from "./pylon-store.ts";
 import type { ThreadStatus } from "../contract/threads.ts";
@@ -25,7 +25,7 @@ export interface SessionActivityDeps {
   pylon(id: PylonId): StoredPylon | undefined;
   bootHarnesses(thread: ThreadId): HarnessDefinitions | undefined;
   threadStatus(id: ThreadId): ThreadStatus | undefined;
-  claudeWorker(thread: ThreadId): ClaudeWorker | undefined;
+  worker(thread: ThreadId): ThreadWorker | undefined;
   typedByNexus(thread: ThreadId, sha256: string): boolean;
   turnStarted(thread: ThreadId, session: string, at: number, named: boolean): void;
   turnBeat(thread: ThreadId, session: string, at: number): void;
@@ -143,7 +143,7 @@ export function sessionActivityStore(db: Db, clock: () => number, deps: SessionA
           // A prompt submitted in any of the pylon's Claudes is the person's, at the time the hook stamped it but never
           // later than now, unless Nexus typed it or launched the worker with it. An image from before hashes no prompt,
           // so its turns count for nobody. An ACP worker has no terminal: its bridge takes prompts from Nexus's sends alone.
-          const worker = deps.claudeWorker(thread);
+          const worker = deps.worker(thread);
           const bootHarnesses = worker === undefined ? undefined : deps.bootHarnesses(thread);
           const nonTerminal = worker !== undefined && worker.session === event.session && !bootWorkerDriver(worker.harness, bootHarnesses).hasTerminalInput;
           if (event.promptSha256 !== undefined && !nonTerminal && !deps.typedByNexus(thread, event.promptSha256)) deps.humanActivity(Math.min(at, clock()), thread);
@@ -175,7 +175,7 @@ export function sessionActivityStore(db: Db, clock: () => number, deps: SessionA
         // A side session that finishes while the Claude worker's own session still has a turn is no reply, so the thread
         // never waits on the person while the builder works. Any other session's turn end is one, as Claude gives the
         // worker's terminal a new session after /clear and a person may run Claude by hand after a failed launch.
-        const own = deps.claudeWorker(thread)?.session ?? null;
+        const own = deps.worker(thread)?.session ?? null;
         const side = own !== null && own !== session
           && sql("SELECT 1 FROM session_activity WHERE thread = ? AND session = ? AND (state = 'session.waiting' OR updated_at > ?)").get(thread, own, clock() - sessionActivityTtlMs) !== undefined;
         if (event.kind === "session.turn-ended" && !side) deps.recordReply(clock(), thread);

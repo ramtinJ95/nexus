@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { testPylon, testRegistry, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { testPylon, testRegistry, testThread, workerAt } from "../test-support/registry-kit.ts";
 import { agentInbox } from "./inbox.ts";
 import { usageLimitResumer } from "./usage-limit.ts";
 import { senders } from "./agent-protocol.ts";
@@ -23,10 +23,10 @@ function fixture(t: import("node:test").TestContext, limit: { resetsAt: number |
   const threads = ids.map((id) => testThread({ id: id as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 }));
   for (const thread of threads) {
     const pylon = testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } });
-    registry.threads.createThread(thread, pylon, { claude: { prompt: "/poteto-mode fix it" } });
-    claudeWorkerAt(registry, thread.id, "started", { session });
+    registry.threads.createThread(thread, pylon, { worker: { prompt: "/poteto-mode fix it" } });
+    workerAt(registry, thread.id, "started", { session });
     const stop: WorkerEntry = { kind: "notice", at: 5000, tone: "error", text: "You've hit your session limit", usageLimit: limit };
-    registry.threads.appendClaudeRead(thread.id, { session, from: transcriptStart, entries: [stop], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
+    registry.threads.appendWorkerRead(thread.id, { session, from: transcriptStart, entries: [stop], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
   }
   const thread = threads[0]!;
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
@@ -55,7 +55,7 @@ test("a worker stopped on its usage limit is told to continue once, after the re
   assert.equal(f.typed[0]!.text, `${senders["usage-limit"].prefix} The usage limit reset. Continue where you stopped.`);
   const requestId = `usage-limit:${session}:5000`;
   assert.deepEqual(f.continued().map((e) => e.payload), [{ session, stoppedAt: 5000, resetsAt, requestId }]);
-  assert.notEqual(f.registry.threads.claudeMessage(f.id, requestId), undefined);
+  assert.notEqual(f.registry.threads.workerMessage(f.id, requestId), undefined);
   assert.ok(f.registry.threads.thread(f.id)!.usageLimit, "the thread still shows the stop until Claude's next turn starts");
   await f.resumer.poll();
   assert.equal(f.typed.length, 1, "a stop gets one message");
@@ -98,7 +98,7 @@ test("a thread archived or continued while an earlier thread's message is being 
   await new Promise((resolve) => setImmediate(resolve));
   f.hold(null);
   f.registry.threads.setThreadStatus("th-2" as ThreadId, "archived");
-  f.registry.threads.appendClaudeRead("th-3" as ThreadId, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "prompt", at: 6000, text: "continue", from: "person" }], cursor: { ...transcriptStart, offset: 2 }, reset: false, readAt: 2 });
+  f.registry.threads.appendWorkerRead("th-3" as ThreadId, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "prompt", at: 6000, text: "continue", from: "person" }], cursor: { ...transcriptStart, offset: 2 }, reset: false, readAt: 2 });
   released.resolve();
   await poll;
   assert.deepEqual(f.continued().map((e) => e.thread), ["th-1"], "only the thread that was still stopped when its turn came was told to continue");

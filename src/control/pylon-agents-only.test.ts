@@ -194,7 +194,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   const before = openRegistry(path);
   seedRegistry(before);
   const secrets = [ownerGrants.claude, ownerGrants.github, chatgptTokenGrant];
-  const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, claudePrompt: "fix it" });
+  const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, workerPrompt: "fix it" });
   const solo = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } } });
   before.close();
   // The registry as a control plane before this slice left it: its migration and those after it not yet applied.
@@ -229,7 +229,7 @@ test("a review alice starts on a shared install runs one reviewer thread she own
     registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(shared), lands: null, startThread: s.startThread,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async (target) => { delivered.push(target.id); return "delivered"; },
-    agentState: async (target, since) => ({ ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }),
+    agentState: async (target, since) => ({ ...heard(target, s.registry.threads.workerEntries(target.id), since), replies: [], failure: null }),
     personWrote: async () => false, brief: async () => null, runs: () => ({ checks: noRun, live: noRun }),
     release: { self: undefined, repo: "ramtinJ95/nexus", branch: "main" }, wake: () => {}, log: () => {},
   });

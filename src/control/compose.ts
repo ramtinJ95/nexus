@@ -11,7 +11,7 @@ import type { ClaudeModelPolicy } from "../protocol/models.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { startApi, type Api, type ApiOptions } from "./api/server.ts";
-import { claudeConversations } from "./claude-conversation.ts";
+import { workerConversations } from "./worker-conversation.ts";
 import { isDraining, turnGate, type TurnGate } from "./drain.ts";
 import { noFeatures, type Features } from "./features.ts";
 import type { Log } from "./log-once.ts";
@@ -51,7 +51,7 @@ export interface ComposeBaseOptions {
   registry: Registry;
   probes: ReadonlyMap<NodeName, ControlPlaneProbe>;
   /** Defaults to `probes`; a test that replaces the API/transcript probe map passes it here. */
-  claudeProbes?: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">> | undefined;
+  workerProbes?: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">> | undefined;
   /** Who uses the install (forwarded to the HTTP API for access control and per-person routes). */
   people: People;
   policy: InstallPolicy;
@@ -85,7 +85,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
   const {
     registry,
     probes,
-    claudeProbes = probes,
+    workerProbes = probes,
     people,
     policy,
     logins,
@@ -121,8 +121,8 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     ? await options.runtime({ gate, owners, bundles, policy })
     : { harness: options.harness, wake: options.wake };
 
-  const claude = claudeConversations({ registry, probes: claudeProbes, log });
-  const agents = agentReader(registry, harness, claude);
+  const workers = workerConversations({ registry, probes: workerProbes, log });
+  const agents = agentReader(registry, harness, workers);
   const threads = threadServices({
     registry,
     harness,
@@ -160,7 +160,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
         nexusAgentOff,
         registry,
         harness,
-        claude,
+        workers,
         startThread: threads.api.startThread,
         wake,
         probes: apiProbes ?? probes,
@@ -181,9 +181,9 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
 
   async function close(): Promise<void> {
     await threads.close();
-    claude.close();
+    workers.close();
     await owners?.close();
   }
 
-  return { people, policy, gate, owners, bundles, harness, wake, claude, agents, threads, startApi: startComposedApi, close };
+  return { people, policy, gate, owners, bundles, harness, wake, workers, agents, threads, startApi: startComposedApi, close };
 }

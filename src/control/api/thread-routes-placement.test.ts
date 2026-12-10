@@ -173,7 +173,7 @@ test("a reviewer's first request far past 16384 characters starts whole on a pro
   observeNode(s, node, { total: 64, committed: 0 }, { longPrompts: true });
   const request = `Review #7.\n<description>\n${"d".repeat(30_000)}\n</description>\n<brief>\n${"b".repeat(20_000)}\n</brief>`;
   const reviewer = await s.startThread({ request: { project: "acme", title: "Review of #7", claude: request }, caller: "nexus-review", owner: operator, role: "reviewer" });
-  assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, request, "the whole request is the worker's first prompt");
+  assert.equal(s.registry.threads.worker(reviewer.id)!.prompt, request, "the whole request is the worker's first prompt");
   await assert.rejects(s.startThread({ request: { project: "acme", title: "Long", claude: "b".repeat(16_385) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
     /^Error: Claude prompt exceeds 16384 characters$/);
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);

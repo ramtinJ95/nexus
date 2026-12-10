@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { StoredPylon } from "./thread-store.ts";
-import { promptSenders, typeIntoClaude } from "./inbox.ts";
+import { promptSenders, sendToWorker } from "./inbox.ts";
 import { senders } from "./agent-protocol.ts";
-import { seedRegistry, testPylon, testProject, testRegistry, testReview, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { seedRegistry, testPylon, testProject, testRegistry, testReview, testThread, workerAt } from "../test-support/registry-kit.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { migrations } from "./schema.ts";
 import type { QueuedRecord } from "./queue-store.ts";
@@ -47,12 +47,12 @@ const dir = await tempDir("nexus-registry-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);
 const capacity = testCapacity({ committedMemoryGiB: 8, diskFreeGiB: 400 });
 
-function seed(registry: Registry, claudePrompt?: string) {
+function seed(registry: Registry, workerPrompt?: string) {
   seedRegistry(registry, { project });
-  registry.threads.createThread(thread, pylon, claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt } });
+  registry.threads.createThread(thread, pylon, workerPrompt === undefined ? {} : { worker: { prompt: workerPrompt } });
   return registry;
 }
-const seeded = (t: TestContext, path: string, clock?: () => number, claudePrompt?: string) => seed(testRegistry(t, path, clock), claudePrompt);
+const seeded = (t: TestContext, path: string, clock?: () => number, workerPrompt?: string) => seed(testRegistry(t, path, clock), workerPrompt);
 
 test("removed projects stay removed across a registry restart, with their archived threads intact", (t) => {
   const path = tempDb();
@@ -136,28 +136,28 @@ test("a Claude message recorded before senders were reads as unknown, and only i
   db.prepare("INSERT INTO claude_messages (thread, request_id, state, result) VALUES (?, 'rv-1:1', 'sent', ?)").run(threadId, JSON.stringify({ session: "s1", outcome: "sent", resumed: false }));
   db.close();
   const registry = testRegistry(t, path);
-  assert.deepEqual(registry.threads.claudeMessageSenders(threadId), [{ sender: "unknown", sha256: null }]);
+  assert.deepEqual(registry.threads.workerMessageSenders(threadId), [{ sender: "unknown", sha256: null }]);
   const review = `${senders.review.prefix}\nReview pull request #7.`;
   assert.equal(promptSenders(registry, threadId)(review), "review", "a thread with sends from before the record keeps the prefix");
   assert.equal(promptSenders(registry, threadId)("build the cache"), null);
 
   const fresh = seeded(t, tempDb());
   assert.equal(promptSenders(fresh, threadId)(review), null, "on a thread whose every send is recorded, an unrecorded prompt is the person's");
-  await typeIntoClaude(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   assert.equal(promptSenders(fresh, threadId)(review), "review");
 });
 
 test("a fresh registry's worker runs Claude Code, and every worker from before the harness column reads back as Claude Code's, unchanged otherwise", (t) => {
   const fresh = testRegistry(t, tempDb());
   seed(fresh, "build the cache");
-  assert.equal(fresh.threads.claudeWorker(threadId)!.harness, "claude-code");
+  assert.equal(fresh.threads.worker(threadId)!.harness, "claude-code");
   assert.ok(isHarness("claude-code"), "the default names a harness the registry of definitions holds");
 
   const path = tempDb();
   const registry = seed(openRegistry(path), "build the cache");
   const failed = { ...thread, id: "th-2" as ThreadId, pylonId: "pylon-th-2" as PylonId };
-  registry.threads.createThread(failed, { ...pylon, pylonId: failed.pylonId, thread: failed.id }, { claude: { prompt: "fix the build" } });
-  claudeWorkerAt(registry, failed.id, "failed", { session: "s2", message: "it stalled" });
+  registry.threads.createThread(failed, { ...pylon, pylonId: failed.pylonId, thread: failed.id }, { worker: { prompt: "fix the build" } });
+  workerAt(registry, failed.id, "failed", { session: "s2", message: "it stalled" });
   registry.close();
   rewindTo(path, versionBefore(/ADD COLUMN harness\b/));
   const rows = (table: string) => {
@@ -168,7 +168,7 @@ test("a fresh registry's worker runs Claude Code, and every worker from before t
   assert.equal(before.length, 2);
   assert.ok(before.every((row) => !("harness" in row)), "the rewound registry has no harness column");
   const upgraded = openRegistry(path);
-  assert.deepEqual([...upgraded.threads.claudeWorkersOf([threadId, failed.id]).values()].map((w) => w.harness), ["claude-code", "claude-code"]);
+  assert.deepEqual([...upgraded.threads.workersOf([threadId, failed.id]).values()].map((w) => w.harness), ["claude-code", "claude-code"]);
   upgraded.close();
   // The columns added since: the harness, and the handoff no worker from before has.
   assert.deepEqual(rows("workers"), before.map((row) => ({ ...row, harness: "claude-code", handoff: null })));
@@ -177,7 +177,7 @@ test("a fresh registry's worker runs Claude Code, and every worker from before t
 test("a long message Nexus typed, which Claude recorded as a paste, is still Nexus's", async (t) => {
   const registry = seeded(t, tempDb());
   const review = `${senders.review.prefix}\n${"Review pull request #7, every file of it.\n".repeat(100).trim()}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const record = JSON.stringify({ type: "user", timestamp: "2026-11-10T12:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: `\n\n<pasted_content id="cbe0">\n${review}\n</pasted_content id="cbe0">\n` } });
   const [entry] = parseRecord(record);
   assert.equal(entry?.kind === "prompt" && promptSenders(registry, threadId)(entry.text), "review");
@@ -363,9 +363,9 @@ test("a registry from a newer control plane is refused", async (t) => {
 });
 
 /** Another thread's pylon on `on`, for tests that need neighbours. */
-function addPylon(registry: ReturnType<typeof openRegistry>, id: string, on: NodeName = node, claudePrompt?: string): PylonId {
+function addPylon(registry: ReturnType<typeof openRegistry>, id: string, on: NodeName = node, workerPrompt?: string): PylonId {
   const other = `pylon-${id}` as PylonId;
-  registry.threads.createThread({ ...thread, id: id as ThreadId, pylonId: other }, { ...pylon, thread: id, pylonId: other, node: on, boot: { ...pylon.boot, pylonId: other } }, claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt } });
+  registry.threads.createThread({ ...thread, id: id as ThreadId, pylonId: other }, { ...pylon, thread: id, pylonId: other, node: on, boot: { ...pylon.boot, pylonId: other } }, workerPrompt === undefined ? {} : { worker: { prompt: workerPrompt } });
   return other;
 }
 const ports = { first: 10200, last: 10209 };
@@ -765,7 +765,7 @@ test("a prompt submitted in any of the pylon's Claudes is the person's at its ho
   });
   const human = () => registry.threads.thread(threadId)!.lastHumanActivityAt;
   const feedback = `${senders["pr-watch"].prefix} CI failed`;
-  await typeIntoClaude(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
+  await sendToWorker(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
   started("s1", 5_000, "Fix the checkout");
   assert.equal(human(), thread.lastHumanActivityAt, "the worker's launch prompt is Nexus's");
   started("s1", 6_000, feedback);
@@ -781,9 +781,9 @@ test("a prompt submitted in any of the pylon's Claudes is the person's at its ho
 test("a worker launched with a pointer to its first prompt's file, as one too long for the command line is, did not count as the person", async (t) => {
   const brief = "Review the pull request.\n".repeat(1_000);
   const registry = seeded(t, tempDb(), undefined, brief);
-  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  workerAt(registry, threadId, "started", { session: "s1" });
   const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-  const pointer = promptPointer(promptFile(`${claudeLaunchesDir}/s1`), registry.threads.claudeWorker(threadId)!.prompt.length);
+  const pointer = promptPointer(promptFile(`${claudeLaunchesDir}/s1`), registry.threads.worker(threadId)!.prompt.length);
   registry.threads.reportSession(node, { sequence: 1, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: 5_000, promptSha256: sha256(pointer) } });
   assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, thread.lastHumanActivityAt);
   registry.threads.reportSession(node, { sequence: 2, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: 6_000, promptSha256: sha256("Try another approach") } });
@@ -793,7 +793,7 @@ test("a worker launched with a pointer to its first prompt's file, as one too lo
 test("a long message Nexus typed is still Nexus's when Claude hands its hook the message as a paste", async (t) => {
   const registry = seeded(t, tempDb(), undefined, "Fix the checkout");
   const findings = `${senders.review.prefix} ${"finding ".repeat(600)}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const { promptSha256 } = hookReport("session.turn-started", { prompt: `\n\n<pasted_content id="7">\n${findings}\n</pasted_content id="7">\n` });
   registry.threads.reportSession(node, { sequence: 1, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: 5_000, promptSha256 } });
   assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, thread.lastHumanActivityAt);
@@ -849,8 +849,8 @@ test("an ACP worker turn past 30 minutes stays running and working with a recent
   const registry = seedRegistry(testRegistry(t, tempDb(), () => now), { project });
   const makeAcp = (id: ThreadId, session: string) => {
     const t = testThread({ id, createdAt: now, lastHumanActivityAt: now, lastAgentActivityAt: 0 });
-    registry.threads.createThread(t, testPylon(t, { node }), { claude: { prompt: "fix it", harness: "antigravity" } });
-    claudeWorkerAt(registry, id, "started", { session });
+    registry.threads.createThread(t, testPylon(t, { node }), { worker: { prompt: "fix it", harness: "antigravity" } });
+    workerAt(registry, id, "started", { session });
     return t;
   };
   const withBeat = makeAcp("th-acp-beat" as ThreadId, "s-beat");
@@ -1410,7 +1410,7 @@ test("a background command still running at the cap, such as a dev server, ends 
 test("only the stalled worker's launch session restores normal reply and seen attention", (t) => {
   const path = tempDb();
   const first = seed(openRegistry(path), "hello");
-  claudeWorkerAt(first, threadId, "stalled", { session: "launch-session", message: "Choose the text style" });
+  workerAt(first, threadId, "stalled", { session: "launch-session", message: "Choose the text style" });
   first.close();
   const registry = testRegistry(t, path);
   let sequence = 0;
@@ -1420,11 +1420,11 @@ test("only the stalled worker's launch session restores normal reply and seen at
   const attention = () => registry.threads.events("0", { kinds: ["attention.changed"] }).at(-1)?.payload.attention;
   assert.equal(attention(), "failed");
   report("session.turn-started", "another-session");
-  assert.equal(registry.threads.claudeWorker(threadId)!.state, "stalled");
+  assert.equal(registry.threads.worker(threadId)!.state, "stalled");
   assert.equal(attention(), "failed");
   report("session.ended", "another-session");
   report("session.turn-started", "launch-session");
-  assert.deepEqual(registry.threads.claudeWorker(threadId), { harness: "claude-code", model: "claude-opus-5-5", prompt: "hello", state: "started", session: "launch-session" });
+  assert.deepEqual(registry.threads.worker(threadId), { harness: "claude-code", model: "claude-opus-5-5", prompt: "hello", state: "started", session: "launch-session" });
   assert.equal(attention(), "working");
   report("session.turn-ended", "launch-session");
   assert.equal(attention(), "reply");
@@ -1442,40 +1442,40 @@ test("a Claude worker's transcript survives reopening, keeps its newest entries,
   const read = (from: number, entries: WorkerEntry[], to: number, extra: { session?: string; reset?: boolean; readAt?: number; skipping?: boolean } = {}) => ({
     session: extra.session ?? "s1", from: cursorAt(from), entries, cursor: cursorAt(to, extra.skipping), reset: extra.reset ?? false, readAt: extra.readAt ?? to,
   });
-  assert.equal(first.threads.appendClaudeRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
-  assert.equal(first.threads.appendClaudeRead(threadId, read(0, [reply(0), reply(1)], 100)), false, "a read applied twice changes nothing");
+  assert.equal(first.threads.appendWorkerRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
+  assert.equal(first.threads.appendWorkerRead(threadId, read(0, [reply(0), reply(1)], 100)), false, "a read applied twice changes nothing");
   first.close();
 
   const second = testRegistry(t, path);
-  assert.deepEqual(second.threads.claudeTranscript(threadId), { session: "s1", cursor: cursorAt(100), dropped: 0, readAt: 100 });
-  assert.deepEqual(second.threads.claudeEntries(threadId), [reply(0), reply(1)]);
+  assert.deepEqual(second.threads.workerTranscript(threadId), { session: "s1", cursor: cursorAt(100), dropped: 0, readAt: 100 });
+  assert.deepEqual(second.threads.workerEntries(threadId), [reply(0), reply(1)]);
 
   const many = Array.from({ length: maxEntries + 5 }, (_, i) => reply(i + 2));
-  assert.equal(second.threads.appendClaudeRead(threadId, read(100, many, 200, { skipping: true })), true);
-  const kept = second.threads.claudeEntries(threadId);
+  assert.equal(second.threads.appendWorkerRead(threadId, read(100, many, 200, { skipping: true })), true);
+  const kept = second.threads.workerEntries(threadId);
   assert.equal(kept.length, maxEntries);
   assert.deepEqual([kept[0], kept.at(-1)], [reply(7), reply(maxEntries + 6)], "the newest maxEntries are kept, in order");
-  assert.deepEqual(second.threads.claudeTranscript(threadId), { session: "s1", cursor: cursorAt(200, true), dropped: 7, readAt: 200 });
-  assert.equal(second.threads.appendClaudeRead(threadId, read(200, [reply(maxEntries + 7)], 300)), false, "a read must start where the reader stands, skipping included");
-  assert.equal(second.threads.appendClaudeRead(threadId, { ...read(200, [reply(maxEntries + 7)], 300), from: cursorAt(200, true) }), true);
-  assert.deepEqual([second.threads.claudeEntries(threadId)[0], second.threads.claudeEntries(threadId).length, second.threads.claudeTranscript(threadId)!.dropped], [reply(8), maxEntries, 8]);
-  assert.deepEqual(second.threads.claudeEntries(threadId, 8 + maxEntries - 2), [reply(maxEntries + 6), reply(maxEntries + 7)], "the entries from one, numbered on from the dropped");
+  assert.deepEqual(second.threads.workerTranscript(threadId), { session: "s1", cursor: cursorAt(200, true), dropped: 7, readAt: 200 });
+  assert.equal(second.threads.appendWorkerRead(threadId, read(200, [reply(maxEntries + 7)], 300)), false, "a read must start where the reader stands, skipping included");
+  assert.equal(second.threads.appendWorkerRead(threadId, { ...read(200, [reply(maxEntries + 7)], 300), from: cursorAt(200, true) }), true);
+  assert.deepEqual([second.threads.workerEntries(threadId)[0], second.threads.workerEntries(threadId).length, second.threads.workerTranscript(threadId)!.dropped], [reply(8), maxEntries, 8]);
+  assert.deepEqual(second.threads.workerEntries(threadId, 8 + maxEntries - 2), [reply(maxEntries + 6), reply(maxEntries + 7)], "the entries from one, numbered on from the dropped");
 
-  second.threads.appendClaudeRead(threadId, read(300, [reply(-1)], 10, { reset: true }));
-  assert.deepEqual(second.threads.claudeEntries(threadId), [reply(-1)], "a file that shrank starts the transcript over");
-  assert.equal(second.threads.claudeTranscript(threadId)!.dropped, 0);
-  assert.equal(second.threads.appendClaudeRead(threadId, read(0, [], 0, { session: "s2", readAt: 400 })), true);
-  assert.deepEqual(second.threads.claudeEntries(threadId), [], "another session's transcript replaces the stored one");
-  assert.deepEqual(second.threads.claudeTranscript(threadId), { session: "s2", cursor: cursorAt(0), dropped: 0, readAt: 400 });
+  second.threads.appendWorkerRead(threadId, read(300, [reply(-1)], 10, { reset: true }));
+  assert.deepEqual(second.threads.workerEntries(threadId), [reply(-1)], "a file that shrank starts the transcript over");
+  assert.equal(second.threads.workerTranscript(threadId)!.dropped, 0);
+  assert.equal(second.threads.appendWorkerRead(threadId, read(0, [], 0, { session: "s2", readAt: 400 })), true);
+  assert.deepEqual(second.threads.workerEntries(threadId), [], "another session's transcript replaces the stored one");
+  assert.deepEqual(second.threads.workerTranscript(threadId), { session: "s2", cursor: cursorAt(0), dropped: 0, readAt: 400 });
 });
 
 test("a finished disk delete restarts the transcript, keeping its entries for the new file, and clears that pylon's failure, once", (t) => {
   const registry = seeded(t, tempDb());
   const read = (from: number, entries: WorkerEntry[], to: number, reset = false) => ({ session: "s1", from: cursorAt(from), entries, cursor: cursorAt(to), reset, readAt: to });
-  assert.equal(registry.threads.appendClaudeRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
+  assert.equal(registry.threads.appendWorkerRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
   registry.threads.savePylon({ ...registry.threads.pylon(pylonId)!, failed: "gave up", attempts: { count: 5, last: { at: 1, code: "backend", message: "boom" } }, retrying: true });
   registry.threads.finishDiskDelete(pylonId);
-  assert.deepEqual(registry.threads.claudeTranscript(threadId)?.cursor, cursorAt(100), "no disk delete was requested, so nothing changes");
+  assert.deepEqual(registry.threads.workerTranscript(threadId)?.cursor, cursorAt(100), "no disk delete was requested, so nothing changes");
   assert.equal(registry.threads.pylon(pylonId)?.failed, "gave up");
 
   registry.threads.requestDiskDelete(pylonId, threadId);
@@ -1483,30 +1483,30 @@ test("a finished disk delete restarts the transcript, keeping its entries for th
   assert.notEqual(registry.threads.diskDeleteRequestedAt(pylonId), undefined);
   registry.threads.finishDiskDelete(pylonId);
   assert.equal(registry.threads.diskDeleteRequestedAt(pylonId), undefined);
-  assert.deepEqual(registry.threads.claudeTranscript(threadId), { session: "s1", cursor: transcriptStart, dropped: 0, readAt: 100 });
+  assert.deepEqual(registry.threads.workerTranscript(threadId), { session: "s1", cursor: transcriptStart, dropped: 0, readAt: 100 });
   assert.deepEqual([registry.threads.pylon(pylonId)?.failed, registry.threads.pylon(pylonId)?.attempts, registry.threads.pylon(pylonId)?.retrying], [null, { count: 0, last: null }, false]);
-  assert.deepEqual(registry.threads.claudeEntries(threadId), [reply(0), reply(1)]);
+  assert.deepEqual(registry.threads.workerEntries(threadId), [reply(0), reply(1)]);
 
-  assert.equal(registry.threads.appendClaudeRead(threadId, read(0, [reply(2)], 50)), true);
-  assert.deepEqual(registry.threads.claudeEntries(threadId), [reply(0), reply(1), reply(2)]);
-  assert.deepEqual(registry.threads.claudeEntries(threadId, 2), [reply(2)], "the numbering goes on after the kept entries");
-  assert.equal(registry.threads.appendClaudeRead(threadId, read(50, [reply(3)], 10, true)), true);
-  assert.deepEqual(registry.threads.claudeEntries(threadId), [reply(3)], "a later replaced file still starts the transcript over");
+  assert.equal(registry.threads.appendWorkerRead(threadId, read(0, [reply(2)], 50)), true);
+  assert.deepEqual(registry.threads.workerEntries(threadId), [reply(0), reply(1), reply(2)]);
+  assert.deepEqual(registry.threads.workerEntries(threadId, 2), [reply(2)], "the numbering goes on after the kept entries");
+  assert.equal(registry.threads.appendWorkerRead(threadId, read(50, [reply(3)], 10, true)), true);
+  assert.deepEqual(registry.threads.workerEntries(threadId), [reply(3)], "a later replaced file still starts the transcript over");
 
   registry.threads.requestDiskDelete(pylonId, threadId);
   registry.threads.dropDiskDelete(pylonId);
   assert.equal(registry.threads.diskDeleteRequestedAt(pylonId), undefined);
-  assert.deepEqual(registry.threads.claudeTranscript(threadId)?.cursor, cursorAt(10), "a dropped disk delete leaves the read where it stands");
+  assert.deepEqual(registry.threads.workerTranscript(threadId)?.cursor, cursorAt(10), "a dropped disk delete leaves the read where it stands");
 });
 
 test("a thread delete clears a requested disk delete with everything else it clears", (t) => {
   const registry = seeded(t, tempDb());
-  assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: transcriptStart, entries: [reply(0)], cursor: cursorAt(9), reset: false, readAt: 9 }), true);
+  assert.equal(registry.threads.appendWorkerRead(threadId, { session: "s1", from: transcriptStart, entries: [reply(0)], cursor: cursorAt(9), reset: false, readAt: 9 }), true);
   registry.threads.requestDiskDelete(pylonId, threadId);
   registry.threads.setThreadStatus(threadId, "deleted");
   assert.equal(registry.threads.diskDeleteRequestedAt(pylonId), undefined);
-  assert.equal(registry.threads.claudeTranscript(threadId), undefined);
-  assert.deepEqual(registry.threads.claudeEntries(threadId), []);
+  assert.equal(registry.threads.workerTranscript(threadId), undefined);
+  assert.deepEqual(registry.threads.workerEntries(threadId), []);
 });
 
 test("a thread records when it was archived, keeps the first time across archives, and forgets it on any other status", (t) => {
@@ -1537,34 +1537,34 @@ test("a thread records when it was archived, keeps the first time across archive
 test("a Claude worker's messages answer their resends, and its transcript and messages outlive an archive but not a delete", (t) => {
   const registry = seeded(t, tempDb());
   const result = { session: "s1", outcome: "queued", resumed: false } as const;
-  registry.threads.setClaudeMessage(threadId, "msg:1", { state: "sending" });
-  assert.deepEqual(registry.threads.claudeMessage(threadId, "msg:1"), { state: "sending" });
-  registry.threads.setClaudeMessage(threadId, "msg:1", { state: "sent", result });
-  assert.deepEqual(registry.threads.claudeMessage(threadId, "msg:1"), { state: "sent", result });
-  registry.threads.setClaudeMessage(threadId, "msg:2", { state: "sending" });
-  registry.threads.setClaudeMessage(threadId, "msg:2", null);
-  assert.equal(registry.threads.claudeMessage(threadId, "msg:2"), undefined, "a send that typed nothing is forgotten");
-  registry.threads.setClaudeMessage(threadId, "msg:3", { state: "sending" });
-  for (let i = 0; i < 1_000; i++) registry.threads.setClaudeMessage(threadId, `msg:more-${i}`, { state: "sent", result });
-  assert.deepEqual(registry.threads.claudeMessage(threadId, "msg:1"), { state: "sent", result }, "however many messages follow, a resend is answered, not typed again");
-  assert.deepEqual(registry.threads.claudeMessage(threadId, "msg:3"), { state: "sending" }, "nor is one whose send failed partway");
+  registry.threads.setWorkerMessage(threadId, "msg:1", { state: "sending" });
+  assert.deepEqual(registry.threads.workerMessage(threadId, "msg:1"), { state: "sending" });
+  registry.threads.setWorkerMessage(threadId, "msg:1", { state: "sent", result });
+  assert.deepEqual(registry.threads.workerMessage(threadId, "msg:1"), { state: "sent", result });
+  registry.threads.setWorkerMessage(threadId, "msg:2", { state: "sending" });
+  registry.threads.setWorkerMessage(threadId, "msg:2", null);
+  assert.equal(registry.threads.workerMessage(threadId, "msg:2"), undefined, "a send that typed nothing is forgotten");
+  registry.threads.setWorkerMessage(threadId, "msg:3", { state: "sending" });
+  for (let i = 0; i < 1_000; i++) registry.threads.setWorkerMessage(threadId, `msg:more-${i}`, { state: "sent", result });
+  assert.deepEqual(registry.threads.workerMessage(threadId, "msg:1"), { state: "sent", result }, "however many messages follow, a resend is answered, not typed again");
+  assert.deepEqual(registry.threads.workerMessage(threadId, "msg:3"), { state: "sending" }, "nor is one whose send failed partway");
 
-  registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(0), entries: [reply(0)], cursor: cursorAt(10), reset: false, readAt: 1 });
+  registry.threads.appendWorkerRead(threadId, { session: "s1", from: cursorAt(0), entries: [reply(0)], cursor: cursorAt(10), reset: false, readAt: 1 });
   registry.threads.setThreadStatus(threadId, "archived");
-  assert.deepEqual(registry.threads.claudeEntries(threadId), [reply(0)], "an archived thread's paused pylon still shows its transcript");
+  assert.deepEqual(registry.threads.workerEntries(threadId), [reply(0)], "an archived thread's paused pylon still shows its transcript");
   registry.threads.setThreadStatus(threadId, "deleted");
-  assert.equal(registry.threads.claudeTranscript(threadId), undefined);
-  assert.deepEqual(registry.threads.claudeEntries(threadId), []);
-  assert.equal(registry.threads.claudeMessage(threadId, "msg:more-0"), undefined);
+  assert.equal(registry.threads.workerTranscript(threadId), undefined);
+  assert.deepEqual(registry.threads.workerEntries(threadId), []);
+  assert.equal(registry.threads.workerMessage(threadId, "msg:more-0"), undefined);
 });
 
 test("a Claude worker whose transcript ends on a usage limit is limited until a turn starts or a prompt follows, whichever arrives first", (t) => {
   const registry = seeded(t, tempDb(), undefined, "hello");
-  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  workerAt(registry, threadId, "started", { session: "s1" });
   let sequence = 0;
   let offset = 0;
   const report = (kind: "session.turn-started" | "session.turn-ended", at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind, session: "s1", at } });
-  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendWorkerRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const attentions = () => registry.threads.events("0", { kinds: ["attention.changed"] }).map((e) => e.payload.attention);
   const attention = () => attentions().at(-1);
   const stop = (at: number): WorkerEntry => ({ kind: "notice", at, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } });
@@ -1600,11 +1600,11 @@ test("a Claude worker whose transcript ends on a usage limit is limited until a 
 
 test("a read that ends on a usage limit ends the turn that ran into it, though Claude Code reported no end, and not a later turn", (t) => {
   const registry = seeded(t, tempDb(), undefined, "hello");
-  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  workerAt(registry, threadId, "started", { session: "s1" });
   let sequence = 0;
   let offset = 0;
   const report = (at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind: "session.turn-started", session: "s1", at } });
-  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendWorkerRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const attention = () => registry.threads.events("0", { kinds: ["attention.changed"] }).at(-1)?.payload.attention;
 
   report(40);
@@ -1628,11 +1628,11 @@ test("a read that ends on a usage limit ends the turn that ran into it, though C
 
 test("a read that finds the latest turn interrupted ends it with a reply, though Claude Code reported no end, and a late heartbeat does not start it again", (t) => {
   const registry = seeded(t, tempDb(), undefined, "hello");
-  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  workerAt(registry, threadId, "started", { session: "s1" });
   let sequence = 0;
   let offset = 0;
   const report = (kind: "session.turn-started" | "session.heartbeat", at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind, session: "s1", at } });
-  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendWorkerRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const working = () => registry.threads.thread(threadId)!.working;
 
   report("session.turn-started", 40);
@@ -1663,11 +1663,11 @@ test("a read that finds the latest turn interrupted ends it with a reply, though
 
 /** A Claude worker on session s1 whose transcript reads and pylon reports of waiting asks the test makes, as the reader would. */
 function claudeAsking(registry: ReturnType<typeof seeded>) {
-  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  workerAt(registry, threadId, "started", { session: "s1" });
   let offset = 0;
   return {
     waiting: (...asks: WaitingAsk[]) => registry.questions.setWaitingAsks(threadId, asks),
-    append: (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true),
+    append: (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendWorkerRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true),
     asks: () => registry.questions.questions(threadId).map((q) => [q.id, q.answer?.option ?? null]),
   };
 }
@@ -1704,7 +1704,7 @@ test("a Claude worker's AskUserQuestion is a question while its pylon reports th
   const raw = new DatabaseSync(path);
   raw.prepare("UPDATE workers SET session = 's2' WHERE thread = ?").run(threadId);
   raw.close();
-  registry.threads.moveClaudeWorker(threadId, { to: "started" });
+  registry.threads.moveWorker(threadId, { to: "started" });
   assert.deepEqual(asks(), [], "the worker started again on another session");
 });
 
@@ -1961,7 +1961,7 @@ test("a pylon's failure is found by its event's cause, not its message, so a Cla
   const reason = "pylon is broken: the controller exited";
   registry.threads.savePylon({ ...pylon, failed: reason });
   const failure = registry.threads.failure(threadId)!;
-  claudeWorkerAt(registry, threadId, "failed", { message: reason });
+  workerAt(registry, threadId, "failed", { message: reason });
   assert.deepEqual(registry.threads.events("0", { kinds: ["thread.failed"] }).map((e) => e.payload), [{ message: reason, cause: "pylon" }, { message: reason, cause: "worker" }]);
   assert.deepEqual(registry.threads.failure(threadId), failure);
 });
@@ -2065,9 +2065,9 @@ function sessionFactThreads(registry: ReturnType<typeof seeded>) {
     sequence: ++sequence, pylon: `pylon-${id}` as PylonId, time: 1000 + sequence, event: { kind, session: "s1", at, ...(message === undefined ? {} : { message }) },
   });
   const limited = (id: string) => {
-    claudeWorkerAt(registry, id as ThreadId, "started", { session: "s1" });
+    workerAt(registry, id as ThreadId, "started", { session: "s1" });
     report(id, "session.turn-started", 40);
-    registry.threads.appendClaudeRead(id as ThreadId, { session: "s1", from: transcriptStart, cursor: cursorAt(10), reset: false, readAt: 10, entries: [
+    registry.threads.appendWorkerRead(id as ThreadId, { session: "s1", from: transcriptStart, cursor: cursorAt(10), reset: false, readAt: 10, entries: [
       { kind: "prompt", at: 40, text: "go", from: "person" }, { kind: "notice", at: 50, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } },
     ] });
     report(id, "session.turn-ended", 55);
@@ -2164,7 +2164,7 @@ test("a deploy drain set to null reads back as null, as does one never set", (t)
 test("the harness threads at start are those whose agent is a conversation, less deleted ones whose abort is recorded", (t) => {
   const registry = seeded(t, tempDb());
   const start = (id: string, conversationId: string, claude?: string) => registry.threads.createThread({ ...thread, id: id as ThreadId, pylonId: `pylon-${id}` as PylonId, conversationId },
-    { ...pylon, thread: id, pylonId: `pylon-${id}` as PylonId, boot: { ...pylon.boot, pylonId: `pylon-${id}` as PylonId } }, claude === undefined ? {} : { claude: { prompt: claude } });
+    { ...pylon, thread: id, pylonId: `pylon-${id}` as PylonId, boot: { ...pylon.boot, pylonId: `pylon-${id}` as PylonId } }, claude === undefined ? {} : { worker: { prompt: claude } });
   start("th-live", "1");
   start("th-deleted", "2");
   start("th-aborted", "3");
@@ -2257,9 +2257,9 @@ test("a usage limit reads each Claude thread's newest 16 entries, in threads() a
   const registry = seeded(t, tempDb());
   const stopped = (id: string, after: number) => {
     addPylon(registry, id, node, "hello");
-    claudeWorkerAt(registry, id as ThreadId, "started", { session: "s1" });
+    workerAt(registry, id as ThreadId, "started", { session: "s1" });
     const bookkeeping = Array.from({ length: after }, (_, i): WorkerEntry => ({ kind: "turn", at: 60 + i, durationMs: 1 }));
-    registry.threads.appendClaudeRead(id as ThreadId, { session: "s1", from: transcriptStart, cursor: cursorAt(10), reset: false, readAt: 10, entries: [
+    registry.threads.appendWorkerRead(id as ThreadId, { session: "s1", from: transcriptStart, cursor: cursorAt(10), reset: false, readAt: 10, entries: [
       ...Array.from({ length: 30 }, (_, i) => reply(i)), { kind: "notice", at: 50, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } }, ...bookkeeping,
     ] });
   };

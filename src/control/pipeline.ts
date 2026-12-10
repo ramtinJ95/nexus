@@ -152,13 +152,13 @@ export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: num
 }
 
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
-  const claude = item.request.claude !== undefined;
-  const agent = claude ? resolveWorkerHarness(item.request.agent) : null;
+  const isWorker = item.request.claude !== undefined;
+  const agent = isWorker ? resolveWorkerHarness(item.request.agent) : null;
   const model = agent === null ? null : workerDriverFor(agent, registry.harnesses).modelFor(item.request.model);
   const thread = itemThread(registry, item.id);
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,
-    worker: claude ? "worker" : "harness", agent, model, brief: item.message ?? item.request.claude ?? null,
+    worker: isWorker ? "worker" : "harness", agent, model, brief: item.message ?? item.request.claude ?? null,
     thread, phase: itemPhase(registry, item, now, thread), approved: item.approved === null ? null : { by: item.approved.by, at: item.approved.at },
   };
 }

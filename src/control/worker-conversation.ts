@@ -31,9 +31,9 @@ import type { Registry } from "./registry.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Watch } from "./conversation-view.ts";
 
-type ClaudeConversationRegistry = Pick<Registry, "threads" | "nodes" | "questions" | "projects">;
+type WorkerConversationRegistry = Pick<Registry, "threads" | "nodes" | "questions" | "projects">;
 
-export interface ClaudeConversations {
+export interface WorkerConversations {
   /** From the registry alone, so it never reaches the pylon. */
   view(t: Thread): WorkerConversation;
   /** Reads what the transcript gained since the last read. It never rejects: a failed read keeps what is stored. */
@@ -80,7 +80,7 @@ async function readWaitingAsks(open: OpenPipe): Promise<WaitingAsk[]> {
 /** One refresh takes this many reads at most. A transcript with more to read goes on in the refresh after it. */
 const maxReadsPerRefresh = 16;
 
-export function claudeConversations(options: { registry: ClaudeConversationRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">>; workingReadMs?: number; log: Log }): ClaudeConversations {
+export function workerConversations(options: { registry: WorkerConversationRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">>; workingReadMs?: number; log: Log }): WorkerConversations {
   const { registry, probes, workingReadMs = 2_000, log } = options;
   const readers = new Map<ThreadId, Reader>();
   let closed = false;
@@ -93,10 +93,10 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
 
   function view(t: Thread): WorkerConversation {
     const now = registry.threads.thread(t.id) ?? t;
-    const worker = registry.threads.claudeWorker(t.id);
+    const worker = registry.threads.worker(t.id);
     const session = worker?.session ?? null;
     const harness = resolveWorkerHarness(worker?.harness);
-    const stored = registry.threads.claudeTranscript(t.id);
+    const stored = registry.threads.workerTranscript(t.id);
     // A transcript of another session than the worker's is one its launch replaced, and the next read replaces it.
     const current = stored !== undefined && stored.session === session ? stored : undefined;
     const r = readers.get(t.id);
@@ -112,8 +112,8 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
 
   /** The stored entries, reading only those after `kept`'s, and `kept`'s own while nothing was added or dropped. */
   function entriesOf(id: ThreadId, dropped: number, kept: WorkerConversation | null): readonly WorkerEntry[] {
-    if (kept === null) return registry.threads.claudeEntries(id);
-    const after = registry.threads.claudeEntries(id, kept.dropped + kept.entries.length);
+    if (kept === null) return registry.threads.workerEntries(id);
+    const after = registry.threads.workerEntries(id, kept.dropped + kept.entries.length);
     return after.length === 0 && dropped === kept.dropped ? kept.entries : [...kept.entries.slice(dropped - kept.dropped), ...after];
   }
 
@@ -141,12 +141,12 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
   async function catchUp(id: ThreadId, r: Reader) {
     for (let reads = 0; reads < maxReadsPerRefresh && !closed; reads++) {
       const t = registry.threads.thread(id);
-      const worker = registry.threads.claudeWorker(id);
+      const worker = registry.threads.worker(id);
       if (t === undefined || t.status === "deleted" || worker?.session == null) return;
       const { session } = worker;
       // An ACP worker's bridge writes its log, and Claude Code its transcript, which alone has a hook to ask of questions.
       const driver = threadWorkerDriver(registry, t, worker.harness);
-      const stored = registry.threads.claudeTranscript(id);
+      const stored = registry.threads.workerTranscript(id);
       const probe = runningProbe(registry, probes, t, "usage");
       if (probe === null) {
         if ((t.lastReplyAt ?? 0) > (stored?.readAt ?? 0)) r.failures.failed("transcript", `${t.pylonId}: ${driver.shortName}'s transcript was not read, as no node lists the pylon running, so it shows the last read, which lacks the turn that ended since`);
@@ -169,7 +169,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       // One that stops short keeps the date of the last that reached the end. Null is a session that has written no
       // transcript yet, which the read still dates.
       const readAt = found === null || !found.more ? startedAt : stored?.session === session && !found.reset ? stored.readAt : 0;
-      const appended = registry.threads.appendClaudeRead(id, {
+      const appended = registry.threads.appendWorkerRead(id, {
         session, from, entries: found?.entries ?? [], cursor: found?.cursor ?? from, reset: found?.reset ?? false, readAt,
       });
       if (appended && found?.reset === true) r.kept = null;
@@ -232,7 +232,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
   // From the newest event, so a restart reads each thread at its next event or watch rather than every thread at once.
   const stopFollowing = registry.threads.followEvents(sessionKinds, (events) => {
     for (const id of new Set(events.flatMap((e) => e.thread === null ? [] : [e.thread as ThreadId]))) {
-      if (registry.threads.claudeWorker(id) === undefined) continue;
+      if (registry.threads.worker(id) === undefined) continue;
       const r = readerOf(id);
       r.asksDue = true;
       update(id, r, false);

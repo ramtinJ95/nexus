@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Thread } from "../contract/threads.ts";
-import { claudeWorkerAt } from "./registry-kit.ts";
+import { workerAt } from "./registry-kit.ts";
 import type { ReviewLoop } from "../control/review.ts";
 import { Refusal } from "../control/refusal.ts";
 import type { People } from "../control/people.ts";
@@ -256,7 +256,7 @@ export function observeAbsent(s: Awaited<ReturnType<typeof setup>>) {
  */
 export async function claudeWatched(t: TestContext, s: Awaited<ReturnType<typeof setup>>, launched = true) {
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  if (launched) claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  if (launched) workerAt(s.registry, thread.id, "started", { session: "s1" });
   const projects = await tempDir("nexus-claude-projects-", t);
   await mkdir(join(projects, "-home-user-workspace-repo"));
   let held: Promise<void> | null = null;

@@ -1,6 +1,6 @@
 /**
  * The thread core. It composes the event log (event-log.ts), pylon store (pylon-store.ts), session activity store
- * (session-activity-store.ts), and worker store (claude-worker.ts). The features with per-thread state of their
+ * (session-activity-store.ts), and worker store (thread-worker.ts). The features with per-thread state of their
  * own take part through a ThreadParticipant each, which the registry registers.
  */
 import { attentionOf, type Attention, type Need } from "./attention.ts";
@@ -15,7 +15,7 @@ import type { NodeObservation } from "../protocol/observations.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { bootWorkerDriver, resolveWorkerHarness } from "./worker-driver.ts";
 import type { PylonRecord } from "./tick.ts";
-import { claudeWorkerStore, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
+import { threadWorkerStore, turnUnended, type ThreadWorker, type WorkerHandoff } from "./thread-worker.ts";
 import type { NodeStore } from "./node-store.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
 import { ownerLeftText } from "./people.ts";
@@ -23,7 +23,7 @@ import type { InstallPolicy } from "./install-policy.ts";
 import { eventLogStore, type AppendEvent } from "./event-log.ts";
 import { pylonStore, type ListedPylon, type PortRange, type StoredPylon } from "./pylon-store.ts";
 import { sessionActivityStore } from "./session-activity-store.ts";
-import type { ArchiveFacts, ClaudeStop, Output, Placement, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
+import type { ArchiveFacts, WorkerStop, Output, Placement, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
 
 export type { AppendEvent } from "./event-log.ts";
 export type { ListedPylon, PortRange, StoredPylon } from "./pylon-store.ts";
@@ -32,9 +32,9 @@ export type { ListedPylon, PortRange, StoredPylon } from "./pylon-store.ts";
  * A thread's agent: a conversation in the control plane's harness, a worker in its pylon, or none, as a
  * check thread has. A thread's start gives it a conversation ID or a worker, never both.
  */
-export type ThreadAgent = { kind: "harness"; conversationId: string } | { kind: "claude"; worker: ClaudeWorker } | { kind: "none" };
+export type ThreadAgent = { kind: "harness"; conversationId: string } | { kind: "claude"; worker: ThreadWorker } | { kind: "none" };
 /** The thread's agent: its worker if it has one, or else its harness conversation. */
-export const agentOf = (t: Pick<Thread, "conversationId">, worker: ClaudeWorker | undefined): ThreadAgent =>
+export const agentOf = (t: Pick<Thread, "conversationId">, worker: ThreadWorker | undefined): ThreadAgent =>
   worker !== undefined ? { kind: "claude", worker } : t.conversationId !== null ? { kind: "harness", conversationId: t.conversationId } : { kind: "none" };
 
 const revisionOf = (stamp: StandingRulesStamp | null) => stamp === null || stamp.carriedBy === null ? {} : { standingRulesRevision: stamp.revision };
@@ -125,7 +125,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   const { appendEvent } = eventLog;
 
   let sessionActivity: ReturnType<typeof sessionActivityStore>;
-  const { addWorker, claudeStops: stopsCut, workerFailed, launching, turnStarted, turnBeat, turnEnded, sessionEnded, pylonStopped, rewindTranscript, ...claude } = claudeWorkerStore(db, {
+  const { addWorker, workerStops: stopsCut, workerFailed, launching, turnStarted, turnBeat, turnEnded, sessionEnded, pylonStopped, rewindTranscript, ...workerStore } = threadWorkerStore(db, {
     reconcile, updateAttention, appendEvent,
     endTurn: (thread, session, at) => sessionActivity.endTurn(thread, session, at),
     interruptTurn: (thread, session, at) => sessionActivity.interruptTurn(thread, session, at),
@@ -140,7 +140,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   });
 
   sessionActivity = sessionActivityStore(db, clock, {
-    pylon: pylons.pylon, bootHarnesses, threadStatus, claudeWorker: claude.claudeWorker, typedByNexus: claude.typedByNexus,
+    pylon: pylons.pylon, bootHarnesses, threadStatus, worker: workerStore.worker, typedByNexus: workerStore.typedByNexus,
     turnStarted, turnBeat, turnEnded, sessionEnded, humanActivity, agentActivity, recordReply, appendEvent, updateAttention,
   });
 
@@ -161,7 +161,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     sql("INSERT INTO start_requests (request_id, thread, body) VALUES (?, ?, ?)").run(key.requestId, thread, key.body);
   }
 
-  const claudeStops = (ids: readonly ThreadId[], state = turnCuts(ids)) => stopsCut(ids, state.cuts, state.harnesses);
+  const workerStops = (ids: readonly ThreadId[], state = turnCuts(ids)) => stopsCut(ids, state.cuts, state.harnesses);
 
   /** The threads of `rows` with what their sessions and the participants say, read in a few queries however many rows there are. */
   function withSessions(rows: readonly Row[]): Thread[] {
@@ -173,8 +173,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
     const unbooted = unbootedThreads(ids);
     const backedUp = backedUpAt();
-    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cutState);
-    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...claude.resumeHolds(threadIds)];
+    const stops = workerStops(threadIds.filter((id) => !live.has(id)), cutState);
+    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...workerStore.resumeHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {
       const thread = threadRow(row);
@@ -322,10 +322,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   function needsOf(threads: readonly (ThreadId | Thread)[]): Map<ThreadId, Need[]> {
     const ids = threads.map((of) => typeof of === "string" ? of : of.id);
     const loaded = new Map(threads.flatMap((of) => typeof of === "string" ? [] : [[of.id, of] as const]));
-    const resumes = claude.claudeResumes(ids);
+    const resumes = workerStore.workerResumes(ids);
     // Only a resume left to the person reads how the turn stopped, as each write that updates attention reads needs.
     const left = ids.filter((id) => resumes.get(id)?.state === "person");
-    const stops = left.length === 0 ? new Map<ThreadId, ClaudeStop>() : claudeStops(left);
+    const stops = left.length === 0 ? new Map<ThreadId, WorkerStop>() : workerStops(left);
     const features = participants.flatMap((p) => p.needs === undefined ? [] : [p.needs(ids, loaded)]);
     return new Map(ids.map((thread) => {
       const resume = resumes.get(thread);
@@ -360,7 +360,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   }
 
   return {
-    ...claude,
+    ...workerStore,
     ...eventLog,
     ...pylons,
     eventReceipt: sessionActivity.eventReceipt,
@@ -401,7 +401,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     },
     needs,
     needsOf,
-    agent: (t: Pick<Thread, "id" | "conversationId">): ThreadAgent => agentOf(t, claude.claudeWorker(t.id)),
+    agent: (t: Pick<Thread, "id" | "conversationId">): ThreadAgent => agentOf(t, workerStore.worker(t.id)),
     /**
      * Once the node no longer has the pylon, the disk took the Claude transcript and whatever failed on it. The thread's
      * transcript is read from the start again, keeping the stored entries, so the session's new file appends after them
@@ -458,13 +458,13 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       return pylonFailed(thread) === null ? null : pylonFailureEvent(thread);
     },
     /**
-     * A thread and its pylon are created together, because a thread always has exactly one pylon. `claude` makes it a
+     * A thread and its pylon are created together, because a thread always has exactly one pylon. `worker` makes it a
      * worker, which with a `handoff` waits for its seed before it launches. A `queued` thread's queue record is
      * marked started in the same transaction, so a queued thread starts at most once, and so is a start's `key`, so a
      * repeat of its request ID finds the thread.
      */
     createThread(thread: Omit<Thread, "seenAt" | "lastReplyAt" | "standingRulesRevision"> & { standingRules?: StandingRulesStamp | undefined }, pylon: Omit<PylonRecord, "desired">,
-      { claude, queued = false, key }: { claude?: { prompt: string; model?: string | undefined; harness?: HarnessId | undefined; handoff?: WorkerHandoff }; queued?: boolean; key?: StartKey | undefined } = {}) {
+      { worker, queued = false, key }: { worker?: { prompt: string; model?: string | undefined; harness?: HarnessId | undefined; handoff?: WorkerHandoff }; queued?: boolean; key?: StartKey | undefined } = {}) {
       if (pylon.pylonId !== thread.pylonId || pylon.thread !== thread.id) throw new Error(`pylon ${pylon.pylonId} does not belong to thread ${thread.id}`);
       transaction(() => {
         if (queued) for (const p of participants) p.startQueued?.(thread.id, thread.createdAt);
@@ -475,9 +475,9 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           thread.setup === undefined ? null : JSON.stringify(thread.setup), thread.standingRules === undefined ? null : JSON.stringify(thread.standingRules));
         insertPylon(pylon);
         // Another agent's worker without a model runs its agent's default.
-        if (claude !== undefined) {
-          const harness = resolveWorkerHarness(claude.harness);
-          addWorker(thread.id, claude.prompt, harness, bootWorkerDriver(harness, pylon.boot.harnesses).modelFor(claude.model), claude.handoff);
+        if (worker !== undefined) {
+          const harness = resolveWorkerHarness(worker.harness);
+          addWorker(thread.id, worker.prompt, harness, bootWorkerDriver(harness, pylon.boot.harnesses).modelFor(worker.model), worker.handoff);
         }
         if (key !== undefined) saveStartKey(key, thread.id);
       });
@@ -640,7 +640,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       const byThread = new Map(open.map((p) => [p.thread, p]));
       const now = clock();
       const ids = open.map((p) => p.thread);
-      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...claude.resumeHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
+      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...workerStore.resumeHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
       if (held.length === 0) return [];
       return withSessions(threadRowsByIds(held)).flatMap((thread) => thread.awaitedUntil === undefined ? [] : [{ pylon: byThread.get(thread.id)!, thread }]);
     },

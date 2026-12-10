@@ -97,7 +97,7 @@ test("custom control.json harnesses agree across registry attention, pipeline st
     });
     const thread = testThread({ id: "th-builder" as ThreadId, title: "builder", project: "acme" as ProjectId, conversationId: builderHarness === undefined ? "1" : null, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: "https://github.com/acme/repo.git", checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: "https://github.com/acme/repo.git", ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, builderHarness === undefined ? {} : { claude: { prompt: "fix it", harness: builderHarness } });
+    registry.threads.createThread(thread, pylon, builderHarness === undefined ? {} : { worker: { prompt: "fix it", harness: builderHarness } });
     const watched = testPr({ repo: "acme/repo", number: 7, title: "Custom harness PR" });
     registry.prWatches.savePrWatch(thread.id, { links: [{ pr: watched, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
     const loop = reviewLoop({
@@ -174,7 +174,7 @@ test("on a shared install, a Codex or Claude builder with an open unreviewed PR 
     });
     const thread = testThread({ id: `th-${harness}` as ThreadId, title: harness, project: "acme" as ProjectId, conversationId: null, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: "https://github.com/acme/repo.git", checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: "https://github.com/acme/repo.git", ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, { claude: { prompt: "fix it", harness } });
+    registry.threads.createThread(thread, pylon, { worker: { prompt: "fix it", harness } });
     const watched = testPr({ repo: "acme/repo", number: 7, title: `${harness} PR` });
     registry.prWatches.savePrWatch(thread.id, { links: [{ pr: watched, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
     const stored = registry.threads.thread(thread.id)!;

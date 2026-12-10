@@ -208,7 +208,7 @@ test("the policy reads a live check: a failure holds, a pass needs no statement,
 });
 
 test("a Claude reviewer's approval does not land, and goes to the person", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
+  const f = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   await approved(f, "nLAPTOP");
   assert.equal(f.review().reviewerKind, "worker");
   assert.deepEqual(f.merges, []);
@@ -275,7 +275,7 @@ test("a waiver lets the landing past only the holds it names, and only at the co
 });
 
 test("a Claude reviewer's approval is not waivable, and a change to .nexus/check is", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
+  const f = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   const loop = await approved(f, "nLAPTOP");
   const [claude] = (f.review().phase as { reasons: string[] }).reasons;
   assert.match(claude!, /A Claude reviewer approved it/);
@@ -684,7 +684,7 @@ test("an approved review in a project that leaves landing to the person waits on
 });
 
 test("a Land press the policy can never take is refused, so the route and the dashboard agree on what lands", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
+  const f = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   const loop = await approved(f, "nLAPTOP");
   assert.equal(f.review().phase.kind, "needs-person");
   assert.throws(() => loop.land(f.builder, "nLAPTOP", head1), { kind: "conflict", message: /A Claude reviewer approved it/ }, "a press that would only hold again is refused with what holds it");
@@ -1262,7 +1262,7 @@ test("an answer to a question about holds at a head the review left waives nothi
 });
 
 test("a review that cannot land, or ended, asks nothing, and a cancel drops its open question", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] as SecretGrant[] });
+  const f = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] as SecretGrant[] });
   f.files = dockerfile;
   await reviewing(f);
   assert.equal(f.review().reviewerKind, "worker");

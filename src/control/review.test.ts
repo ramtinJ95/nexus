@@ -27,7 +27,7 @@ import { testPr, testReview } from "../test-support/registry-kit.ts";
 import { checkCaller, reviewerCaller, senders, verifyCaller } from "./agent-protocol.ts";
 import { desiredPhase, idlePolicy } from "./reconcile.ts";
 import { Refusal } from "./refusal.ts";
-import { pins, reviewSaidText, node, self, head1, head2, merged, tempDb, previous, fixture, shown, claudeRead, archive, saveOlder, verdict, answers, serious, declined, undeclared, released, reviewing, autoReviewing, changesAsked, approved, secondBuilder, conflicting, rebased, pushed, silent, claudeToken, sharedReview, inLine, capped } from "./review-kit.ts";
+import { pins, reviewSaidText, node, self, head1, head2, merged, tempDb, previous, fixture, shown, workerRead, archive, saveOlder, verdict, answers, serious, declined, undeclared, released, reviewing, autoReviewing, changesAsked, approved, secondBuilder, conflicting, rebased, pushed, silent, claudeToken, sharedReview, inLine, capped } from "./review-kit.ts";
 
 test("a Claude builder's PR gets a harness reviewer, and findings, fixes and new commits go round until it approves", async (t) => {
   const f = fixture(t);
@@ -531,7 +531,7 @@ test("a description-only fix still waits for the builder's answering turn to end
   const text = answers(f.review(), [{ id: "F1", action: "fixed", reason: "Description updated." }]);
   f.replies.set(f.builder, [text]);
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text }], ["session.turn-started"]);
+  workerRead(f, [{ kind: "reply", at: f.now, text }], ["session.turn-started"]);
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing");
   assert.equal(f.review().rounds.length, 1);
@@ -1993,7 +1993,7 @@ test("a builder in a turn as its review lands, which opens another pull request 
   f.tick(60_000);
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: false });
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: "Opened #8." }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: "Opened #8." }], []);
   await loop.poll();
   assert.equal(f.registry.threads.thread(f.builder)!.status, "active", "its open #8 keeps it");
   assert.equal(f.review().pr.number, 8, "and #8 gets its review");
@@ -2074,7 +2074,7 @@ test("a pull request the PR watch links while the loop reads whether the person 
   f.tick(60_000);
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: false });
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: "Opened #8." }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: "Opened #8." }], []);
   await loop.poll();
   assert.equal(f.registry.threads.thread(f.builder)!.status, "active");
 });
@@ -2096,7 +2096,7 @@ test("a builder whose earlier pull request the PR watch has not seen merge is ar
 });
 
 test("a project edit, and another thread's review of the same pull request, recompute what a thread is owed", (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   assert.equal(f.registry.threads.attention(f.builder), null, "no auto-review, so nothing is owed");
   f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, autoReview: { mode: "land", enabledBy: "nLAPTOP" } }));
   assert.equal(f.registry.threads.attention(f.builder), "decision", "turning auto-review on owes #7 a review no reviewer can give");
@@ -2120,7 +2120,7 @@ test("a pull request the PR watch links while a landing asks GitHub about the bu
   f.tick(60_000);
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: false });
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: "Opened #9." }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: "Opened #9." }], []);
   const pass = loop.poll();
   const hold = await holding.promise;
   await hold.entered;
