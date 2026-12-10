@@ -9,7 +9,8 @@ import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import type { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { configSchema, type BootSpec, type SandboxRecord } from "./contracts.ts";
+import { z } from "zod";
+import { actionSchema, configSchema, type BootSpec, type SandboxRecord } from "./contracts.ts";
 import { fileNotFound, watched } from "../test-support/fake-vm.ts";
 import { SandboxRuntime } from "./runtime.ts";
 import { serialQueue } from "../util/single-flight.ts";
@@ -309,25 +310,28 @@ test("a reserved port is refused, and a linked port is saved before it is acknow
 	await second.close();
 });
 
-test("a titled linked port reports its title, replaces it when re-linked with one, keeps it when re-linked without one, and survives a fresh boot", async (t) => {
+test("a titled linked port reports its title, replaces it when re-linked with one, keeps it when re-linked without one, keeps linked.json rollback-compatible, and survives a fresh boot", async (t) => {
 	const root = await tempDir("nexus-services-title-", t);
 	const dir = join(root, "instance");
 	await mkdir(dir);
+	const prevLinkedSchema = z.array(z.number().int().min(1).max(65535));
 	const services = (vm: VM) => new GuestServices(vmGuest(vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
 	const first = services(fakeVm().vm);
 	assert.equal(await first.attach(6006, "Storybook"), "port-6006");
-	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Storybook" }]);
+	assert.deepEqual(prevLinkedSchema.parse(JSON.parse(await readFile(join(dir, "linked.json"), "utf8"))), [6006], "linked.json stays a plain port array for older releases");
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked-titles.json"), "utf8")), { "6006": "Storybook" });
 	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Storybook");
 
 	// Re-linking without a title keeps the existing title.
 	assert.equal(await first.attach(6006), "port-6006");
 	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Storybook");
-	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Storybook" }]);
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked-titles.json"), "utf8")), { "6006": "Storybook" });
 
 	// Re-linking with a new title replaces it and persists the change.
 	assert.equal(await first.attach(6006, "Components"), "port-6006");
 	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Components");
-	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Components" }]);
+	assert.deepEqual(prevLinkedSchema.parse(JSON.parse(await readFile(join(dir, "linked.json"), "utf8"))), [6006]);
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked-titles.json"), "utf8")), { "6006": "Components" });
 	await first.close();
 
 	// A fresh boot (pause/wake or controller restart) restores the titled link.
@@ -336,7 +340,17 @@ test("a titled linked port reports its title, replaces it when re-linked with on
 	await second.initialize();
 	assert.deepEqual(woken.routes.at(-1), ["/port-6006/"]);
 	assert.equal((await second.operate("status")).find((f) => f.name === "port-6006")?.title, "Components");
+
+	// Detaching removes the port from both linked.json and linked-titles.json.
+	assert.equal(await second.detach(6006), null);
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), []);
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked-titles.json"), "utf8")), {});
 	await second.close();
+
+	// The controller's preview action schema refuses control characters in title.
+	assert.equal(actionSchema.safeParse({ action: "preview", name: "pylon-a", port: 6006, title: "ok\x1b]52;c;YQ==\x07" }).success, false);
+	assert.equal(actionSchema.safeParse({ action: "preview", name: "pylon-a", port: 6006, title: "line1\nline2" }).success, false);
+	assert.equal(actionSchema.safeParse({ action: "preview", name: "pylon-a", port: 6006, title: "c1\x9b31m" }).success, false);
 });
 
 test("declared and ad hoc services report preview title and description from their declarations, and omit them when absent", async (t) => {
