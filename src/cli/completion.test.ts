@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deadPort, tempDir } from "../test-support/kit.ts";
@@ -15,7 +15,7 @@ import { shells } from "./completion.ts";
 
 const commands = await allCommands();
 
-const shim = fileURLToPath(new URL("../../deploy/mac/nexus", import.meta.url));
+const cli = fileURLToPath(new URL("./nexus.ts", import.meta.url));
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const named = (script: string, word: string) => new RegExp(`(^|[\\s"'(=])${escaped(word)}(?=[\\s"');]|$)`, "m").test(script);
 
@@ -45,7 +45,9 @@ test("bash completes commands, subcommands, flags, and the threads and projects 
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", project.id, "--title", "x"]);
   const dir = await tempDir("nexus-completion-", t);
-  await symlink(shim, join(dir, "nexus"));
+  // The CLI itself, not deploy/mac/nexus: that shim refuses packages that deploy/mac/install did not stamp, as after a
+  // plain npm ci, and completion hides the refusal, so the test would fail as missing IDs. mac-install.test.ts covers it.
+  await writeFile(join(dir, "nexus"), `#!/bin/sh\nexec node ${JSON.stringify(cli)} "$@"\n`, { mode: 0o755 });
   const script = join(dir, "nexus.bash");
   await writeFile(script, (await s.nexus(["completion", "bash"])).stdout);
   /** Completes at the end of `line`, given its words as readline breaks them, at spaces and around = and :. */
