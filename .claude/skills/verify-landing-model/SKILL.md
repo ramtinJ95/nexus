@@ -5,7 +5,7 @@ description: Model-check the order in which Nexus reviews merge, deploy and roll
 
 # Verify the landing model
 
-A landing is a review that merges its pull request and, for Nexus's own repository, deploys the merge and rolls back if the deploy fails. Several landings, the person, GitHub and the fleet's deployer all act between two steps of the review loop. The unit tests in `src/control/review-merge.test.ts` each walk one order of those steps. This skill checks every order, in a small TLA+ model, against five rules.
+A landing is a review that merges its pull request and, for the repository the install releases from, deploys the merge and rolls back if the deploy fails. Several landings, the person, GitHub and the fleet's deployer all act between two steps of the review loop. The unit tests in `src/control/review-merge.test.ts` each walk one order of those steps. This skill checks every order, in a small TLA+ model, against five rules.
 
 The model is hand-written. It proves the rules for what it describes, so a pass means something only while the model describes the code. Keeping it in step is part of every change to the covered code.
 
@@ -31,7 +31,7 @@ It needs Java 11 or later on the path, or `JAVA` set to a java binary. The first
 
 A pylon has no Java and reaches only the hosts its project allows, so the check does not run in a pylon as it is built today. Run it on a developer machine. If you are in a pylon and cannot run it, say so in the pull request. Do not claim the check.
 
-The script runs the four configs in `model/` and compares each with what `coverage.json` expects. It first says whether a covered file differs from the content the model was last confirmed against.
+The script runs the three configs that `coverage.json` lists and compares each with what it expects. It first says whether a covered file differs from the content the model was last confirmed against.
 
 | Exit code | Meaning |
 |---|---|
@@ -55,6 +55,7 @@ All of it is `model/Landing.tla`. Each action there has a comment that names the
 | the `phases` table and `landingVerb()` in `src/control/review-model.ts` | `InLanding` |
 | `releaseOutcome()` in `src/protocol/deploy.ts` | `Outcome` |
 | `setDesiredRelease()` in `src/control/release-store.ts` | `SetDesired` |
+| `stepWaitingPr()` in `src/control/review-merge.ts`: a review held before its merge ends once its pull request merges outside it, unless the hold is over that merge | no action: `person` with a pull request that is no longer open has no step out |
 | the deploy route in `src/control/api/release-routes.ts` | `PersonDeploy` |
 | `planDeploy()` and `quarantined()` in `src/deploy/plan.ts`, `reconcileRole()` in `src/deploy/worker.ts`, `checkoutMerged()` in `src/deploy/install.ts` | `InstallOk`, `InstallFails`, `InstallFailsStuck` |
 
@@ -62,11 +63,12 @@ All of it is `model/Landing.tla`. Each action there has a comment that names the
 
 ### Bounds and assumptions
 
-- Two reviews, each asked to land a pull request of Nexus's own repository. Each pull request has at most two heads. The person runs `nexus deploy` at most once.
+- Two reviews, each asked to land a pull request of the repository the install releases from, `control.json`'s `releaseRepository`. Each pull request has at most two heads. The person runs `nexus deploy` at most once.
+- The person's `nexus deploy` names a commit of the release branch: `main`, its tip, `latest`, its newest release tag, or a hash on it. The route takes any full hash, and one off the branch is outside the model.
 - The fleet is one unit. It installs the desired release, fails and stays on what it ran, or fails and is left on the new release, unhealthy. It tries a failed request again only when the release is requested again.
 - A deadline that passes is a step that may happen at any time while a deploy is pending.
 - A report from the fleet counts for the request that is desired when it arrives.
-- The control plane and the deployer agree on the release branch. `control.json` and `deployer.json` each hold `releaseBranch`, and the installer's `--release-branch` writes both. An install whose two files name different branches is outside the model: its landings would request releases its deployer refuses.
+- The control plane and the deployer agree on the release branch and the release repository. `control.json` and `deployer.json` each hold `releaseBranch`, which the installer's `--release-branch` writes to both, and `releaseRepository`, which the installer takes from its checkout's `origin` for each file it writes new. An install whose two files name different branches or repositories is outside the model: its landings would request releases its deployer refuses.
 
 ### Left out
 
