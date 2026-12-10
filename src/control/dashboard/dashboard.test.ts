@@ -29,7 +29,7 @@ import type { WorkerConversation, WorkerEntry } from "../../contract/worker-entr
 import { callText, runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { personJsonPath } from "../person-files.ts";
 import { setupStore } from "../setups.ts";
-import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
+import { workerItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
 import { promptSenders, sendToWorker } from "../inbox.ts";
@@ -152,7 +152,7 @@ function conversationOf(html: string) {
 
 /** A view's rows as the route reads them, with the questions and prompt senders a test gives a Claude transcript. */
 const itemsWith = (thread: ThreadId, questions = (): readonly Question[] => [], senders = (): PromptSenders => () => null): ItemsOf => (view) =>
-  view.kind === "worker" ? claudeItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
+  view.kind === "worker" ? workerItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
 
 test("the overview lists each project's open threads with their phases, node and activity, and folds the archived", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });

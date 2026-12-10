@@ -8,7 +8,7 @@ import type { Result } from "./command.ts";
 import { followWithReconnect, pollUntil } from "./wait.ts";
 import { CliError, OutdatedControl } from "./errors.ts";
 import { call } from "./http.ts";
-import { claudeEntryText, claudeText } from "./conversation-text.ts";
+import { workerEntryText, workerText } from "./conversation-text.ts";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
@@ -166,13 +166,13 @@ test("followWithReconnect backs off, resets on activity, stops on request, and r
 
 test("conversation-text names non-Claude workers from their harness definition and keeps Claude Code byte-identical", () => {
   const prompt = { kind: "prompt", at: 1, from: "other", text: "Check tests" } as const;
-  assert.equal(claudeEntryText(prompt, new Set()), "> [Claude Code] Check tests");
-  assert.equal(claudeEntryText(prompt, new Set(), undefined, "Codex"), "> [Codex] Check tests");
-  const codexTranscript = claudeText({
+  assert.equal(workerEntryText(prompt, new Set()), "> [Claude Code] Check tests");
+  assert.equal(workerEntryText(prompt, new Set(), undefined, "Codex"), "> [Codex] Check tests");
+  const codexTranscript = workerText({
     kind: "worker", harness: "codex", session: "s-1", entries: [prompt], dropped: 0, working: true, usageLimit: null, readAt: 1,
   });
   assert.equal(codexTranscript, "> [Codex] Check tests\n\n(Codex is working)");
-  const emptyCodex = claudeText({
+  const emptyCodex = workerText({
     kind: "worker", harness: "codex", session: null, entries: [], dropped: 0, working: false, usageLimit: null, readAt: null,
   });
   assert.equal(emptyCodex, "Codex's transcript has not been read yet. It is read while the pylon runs.");

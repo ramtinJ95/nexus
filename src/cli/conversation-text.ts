@@ -49,7 +49,7 @@ const promptLabel = (from: PromptSource, label: string): string =>
  * a queue operation, token counts, and a pull request `shown` already holds, which this adds to it. A call says how it
  * ended when `how` is given.
  */
-export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string, label = workerNames(workerHarness()).label): string {
+export function workerEntryText(e: WorkerEntry, shown: Set<string>, how?: string, label = workerNames(workerHarness()).label): string {
   switch (e.kind) {
     case "prompt": return `> ${promptLabel(e.from, label)}${[...e.text === "" ? [] : [e.text], ...(e.images ?? []).map(() => "[image]")].join("\n").split("\n").join("\n> ")}`;
     case "reply": return e.text;
@@ -68,16 +68,16 @@ export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string
 }
 
 /** A worker's transcript, naming the worker from its harness definition (`name` overrides the short label when given). */
-export function claudeText(c: WorkerConversation, name?: string): string {
+export function workerText(c: WorkerConversation, name?: string): string {
   const names = workerNames(workerHarness(c.harness));
   const short = name ?? names.short;
   const results = new Map(c.entries.flatMap((e) => e.kind === "result" ? [[e.toolUseId, e] as const] : []));
   const lastTurn = c.entries.findLastIndex((e) => e.kind === "turn");
   const shown = new Set<string>();
   const lines = c.entries.map((e, i) => {
-    if (e.kind !== "tool") return claudeEntryText(e, shown, undefined, names.label);
+    if (e.kind !== "tool") return workerEntryText(e, shown, undefined, names.label);
     const result = results.get(e.id);
-    return claudeEntryText(e, shown, result !== undefined ? (result.isError ? "failed" : "ok") : c.working && i > lastTurn ? "running" : "no result", names.label);
+    return workerEntryText(e, shown, result !== undefined ? (result.isError ? "failed" : "ok") : c.working && i > lastTurn ? "running" : "no result", names.label);
   }).filter((text) => text !== "");
   const parts = [
     ...c.dropped === 0 ? [] : [`(${c.dropped} older entries are not kept)`],

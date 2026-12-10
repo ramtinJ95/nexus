@@ -39,7 +39,7 @@ import { releaseView } from "../releases.ts";
 import { nodePylons } from "../pylon-tallies.ts";
 import { itemThreads, itemView, threadStage } from "../pipeline.ts";
 import { promptSenders } from "../inbox.ts";
-import { claudeItems, conversationItems, type Item, type ShownWorker } from "../dashboard/items.ts";
+import { workerItems, conversationItems, type Item, type ShownWorker } from "../dashboard/items.ts";
 import { readOnce } from "./read-once.ts";
 import { landsOnItsOwn } from "../project.ts";
 import { healthPage } from "../dashboard/health-page.ts";
@@ -253,7 +253,7 @@ export function dashboardRoutes(
 
   /** A conversation's items. Only a worker's transcript reads the thread's questions and who typed its prompts. */
   const itemsOf = (thread: ThreadId, worker: ShownWorker | null): ItemsOf => (view) =>
-    view.kind === "worker" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
+    view.kind === "worker" ? workerItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
   const itemsFor = (thread: ThreadId, view: AgentView | Error | null, worker: ShownWorker | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread, worker)(view);
   const unnamed = (thread: ThreadId): never => { throw new Error(`${thread} has a worker's transcript and no worker`); };
   /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (worker-launch.ts). */
