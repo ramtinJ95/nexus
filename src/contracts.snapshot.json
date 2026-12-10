@@ -131,6 +131,7 @@
     "src/control/review-merge.ts: reserved-path:auth",
     "src/control/review-model.ts: reserved-path:auth",
     "src/control/review-seats.ts: reserved-path:auth",
+    "src/control/review-starts.ts: reserved-path:auth",
     "src/control/review-talk.ts: reserved-path:auth",
     "src/control/review.ts: reserved-path:auth",
     "src/deploy/control-plane.ts: reserved-path:auth",
