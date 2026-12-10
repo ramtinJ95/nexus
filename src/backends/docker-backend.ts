@@ -150,6 +150,25 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     return (await docker(["images", "-q", "--filter", `reference=${ref}`], { signal })) !== "";
   }
 
+  /**
+   * Pylons whose container this backend started and whose boot, the overlay, hooks and setup, has not finished. Docker
+   * calls such a container running, but a pylon-vm reports booting until its boot is done, and work sent before then
+   * finds no checkout. Kept in memory: a probe that dies mid-boot leaves a container that lists as running.
+   */
+  const booting = new Set<PylonId>();
+  const stateOf = (pylonId: PylonId, c: ContainerInfo): BackendVm => {
+    const state = containerState(c);
+    return state.vm === "running" && booting.has(pylonId) ? { vm: "booting" } : state;
+  };
+  async function booted<T>(pylonId: PylonId, boot: () => Promise<T>): Promise<T> {
+    booting.add(pylonId);
+    try {
+      return await boot();
+    } finally {
+      booting.delete(pylonId);
+    }
+  }
+
   const services = createServiceSupervisors("nexus-docker-services", dockerServiceGuest);
   const checkpointRef = (pylonId: PylonId, checkpoint: CheckpointId) => `nexus-checkpoint/${pylonId}:${checkpoint}`;
 
@@ -342,8 +361,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       const where = store === null ? "this Docker backend, which has no artifact store" : `this node's artifact store ${options.artifacts}`;
       // A container that exists holds the newest disk, newer than any checkpoint, so it is started as it is.
       if (existing !== null) {
-        await docker(["start", existing.Id], { signal });
-        return afterBoot(boot, live, "disk", await ownerBundleParts(boot, store, false, where));
+        const parts = await ownerBundleParts(boot, store, false, where);
+        return booted(boot.pylonId, async () => {
+          await docker(["start", existing.Id], { signal });
+          await afterBoot(boot, live, "disk", parts);
+        });
       }
       // Before the container exists, so a first boot on a node without the owner's bundle leaves nothing.
       const parts = await ownerBundleParts(boot, store, boot.source.kind !== "resume", where);
@@ -363,22 +385,24 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
           from = await templateImage(boot.source.template, boot.image, signal);
           break;
       }
-      await docker([
-        "run", "--detach", "--init", "--pull", "never", "--name", boot.pylonId,
-        "--label", `${label.pylon}=${boot.pylonId}`,
-        "--label", `${label.image}=${boot.image}`,
-        "--label", `${label.bootedFrom}=${bootedFrom ?? ""}`,
-        ...boot.harnesses === undefined ? [] : ["--label", `${harnessesLabel}=${Buffer.from(JSON.stringify(boot.harnesses)).toString("base64url")}`],
-        ...scope.flatMap(([k, v]) => ["--label", `${k}=${v}`]),
-        ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
-        from, "sleep", "infinity",
-      ], { signal });
-      try {
-        await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", parts);
-      } catch (err) {
-        await removeContainer(boot.pylonId);
-        throw err;
-      }
+      await booted(boot.pylonId, async () => {
+        await docker([
+          "run", "--detach", "--init", "--pull", "never", "--name", boot.pylonId,
+          "--label", `${label.pylon}=${boot.pylonId}`,
+          "--label", `${label.image}=${boot.image}`,
+          "--label", `${label.bootedFrom}=${bootedFrom ?? ""}`,
+          ...boot.harnesses === undefined ? [] : ["--label", `${harnessesLabel}=${Buffer.from(JSON.stringify(boot.harnesses)).toString("base64url")}`],
+          ...scope.flatMap(([k, v]) => ["--label", `${k}=${v}`]),
+          ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
+          from, "sleep", "infinity",
+        ], { signal });
+        try {
+          await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", parts);
+        } catch (err) {
+          await removeContainer(boot.pylonId);
+          throw err;
+        }
+      });
     },
 
     async ensurePaused(pylonId, checkpoint, signal, _retry, pause: PauseSessions) {
@@ -425,7 +449,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         const pylonId = labels[label.pylon] as PylonId;
         pylons.set(pylonId, {
           pylonId,
-          ...containerState(c),
+          ...stateOf(pylonId, c),
           checkpoint: (labels[label.bootedFrom] || null) as CheckpointId | null,
           image: labels[label.image] as ImageId,
         });
@@ -441,7 +465,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
 
     async state(pylonId) {
       const found = await container(pylonId);
-      if (found !== null) return containerState(found).vm;
+      if (found !== null) return stateOf(pylonId, found).vm;
       // A completed pause removes the container and leaves its checkpoint, as list() reports.
       return (await checkpointImages(pylonId)).length > 0 ? "stopped" : "absent";
     },

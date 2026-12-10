@@ -378,6 +378,36 @@ test("a boot hook that times out fails the boot and removes the container this c
   }
 });
 
+test("a container whose boot has not finished lists and reads as booting, as a pylon-vm does, and as running once the boot ends", async (t) => {
+  const docker = await fakeDocker(t, { images: { stdout: "nexus-test\n" }, "ps -a -q --filter name=^pylon-a$": { stdout: "c13\n" } });
+  t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));
+  t.after(() => rm(join(tmpdir(), "nexus-docker-services", pylon), { recursive: true, force: true }));
+  const boot: BootInputs & { source: { kind: "fresh" } } = {
+    pylonId: pylon, image: "img-test00000000", source: { kind: "fresh", preSetup: null }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
+    network: { allowedHosts: [], secrets: [] }, repo: { kind: "empty", branch: "main" },
+    // Holds the boot in its first hook until the hook times out.
+    dotfiles: { repo: "https://example.com/nexus-hook-hangs.git", ref: "main" },
+  };
+  const backend = createDockerBackend({ images, hookTimeoutMs: 3000 });
+  const listed = { stdout: "c13\n" };
+  const inspected = running("c13", { "nexus.pylon": pylon, "nexus.image": "img-test00000000", "nexus.booted-from": "" });
+  try {
+    const boot$ = backend.ensureRunning(boot, { previews: [], overlay: [] }, AbortSignal.timeout(60_000));
+    // Handled here too, so an assertion that fails before the rejects below leaves no unhandled rejection.
+    boot$.catch(() => undefined);
+    // Once the container is made, Docker lists it running.
+    while (!(await docker.calls()).some((argv) => argv[0] === "run")) await new Promise((resolve) => setTimeout(resolve, 20));
+    await docker.answer({ "ps -a -q --filter name=^pylon-a$": listed, ps: listed, "container inspect c13": inspected });
+    assert.deepEqual((await backend.list()).map((p) => [p.pylonId, p.vm]), [[pylon, "booting"]]);
+    assert.equal(await backend.state(pylon), "booting");
+    await assert.rejects(boot$, { code: "backend" });
+    assert.deepEqual((await backend.list()).map((p) => [p.pylonId, p.vm]), [[pylon, "running"]], "the boot ended, so the container is no longer booting");
+  } finally {
+    await docker.answer({});
+    await backend.ensureDeleted(pylon, AbortSignal.timeout(60_000));
+  }
+});
+
 test("nonzero boot hook exits other than hookFailsBoot (including 124) only log and let the boot continue, matching the VM", async (t) => {
   const docker = await fakeDocker(t, { images: { stdout: "nexus-test\n" }, "ps -a -q --filter name=^pylon-a$": { stdout: "c12\n" } });
   t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));

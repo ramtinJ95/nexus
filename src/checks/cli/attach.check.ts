@@ -251,7 +251,7 @@ try {
   if (flags["skip-idle-pause"]) {
     console.log("idle-pause: skipped");
   } else {
-    // A pylon pauses after 5 minutes without agent activity and 20 without a human, and the unarchive was human.
+    // A pylon pauses after 5 minutes without agent activity and 10 without a human, and the unarchive was human.
     await pylonIs("idle-paused", "paused", 30 * 60_000, 30_000);
     const woken = await inTerminal("attach-woken", terminalSize(100, 30), attachScript());
     await woken.until("attach waits for the paused pylon", (printed) => plain(printed).includes(`waiting for the pylon of ${thread}, which is paused`), 60_000);

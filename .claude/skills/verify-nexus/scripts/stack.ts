@@ -95,6 +95,11 @@ const base = process.env.NEXUS_VERIFY_BASE;
 /** The repository in the stack's image that the project names and the dotfiles layer is pulled from. */
 const verifyRepo = "/srv/verify.git";
 /**
+ * The in-pylon CLI, the ACP bridge and every module of images/pylon they import, which the pylon image puts side by
+ * side in /usr/local/bin. A module missing here fails each ACP worker's launch with ERR_MODULE_NOT_FOUND.
+ */
+const pylonTools = ["nexus", "nexus-contract.ts", "nexus-heartbeat.ts", "nexus-outbox.ts", "nexus-acp-bridge.mjs"];
+/**
  * A second repository, at the same absolute path on this machine and in the stack's image, so the control plane can
  * read a project's .nexus/setup from it as `file://`, which a template needs, and a pylon can clone it. `/srv/verify.git`
  * is only in the image, so spoon always boots fresh. Not under the run directory: where the checkout is
@@ -164,7 +169,12 @@ async function buildImage() {
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(dir, "pi-env"));
   // The in-pylon CLI, the ACP bridge and the modules they import, side by side as in the pylon image, and the fake ACP
   // agent with the logs it replays from beside it, for a harness whose worker runs `node /usr/local/bin/fake-acp-agent.mjs`.
-  for (const file of ["nexus", "nexus-contract.ts", "nexus-outbox.ts", "nexus-acp-bridge.mjs"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
+  for (const file of pylonTools) {
+    const source = join(repoRoot, "images/pylon", file);
+    const missing = [...(await readFile(source, "utf8")).matchAll(/from "\.\/([^"]+)"/g)].map((m) => m[1]!).filter((dep) => !pylonTools.includes(dep));
+    if (missing.length > 0) throw new Error(`images/pylon/${file} imports ${missing.join(", ")}, which pylonTools in stack.ts leaves out`);
+    await copyFile(source, join(dir, file));
+  }
   await copyFile(join(repoRoot, "src/test-support/fake-acp-agent.mjs"), join(dir, "fake-acp-agent.mjs"));
   await cp(join(repoRoot, "src/test-support/acp-fixtures"), join(dir, "acp-fixtures"), { recursive: true });
   await cp(templateRepo, join(dir, "template.git"), { recursive: true });
@@ -189,7 +199,7 @@ async function buildImage() {
     ] : [],
     "RUN mkdir -p /root/.config/herdr-core && printf 'notes = false\\n' > /root/.config/herdr-core/config.toml",
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
-    "COPY nexus nexus-contract.ts nexus-outbox.ts nexus-acp-bridge.mjs fake-acp-agent.mjs /usr/local/bin/",
+    `COPY ${pylonTools.join(" ")} fake-acp-agent.mjs /usr/local/bin/`,
     "COPY acp-fixtures /usr/local/bin/acp-fixtures",
     `COPY --chown=user:user template.git ${templateRepo}`,
     ...reviews ? [`COPY --chown=user:user review.git ${reviewRepo}`, `RUN git config --system url.${reviewRepo}.insteadOf ${reviewUrl}`] : [],

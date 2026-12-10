@@ -70,12 +70,13 @@ onSwap((regions) => {
 export async function openStart(project, title) {
   if (dialog === null) return;
   setOpen(null);
-  if (!dialog.open) dialog.showModal();
+  // The project is picked before the dialog shows, so it never opens on another. The dialog's projects refresh with
+  // the page, so a project added since the last poll may be on its way.
   if (project) {
-    // The dialog's projects refresh with the page, so a project added since the last poll may be on its way.
     if (!projectRadios().some((r) => r.value === project)) await refreshAfter();
     selectProject(project);
   }
+  if (!dialog.open) dialog.showModal();
   const input = document.getElementById("start-title");
   if (title && input !== null) input.value = title;
   updateStartHint();
@@ -175,11 +176,13 @@ document.addEventListener("submit", async (event) => {
       id: field("id"), repoUrl: form.elements.repoKind.value === "scratch" ? null : field("repoUrl"), defaultBranch: field("defaultBranch"), defaultNode: field("defaultNode"),
       ...form.elements.github.checked ? { secrets: [JSON.parse(form.dataset.githubGrant)] } : {},
     } });
+    // This dialog closes once the start dialog is open on the project, so the page never shows neither. Its close
+    // also moves the address off /projects/new, which would discard a refresh that read the page before it.
+    await openStart(project.id);
+    projectDialog.close();
     form.reset();
     syncRepoKind(form);
     showError("project-error", null);
-    projectDialog.close();
-    await openStart(project.id);
   } catch (err) {
     showError("project-error", err);
     projectDialog.scrollTop = projectDialog.scrollHeight;
