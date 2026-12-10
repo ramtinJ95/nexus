@@ -10,7 +10,7 @@ import { tokenBlocks } from "../../src/control/agent-protocol.ts";
 import { agentReads, heard, personWrote } from "../../src/control/agent-conversation.ts";
 import { transcriptStart, type ClaudeEntry } from "../../src/control/claude-transcript.ts";
 import { openRegistry } from "../../src/control/registry.ts";
-import { addThread, claudeWorkerAt, seedRegistry, storedTranscripts, testNode } from "../../src/test-support/registry-kit.ts";
+import { addThread, workerAt, seedRegistry, storedTranscripts, testNode } from "../../src/test-support/registry-kit.ts";
 
 interface Line { ms: number; dir: string; msg: any }
 const lines = (file: string): Line[] => readFileSync(join(import.meta.dirname, "out", file), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -42,12 +42,12 @@ const registry = seedRegistry(openRegistry(":memory:", () => now));
 const reads = agentReads(registry, { watch: async () => { throw new Error("no harness"); } }, storedTranscripts);
 let offset = 0;
 const store = (thread: any, session: string, entries: ClaudeEntry[]) => {
-  const from = registry.threads.claudeTranscript(thread.id)?.cursor ?? transcriptStart;
-  if (!registry.threads.appendClaudeRead(thread.id, { session, from, entries, cursor: { ...transcriptStart, offset: ++offset }, reset: false, readAt: now })) throw new Error("the read was not stored");
+  const from = registry.threads.workerTranscript(thread.id)?.cursor ?? transcriptStart;
+  if (!registry.threads.appendWorkerRead(thread.id, { session, from, entries, cursor: { ...transcriptStart, offset: ++offset }, reset: false, readAt: now })) throw new Error("the read was not stored");
 };
 const worker = (session: string, prompt: string) => {
-  const thread = addThread(registry, { claudePrompt: prompt });
-  claudeWorkerAt(registry, thread.id, "started", { session });
+  const thread = addThread(registry, { workerPrompt: prompt });
+  workerAt(registry, thread.id, "started", { session });
   return thread;
 };
 let sequence = 0;
@@ -87,7 +87,7 @@ const report = (thread: any, kind: string, session: string, at: number) => { now
   store(thread, session, logOf(all.filter((l) => l.ms <= answer(a.msg.id).ms), t0));
   now = t0 + answer(a.msg.id).ms + 1000;
   const t = registry.threads.thread(thread.id)!;
-  const turn = heard(t, registry.threads.claudeEntries(thread.id), t0);
+  const turn = heard(t, registry.threads.workerEntries(thread.id), t0);
   console.log(`B. control plane 1 s after A's answer, ${answer(b.msg.id).ms - answer(a.msg.id).ms - 1000} ms before the agent stops: working=${t.working} sessionTurnRunning=${t.sessionTurnRunning ?? false} lastReplyAt=${t.lastReplyAt === null ? null : `t0+${t.lastReplyAt - t0}ms`} heard.over=${turn.over === null ? null : `t0+${turn.over - t0}ms`} replies=${(await reads.claude.state(t, t0)).replies.length}`);
 }
 

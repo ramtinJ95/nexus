@@ -312,14 +312,14 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   const stop = new AbortController();
   /** A thread without a conversation, or a deleted one, refuses the stream, and never streams again. */
   async function stream() {
-    const claude = (await firstDetail.promise).worker !== undefined;
+    const isWorker = (await firstDetail.promise).worker !== undefined;
     await followWithReconnect({
       signal: stop.signal,
       delayMs: (attempt) => reconnectMs(attempt, intervalMs),
       onError(err) {
         if (err instanceof CliError && err.kind === "conflict") {
           // A deleted thread's transcript is gone, and its poll still prints its state.
-          if (claude) transcript = "none";
+          if (isWorker) transcript = "none";
           return "stop";
         }
         failed("stream", err);
@@ -333,7 +333,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
         succeeded("stream");
         print();
       };
-      return claude
+      return isWorker
         ? followRoute(follow, streamRoutes.workerEvents, { thread: id }, (frame) => onFrame(() => onTranscript(frame)), stop.signal)
         : followRoute(follow, streamRoutes.threadEvents, { thread: id }, (frame) => onFrame(() => onView(frame, first)), stop.signal);
     });

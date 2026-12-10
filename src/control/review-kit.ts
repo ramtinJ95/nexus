@@ -65,11 +65,11 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
     registry.projects.createProject(project);
   }
   /** A Claude worker thread, a harness thread, or with `bare` one with neither agent. */
-  function add(id: string, claude: boolean, startedBy = "test", bare = false, harness?: HarnessId): ThreadId {
+  function add(id: string, isWorker: boolean, startedBy = "test", bare = false, harness?: HarnessId): ThreadId {
     if (registry.threads.thread(id as ThreadId) !== undefined) return id as ThreadId;
-    const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: claude || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
+    const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: isWorker || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: project.repoUrl, ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, claude ? { worker: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
+    registry.threads.createThread(thread, pylon, isWorker ? { worker: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
     return thread.id;
   }
   const builder = add("th-builder", options.workerBuilder ?? true, "test", false, options.builderHarness);

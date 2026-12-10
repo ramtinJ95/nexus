@@ -25,8 +25,8 @@ export type Run =
   | { kind: "waiting"; why: string; inTerminal: boolean }
   | { kind: "parked"; tasks: number; busy: boolean };
 export function runOf(d: ThreadDetail, view: AgentView | null, worker: ShownWorker | null, items: readonly Item[], now: number): Run {
-  const claude = view?.kind === "worker";
-  const busy = claude ? view.view.working : (view?.view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
+  const isWorker = view?.kind === "worker";
+  const busy = isWorker ? view.view.working : (view?.view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
   const parked = d.agent?.parkedTasks ?? 0;
   if (parked > 0) return { kind: "parked", tasks: parked, busy };
   const open = d.questions.filter(isOpen);
@@ -39,7 +39,7 @@ export function runOf(d: ThreadDetail, view: AgentView | null, worker: ShownWork
     return { kind: "waiting", why, inTerminal: terminal };
   }
   if (!busy) return { kind: "idle", paused: d.pylon.actualState === "paused", repliedAt: d.lastReplyAt };
-  return working(d, items, claude ? (item) => item.from !== "command" && item.from !== "other" : () => true, claude ? worker : null);
+  return working(d, items, isWorker ? (item) => item.from !== "command" && item.from !== "other" : () => true, isWorker ? worker : null);
 }
 
 /** A turn's calls are those after the message it answers. Its start is the registry's, so the bar and the rows agree. */
@@ -76,9 +76,9 @@ const runTone: Record<Run["kind"], Tone> = { idle: "idle", working: "work", wait
  * sends, or steers a run that works, and ⌥↵, or Alt+↵, queues a message after the run. A Claude worker takes a
  * message at its next step whatever the mode, so only a Nexus agent's run can be queued after.
  */
-function sends(run: Run, claude: boolean): { primary: "send" | "steer"; queue: boolean } {
+function sends(run: Run, isWorker: boolean): { primary: "send" | "steer"; queue: boolean } {
   const steers = run.kind === "working";
-  return { primary: steers ? "steer" : "send", queue: steers && !claude };
+  return { primary: steers ? "steer" : "send", queue: steers && !isWorker };
 }
 const sendLooks = {
   send: { mode: "followUp", label: "Send", placeholder: "Message the agent…", hint: null },
@@ -93,11 +93,11 @@ const sendLooks = {
 export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, model: string | null, worker: { transcript: WorkerConversation; shown: ShownWorker } | null, now: number): Html {
   const { thread: t } = d;
   if (t.status === "deleted" || (agent !== "harness" && worker === null)) return html``;
-  const claude = worker?.transcript ?? null;
+  const transcript = worker?.transcript ?? null;
   const name = worker?.shown.short;
-  const asOf = claude === null || d.pylon.actualState === "running" ? null
-    : claude.readAt === null ? html`The pylon is not running, and ${name}'s transcript has not been read yet.`
-    : html`The pylon is not running, so the transcript is as of its last read, ${ago(claude.readAt, now)}.`;
+  const asOf = transcript === null || d.pylon.actualState === "running" ? null
+    : transcript.readAt === null ? html`The pylon is not running, and ${name}'s transcript has not been read yet.`
+    : html`The pylon is not running, so the transcript is as of its last read, ${ago(transcript.readAt, now)}.`;
   // Only the planner giving up holds the pylon until a human acts. A pylon the probe reports broken may still be paused and resumed.
   if (d.pylon.failed !== null) {
     const refused = d.pylon.retryRefused !== null;
@@ -108,7 +108,7 @@ export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, 
 <div class="failed-actions">${!refused && html`<button type="button" class="btn" id="retry-pylon"${act("retry-pylon")} data-thread="${t.id}">Retry</button>`}<button type="button" class="btn" data-start="${t.project}" data-title="${t.title}">Start again</button></div></div>`;
   }
   if (t.status === "archived") return html`<p class="note-box">An archived thread takes no messages, because its pylon stays paused. Unarchive the thread to send one.${asOf !== null && html` ${asOf}`}</p>`;
-  const { primary, queue } = sends(run, claude !== null);
+  const { primary, queue } = sends(run, transcript !== null);
   const look = sendLooks[primary];
   const placeholder = worker !== null && primary === "send" ? `Message ${name}…` : look.placeholder;
   const hint = worker === null || primary !== "steer" ? look.hint : worker.shown.terminal ? `${name} takes it at its next step.` : `${name} takes it when this turn ends.`;

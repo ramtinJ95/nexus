@@ -27,19 +27,19 @@ const tail = "\n";
  * one element of the region, so the page can tell its blocks apart.
  */
 function convoParts(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, worker: ShownWorker | null, now: number): { head: string; blocks: readonly string[] } {
-  const claude = view !== null && !(view instanceof Error) && view.kind === "worker" ? view.view : null;
-  if (claude !== null && worker === null) throw new Error(`${t.id}'s worker transcript was rendered without its worker`);
+  const workerView = view !== null && !(view instanceof Error) && view.kind === "worker" ? view.view : null;
+  if (workerView !== null && worker === null) throw new Error(`${t.id}'s worker transcript was rendered without its worker`);
   const meta = html`
-<p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${claude !== null && ` · ${worker!.label}`}${model !== null && html` · ${model}`}</p>
+<p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${workerView !== null && ` · ${worker!.label}`}${model !== null && html` · ${model}`}</p>
 `;
   const empty = view === null ? html`<p class="empty">${t.status === "deleted" ? "The thread is deleted, so its conversation is gone." : "This thread has no agent conversation."}</p>`
     : view instanceof Error ? html`<p class="error">The conversation could not be read: ${view.message}</p>`
-    : claude !== null && items.length === 0 ? html`<p class="empty">${claude.readAt === null ? `${worker!.short}'s transcript has not been read yet. It is read while the pylon runs.` : `${worker!.short} has not written a transcript yet.`}</p>`
+    : workerView !== null && items.length === 0 ? html`<p class="empty">${workerView.readAt === null ? `${worker!.short}'s transcript has not been read yet. It is read while the pylon runs.` : `${worker!.short} has not written a transcript yet.`}</p>`
     : items.length === 0 ? html`<p class="empty">No messages yet.</p>`
     : null;
   if (empty !== null) return { head: html`${meta}${empty}`.text, blocks: [] };
   return {
-    head: html`${meta}${claude !== null && claude.dropped > 0 && html`<p class="note">${claude.dropped} older ${claude.dropped === 1 ? "entry is" : "entries are"} not kept.</p>`}`.text,
+    head: html`${meta}${workerView !== null && workerView.dropped > 0 && html`<p class="note">${workerView.dropped} older ${workerView.dropped === 1 ? "entry is" : "entries are"} not kept.</p>`}`.text,
     blocks: blocks(items).map((block) => blockView(block, now).text),
   };
 }
