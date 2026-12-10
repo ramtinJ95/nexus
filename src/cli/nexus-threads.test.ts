@@ -16,7 +16,7 @@ import { Readable, Writable } from "node:stream";
 import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../contract/threads.ts";
-import { claudeWorkerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
+import { workerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { InterruptWorkerOutcome } from "../protocol/commands.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
@@ -183,7 +183,7 @@ test("start --claude queues a poteto worker without sending a harness message", 
   const s = await setup(t);
   const thread = await s.json(["start", "--project", "acme", "--claude", "/poteto-mode fix it"]);
   assert.equal(thread.conversationId, null);
-  assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/poteto-mode fix it", state: "pending", session: null });
+  assert.deepEqual(s.registry.threads.worker(thread.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/poteto-mode fix it", state: "pending", session: null });
   assert.equal((await s.nexus(["start", "--project", "acme", "--claude", "fix", "--message", "also fix"])).code, 64);
 });
 
@@ -191,26 +191,26 @@ test("start --message starts the builder seat's agent, the Nexus agent with no r
   const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
   const plain = await setup(t, { harnesses });
   const nexus: Thread = await plain.json(["start", "--project", "acme", "--message", "fix it"]);
-  assert.equal(plain.registry.threads.claudeWorker(nexus.id), undefined, "with no roles --message starts a Nexus agent thread");
-  assert.equal(plain.registry.threads.claudeWorker((await plain.json(["start", "--project", "acme", "--agent", "fake-acp", "--message", "fix it", "--model", "m-1"])).id)!.model, "m-1");
+  assert.equal(plain.registry.threads.worker(nexus.id), undefined, "with no roles --message starts a Nexus agent thread");
+  assert.equal(plain.registry.threads.worker((await plain.json(["start", "--project", "acme", "--agent", "fake-acp", "--message", "fix it", "--model", "m-1"])).id)!.model, "m-1");
   assert.deepEqual((await plain.nexus(["start", "--project", "acme", "--agent", "fake-acp", "--claude", "fix it"])).code, 64);
 
   const s = await setup(t, { harnesses, controlRoles: { builder: { agent: "fake-acp" } } });
   const seated: Thread = await s.json(["start", "--project", "acme", "--message", "fix it"]);
-  assert.equal(s.registry.threads.claudeWorker(seated.id)!.harness, "fake-acp", "a builder seat that names an agent makes --message its worker's first prompt");
+  assert.equal(s.registry.threads.worker(seated.id)!.harness, "fake-acp", "a builder seat that names an agent makes --message its worker's first prompt");
   const claude: Thread = await s.json(["start", "--project", "acme", "--claude", "fix it"]);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)!.harness, "claude-code");
+  assert.equal(s.registry.threads.worker(claude.id)!.harness, "claude-code");
   const named: Thread = await s.json(["start", "--project", "acme", "--agent", "claude-code", "--message", "fix it"]);
-  assert.deepEqual(s.registry.threads.claudeWorker(named.id), s.registry.threads.claudeWorker(claude.id), "--agent claude-code --message is --claude");
+  assert.deepEqual(s.registry.threads.worker(named.id), s.registry.threads.worker(claude.id), "--agent claude-code --message is --claude");
   const planning: Thread = await s.json(["start", "--project", "acme", "--plan", "--message", "plan it"]);
-  assert.equal(s.registry.threads.claudeWorker(planning.id), undefined, "a planning thread names no agent, so it stays the Nexus agent's");
+  assert.equal(s.registry.threads.worker(planning.id), undefined, "a planning thread names no agent, so it stays the Nexus agent's");
 });
 
 test("show exposes the registry's failed worker and its selected model", async (t) => {
   const s = await setup(t);
   const thread = await s.json(["start", "--project", "acme", "--claude", "fix it", "--model", "claude-sonnet-5-5"]);
   const message = "Claude launch did not complete: agent executable missing";
-  claudeWorkerAt(s.registry, thread.id, "failed", { message });
+  workerAt(s.registry, thread.id, "failed", { message });
   const detail = await s.json(["show", thread.id]);
   assert.deepEqual(detail.worker, { harness: "claude-code", state: "failed", model: "claude-sonnet-5-5", session: "launch", message });
   assert.equal(detail.attention, "failed");
@@ -231,7 +231,7 @@ async function fourThreads(s: Awaited<ReturnType<typeof setup>>) {
   const dozing = await start("dozing");
   const repliedAt = Date.UTC(2026, 9, 28, 9);
   s.registry.threads.recordReply(replied.id, repliedAt);
-  claudeWorkerAt(s.registry, broken.id, "failed", { message: "Claude launch did not complete" });
+  workerAt(s.registry, broken.id, "failed", { message: "Claude launch did not complete" });
   s.registry.threads.setThreadStatus(dozing.id, "idle");
   return { quiet, replied, broken, dozing, repliedAt };
 }
@@ -310,14 +310,14 @@ test("show --json names the session a started Claude worker runs, so a client ca
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
   assert.equal((await s.json(["show", thread.id])).worker.session, null);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   assert.equal((await s.json(["show", thread.id])).worker.session, "s1");
 });
 
 test("threads and show say a Claude worker is working while its session's turn runs", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   const report = (sequence: number, kind: "session.turn-started" | "session.turn-ended") =>
     s.registry.threads.reportSession(node, { sequence, pylon: thread.pylonId, time: Date.now(), event: { kind, session: "s1" } });
   report(1, "session.turn-started");
@@ -331,11 +331,11 @@ test("threads and show say a Claude worker is working while its session's turn r
 test("threads, show and conversation say a Claude worker stopped on its usage limit, until when, and how to resume it", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   const resetsAt = Date.now() + 3_600_000;
   const until = `${new Date(resetsAt).toISOString().slice(11, 16)} UTC`;
   const entries: WorkerEntry[] = [{ kind: "notice", at: 1, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
-  s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: Date.now() });
+  s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: Date.now() });
   assert.match((await s.nexus(["threads"])).stdout, new RegExp(`^${thread.id} +active +limited +stopped on its usage limit until ${until}`, "m"));
   const shown = (await s.nexus(["show", thread.id])).stdout;
   assert.ok(shown.includes("attention: limited"), shown);
@@ -346,16 +346,16 @@ test("threads, show and conversation say a Claude worker stopped on its usage li
 test("show and threads say a Claude worker's turn died, when Nexus resumes it, and why Nexus does not resume it", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   const report = (sequence: number, kind: "session.turn-started" | "session.ended", at: number) =>
     s.registry.threads.reportSession(node, { sequence, pylon: thread.pylonId, time: Date.now(), event: { kind, session: "s1", at } });
   report(1, "session.turn-started", 1_000);
   report(2, "session.ended", 4_000);
   assert.ok(timeless((await s.nexus(["show", thread.id])).stdout).includes(`\nturn died: its Claude session ended during the turn, ${localTime(4_000)}\n`));
-  s.registry.threads.saveClaudeResume(thread.id, { state: "waiting", turn: 4_000, count: 1, from: 4_000, due: 64_000 });
+  s.registry.threads.saveWorkerResume(thread.id, { state: "waiting", turn: 4_000, count: 1, from: 4_000, due: 64_000 });
   assert.ok(timeless((await s.nexus(["show", thread.id])).stdout).includes(`\nturn died: its Claude session ended during the turn, ${localTime(4_000)}; Nexus resumes it ${localTime(64_000)}, 1 in a row\n`));
   const why = "Its turn died (its Claude session ended during the turn). It died 4 times in a row, so Nexus stopped resuming it.";
-  s.registry.threads.saveClaudeResume(thread.id, { state: "person", turn: 4_000, count: 3, why });
+  s.registry.threads.saveWorkerResume(thread.id, { state: "person", turn: 4_000, count: 3, why });
   const shown = (await s.nexus(["show", thread.id])).stdout;
   assert.ok(shown.includes("attention: died"), shown);
   assert.ok(shown.includes(`turn died, and Nexus does not resume it: ${why} Write to it to resume it`), shown);
@@ -366,7 +366,7 @@ test("show and threads say a Claude worker's turn died, when Nexus resumes it, a
 test("conversation prints a Claude worker's transcript, and send types into its session, waiting for a paused pylon under one request ID", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   const entries: WorkerEntry[] = [
     { kind: "prompt", at: 1, text: "Count the lines\nof hello.py", from: "person", images: [{ offset: 0, bytes: 900, sha256: "a".repeat(64), index: 0 }] },
     { kind: "tool", at: 2, id: "t1", name: "Bash", input: { command: "wc -l hello.py" } },
@@ -385,7 +385,7 @@ test("conversation prints a Claude worker's transcript, and send types into its 
     { kind: "tool", at: 12, id: "t3", name: "Read", input: { file_path: "hello.py" } },
   ];
   const readAt = Date.now();
-  s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt });
+  s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt });
 
   assert.deepEqual(await s.json(["conversation", thread.id]), { kind: "worker", harness: "claude-code", session: "s1", entries, dropped: 0, readAt, working: false, usageLimit: null }, "--json prints the API's reply");
   const transcript = [
@@ -629,7 +629,7 @@ test("send, start and item add take a message from stdin or a file as written, a
   assert.deepEqual(s.fake.calls.at(-1)?.slice(1, 3), [started.id, awkward.slice(0, -1)], "start --message-file - sends stdin as the first message");
   assert.match((await s.nexus(["start", "--project", "acme", "--message-file", file])).stdout, /\nSent the first message\.\n/, "the text says a message from a file was sent");
   const claude: Thread = await s.json(["start", "--project", "acme", "--title", "c", "--claude-file", file]);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)?.prompt, awkward.trim(), "start --claude-file reads the prompt from the file");
+  assert.equal(s.registry.threads.worker(claude.id)?.prompt, awkward.trim(), "start --claude-file reads the prompt from the file");
 
   await s.nexus(["project", "edit", "acme", "--pipeline", "approve"]);
   const item = await s.json(["item", "add", "--project", "acme", "--message-file", file]);
@@ -721,10 +721,10 @@ test("a command given several thread prefixes reads the threads and the queue on
 test("conversation names a worker by its harness's short label, and one of an agent this CLI has no definition of by its ID", async (t) => {
   const s = await setup(t);
   const thread = testThread({ conversationId: null });
-  s.registry.threads.createThread(thread, testPylon(thread), { claude: { prompt: "fix the bug", harness: "fake-acp" } });
+  s.registry.threads.createThread(thread, testPylon(thread), { worker: { prompt: "fix the bug", harness: "fake-acp" } });
   assert.equal((await s.nexus(["conversation", thread.id])).stdout, "fake-acp's transcript has not been read yet. It is read while the pylon runs.\n");
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "acp-1" });
-  s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [{ kind: "prompt", at: 1, text: "fix the bug", from: "person" }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
+  workerAt(s.registry, thread.id, "started", { session: "acp-1" });
+  s.registry.threads.appendWorkerRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [{ kind: "prompt", at: 1, text: "fix the bug", from: "person" }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
   s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "acp-1" } });
   assert.equal((await s.nexus(["conversation", thread.id])).stdout, "> fix the bug\n\n(fake-acp is working)\n");
 });

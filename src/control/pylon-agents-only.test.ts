@@ -229,7 +229,7 @@ test("a review alice starts on a shared install runs one reviewer thread she own
     registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(shared), lands: null, startThread: s.startThread,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async (target) => { delivered.push(target.id); return "delivered"; },
-    agentState: async (target, since) => ({ ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }),
+    agentState: async (target, since) => ({ ...heard(target, s.registry.threads.workerEntries(target.id), since), replies: [], failure: null }),
     personWrote: async () => false, brief: async () => null, runs: () => ({ checks: noRun, live: noRun }),
     release: { self: undefined, repo: "ramtinJ95/nexus", branch: "main" }, wake: () => {}, log: () => {},
   });

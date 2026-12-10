@@ -368,7 +368,7 @@ export function dashboardRoutes(
     ["GET", pageUrls.threadStream.pattern, anyAllowed, ([, id], { caller }) => {
       const t = kit.thread(id!, { status: "kept" });
       const agent = kit.agentOf(t);
-      const worker = shownWorker(t, registry.threads.claudeWorker(t.id));
+      const worker = shownWorker(t, registry.threads.worker(t.id));
       const reader = live(t, worker, itemsOf(t.id, worker));
       return { stream: (res) => kit.stream(res, caller, t, () => agent.watch(t), reader.frames, reader.leave) };
     }],

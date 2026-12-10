@@ -39,7 +39,7 @@ export function pylonRoutes(
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
   const imageReaders: { [K in ImageSource["source"]]: (t: Thread, source: Extract<ImageSource, { source: K }>) => Promise<Buffer | null> } = {
     async transcript(t, { source: _, ...image }) {
-      const session = registry.threads.claudeWorker(guard(t, { status: "kept", agent: "claude" }).id)?.session ?? null;
+      const session = registry.threads.worker(guard(t, { status: "kept", agent: "claude" }).id)?.session ?? null;
       if (session === null) return null;
       return whileRunning(t, (probe, pylonId) => readTranscriptImage((argv) => probe.stream(pylonId, argv), session, image));
     },

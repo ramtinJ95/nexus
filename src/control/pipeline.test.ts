@@ -346,7 +346,7 @@ test("a pipeline pass skips an item whose starter changed while its prefix read 
   assert.notEqual(tid, null, "the next pass queues the item with the new owner's prefix");
   assert.equal(r.queue.queuedThread(tid!)?.owner, ownerB);
   await f.queue.poll();
-  assert.equal(r.threads.claudeWorker(tid!)?.prompt, `/b ${brief}`);
+  assert.equal(r.threads.worker(tid!)?.prompt, `/b ${brief}`);
 
   // If the previous owner's setup read rejects after the starter changed, that error is not saved either.
   f.setPipeline({ autoStart: true });
@@ -373,5 +373,5 @@ test("a pipeline pass skips an item whose starter changed while its prefix read 
   assert.notEqual(tid2, null);
   assert.equal(r.queue.queuedThread(tid2!)?.owner, ownerB);
   await f.queue.poll();
-  assert.equal(r.threads.claudeWorker(tid2!)?.prompt, "/b short brief");
+  assert.equal(r.threads.worker(tid2!)?.prompt, "/b short brief");
 });

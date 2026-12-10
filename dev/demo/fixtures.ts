@@ -123,9 +123,9 @@ function talk(d: Demo, t: Thread, messages: readonly Message[]) {
 }
 
 function claudeTranscript(d: Demo, t: Thread, entries: readonly WorkerEntry[], session = `${t.id}-s1`) {
-  d.registry.threads.moveClaudeWorker(t.id, { to: "starting", session });
-  d.registry.threads.moveClaudeWorker(t.id, { to: "started" });
-  d.registry.threads.appendClaudeRead(t.id, { session, from: transcriptStart, entries, cursor: { ...transcriptStart, offset: entries.length }, reset: false, readAt: now() });
+  d.registry.threads.moveWorker(t.id, { to: "starting", session });
+  d.registry.threads.moveWorker(t.id, { to: "started" });
+  d.registry.threads.appendWorkerRead(t.id, { session, from: transcriptStart, entries, cursor: { ...transcriptStart, offset: entries.length }, reset: false, readAt: now() });
 }
 
 const threads: ThreadSpec[] = [

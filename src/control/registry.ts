@@ -69,7 +69,7 @@ export function openRegistry(
       const watches = prWatches.prWatchesOf(ids);
       const watched = [...watches.keys()];
       if (watched.length === 0) return new Map();
-      const [reviewers, workers, reviewOf, project] = [reviews.reviewersAmong(watched), threads.claudeWorkersOf(watched), reviews.reviewsOf(watched), new Map<ProjectId, Project | undefined>()];
+      const [reviewers, workers, reviewOf, project] = [reviews.reviewersAmong(watched), threads.workersOf(watched), reviews.reviewsOf(watched), new Map<ProjectId, Project | undefined>()];
       return new Map(watched.flatMap((id) => {
         const t = loaded.get(id) ?? threads.thread(id);
         if (t === undefined) return [];

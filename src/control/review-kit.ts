@@ -69,7 +69,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
     if (registry.threads.thread(id as ThreadId) !== undefined) return id as ThreadId;
     const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: claude || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: project.repoUrl, ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
+    registry.threads.createThread(thread, pylon, claude ? { worker: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
     return thread.id;
   }
   const builder = add("th-builder", options.claudeBuilder ?? true, "test", false, options.builderHarness);
@@ -170,7 +170,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
     }, mayLand: (caller) => deployers.has(caller) },
     inbox: async (target, message) => { delivering++; if (held !== null) { held.entered(); await held.released; } if (delivery === "delivered") sent.push({ to: target.id, message }); return delivery; },
     agentState: options.agentState?.(registry) ?? (async (target, since) => ({
-      ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.claudeEntries(target.id) : null, since),
+      ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.workerEntries(target.id) : null, since),
       replies: replies.get(target.id) ?? [], failure: failures.get(target.id) ?? null,
     })),
     runs: () => ({
@@ -322,8 +322,8 @@ export function shown(phase: Review["phase"]) {
 
 /** A read of the Claude builder's transcript that finds `entries`, and the pylon's reports of `kinds` for its session. */
 export function claudeRead(f: ReturnType<typeof fixture>, entries: WorkerEntry[], kinds: readonly ("session.turn-started" | "session.heartbeat")[]) {
-  const from = f.registry.threads.claudeTranscript(f.builder)?.cursor ?? transcriptStart;
-  f.registry.threads.appendClaudeRead(f.builder, { session: "s1", from, entries, cursor: { ...from, offset: from.offset + 1 }, reset: false, readAt: f.now });
+  const from = f.registry.threads.workerTranscript(f.builder)?.cursor ?? transcriptStart;
+  f.registry.threads.appendWorkerRead(f.builder, { session: "s1", from, entries, cursor: { ...from, offset: from.offset + 1 }, reset: false, readAt: f.now });
   for (const kind of kinds) {
     f.registry.threads.reportSession(node, { sequence: (f.registry.threads.eventReceipt(node) ?? 0) + 1, time: f.now, pylon: "pylon-th-builder" as PylonId, event: { kind, session: "s1", at: f.now } });
   }

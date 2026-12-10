@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import type { Thread } from "../contract/threads.ts";
-import { claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { workerAt } from "../test-support/registry-kit.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
 import { tempDir, until } from "../test-support/kit.ts";
@@ -334,13 +334,13 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
 test("watch prints one new entry past the kept 3,000 of a Claude transcript, across a reconnect too", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
   const prompt = (n: number): WorkerEntry => ({ kind: "prompt", at: n, text: `prompt ${n}`, from: "person" });
   let offset = 0;
   const read = (entries: WorkerEntry[]) => {
     const from = { ...transcriptStart, offset };
     offset += entries.length;
-    assert.ok(s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: Date.now() }));
+    assert.ok(s.registry.threads.appendWorkerRead(thread.id, { session: "s1", from, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: Date.now() }));
   };
   let sequence = 0;
   const report = (kind: "session.turn-started" | "session.turn-ended") => s.registry.threads.reportSession(node, { sequence: ++sequence, pylon: thread.pylonId, time: Date.now(), event: { kind, session: "s1" } });
@@ -372,7 +372,7 @@ test("watch's text says a Claude transcript was replaced only when it printed so
   const watch = jsonLines(t, s, ["watch", c.thread.id, "--interval", "50"], (line) => line);
   assert.equal(await watch.next(), "-- active, pylon running");
   await writeFile(c.transcript, jsonl(claudeRecords.prompt));
-  claudeWorkerAt(s.registry, c.thread.id, "started", { session: "s1" });
+  workerAt(s.registry, c.thread.id, "started", { session: "s1" });
   c.report("session.turn-started");
   const printed = await watch.upTo("line > Count the lines of hello.py", (line) => line === "> Count the lines of hello.py");
   assert.ok(!printed.some((line) => line.includes("replaced")), printed.join("\n"));
@@ -492,7 +492,7 @@ test("watch --until-idle exits 10 when the run parks, 12 when the thread asks th
   const c = await claudeWatched(t, s, false);
   const failing = watchLines(t, s, [c.thread.id, "--until-idle"]);
   await firstState(failing);
-  claudeWorkerAt(s.registry, c.thread.id, "failed", { message: "claude exited" });
+  workerAt(s.registry, c.thread.id, "failed", { message: "claude exited" });
   assert.deepEqual(await failing.exited(), [11, null]);
 });
 
@@ -608,7 +608,7 @@ async function claudeDeath(t: TestContext, s: Awaited<ReturnType<typeof setup>>,
 test("watch --until-idle waits on a Claude turn that died before Nexus records its resume, and exits 0 on the resumed turn's reply", async (t) => {
   const s = await setup(t);
   const { printed, code } = await claudeDeath(t, s, () => {}, async (c) => {
-    s.registry.threads.saveClaudeResume(c.thread.id, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
+    s.registry.threads.saveWorkerResume(c.thread.id, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
     c.report("session.turn-started", Date.parse(at(5)));
     await appendFile(c.transcript, jsonl({ ...claudeRecords.reply, timestamp: at(6), message: { model: "claude-opus-5-5", content: [{ type: "text", text: "Done." }] } }));
     c.report("session.turn-ended", Date.parse(at(7)));
@@ -619,9 +619,9 @@ test("watch --until-idle waits on a Claude turn that died before Nexus records i
 
 test("watch --until-idle exits 12 when Nexus gives the resume it waits on to the person, with no turn since", async (t) => {
   const s = await setup(t);
-  const resuming = (thread: string) => s.registry.threads.saveClaudeResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
+  const resuming = (thread: string) => s.registry.threads.saveWorkerResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
   const { printed, code } = await claudeDeath(t, s, resuming, async (c) => {
-    s.registry.threads.saveClaudeResume(c.thread.id, { state: "person", turn: Date.parse(at(3)), count: 3, why: "it died three times in a row" });
+    s.registry.threads.saveWorkerResume(c.thread.id, { state: "person", turn: Date.parse(at(3)), count: 3, why: "it died three times in a row" });
   });
   assert.equal(code, 12, printed.join("\n"));
   assert.equal(printed.at(-1), "-- Its turn died, and Nexus does not resume it: it died three times in a row");
@@ -629,10 +629,10 @@ test("watch --until-idle exits 12 when Nexus gives the resume it waits on to the
 
 test("watch --until-idle waits while the person's message answers the dead turn, and exits 12 once Nexus says it started no turn", async (t) => {
   const s = await setup(t);
-  const resuming = (thread: string) => s.registry.threads.saveClaudeResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
+  const resuming = (thread: string) => s.registry.threads.saveWorkerResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
   const { printed, code } = await claudeDeath(t, s, resuming, async (c) => {
-    s.registry.threads.saveClaudeResume(c.thread.id, { state: "answered", turn: Date.parse(at(3)), count: 0, from: 0, at: 0 });
-    s.registry.threads.saveClaudeResume(c.thread.id, { state: "person", turn: Date.parse(at(3)), count: 0, why: "You wrote to it since, and no turn started within 10 minutes." });
+    s.registry.threads.saveWorkerResume(c.thread.id, { state: "answered", turn: Date.parse(at(3)), count: 0, from: 0, at: 0 });
+    s.registry.threads.saveWorkerResume(c.thread.id, { state: "person", turn: Date.parse(at(3)), count: 0, why: "You wrote to it since, and no turn started within 10 minutes." });
   });
   assert.equal(code, 12, printed.join("\n"));
   assert.equal(printed.at(-1), "-- Its turn died, and Nexus does not resume it: You wrote to it since, and no turn started within 10 minutes.");
@@ -788,13 +788,13 @@ test("watch --until-idle exits 12 on a dead turn Nexus gives the person, though 
 
 test("watch --until-idle exits 12 when a Claude turn died and Nexus gave its resume to the person", async (t) => {
   const s = await setup(t);
-  const handed = (thread: string) => s.registry.threads.saveClaudeResume(thread as never, { state: "person", turn: Date.parse(at(3)), count: 3, why: "it died three times in a row" });
+  const handed = (thread: string) => s.registry.threads.saveWorkerResume(thread as never, { state: "person", turn: Date.parse(at(3)), count: 3, why: "it died three times in a row" });
   assert.equal((await claudeTurn(t, s, [modelError], handed)).code, 12);
 });
 
 test("watch --until-idle waits through a Claude turn that died while Nexus resumes it, and exits 0 on the resumed turn's reply", async (t) => {
   const s = await setup(t);
-  const resuming = (thread: string) => s.registry.threads.saveClaudeResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
+  const resuming = (thread: string) => s.registry.threads.saveWorkerResume(thread as never, { state: "waiting", turn: Date.parse(at(3)), count: 1, from: 0, due: 0 });
   const resumed = async (c: Awaited<ReturnType<typeof claudeWatched>>) => {
     c.report("session.turn-started", Date.parse(at(5)));
     await appendFile(c.transcript, jsonl({ ...claudeRecords.reply, timestamp: at(6), message: { model: "claude-opus-5-5", content: [{ type: "text", text: "Done." }] } }));

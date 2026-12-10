@@ -41,7 +41,7 @@ export function readOnce(registry: Registry, threads: readonly Thread[] = []): R
   const thread = once(store.thread, threads.map((t) => [t.id, t] as const));
   // Each thread's needs are read with its row, so what reads the thread for them does not read it again.
   const needs = batched(listed, (id) => store.needs(thread(id) ?? id), (ids) => store.needsOf(ids.map((id) => thread(id) ?? id)), []);
-  const claudeWorker = batched(listed, store.claudeWorker, store.claudeWorkersOf, undefined);
+  const worker = batched(listed, store.worker, store.workersOf, undefined);
   const isReviewer = batched(listed, reviews.isReviewer, (ids) => {
     const among = reviews.reviewersAmong(ids);
     return new Map(ids.map((id) => [id, among.has(id)]));
@@ -53,9 +53,9 @@ export function readOnce(registry: Registry, threads: readonly Thread[] = []): R
       thread,
       needs: (of) => needs(typeof of === "string" ? of : of.id),
       attention: batched(listed, store.attention, store.attentions, null),
-      claudeWorker,
-      agent: (t) => agentOf(t, claudeWorker(t.id)),
-      claudeResume: once(store.claudeResume),
+      worker,
+      agent: (t) => agentOf(t, worker(t.id)),
+      workerResume: once(store.workerResume),
     },
     reviews: { ...reviews, review: batched(listed, reviews.review, reviews.reviewsOf, null), isReviewer },
     prWatches: { ...prWatches, prWatch: batched(listed, prWatches.prWatch, prWatches.prWatchesOf, null) },

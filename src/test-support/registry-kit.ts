@@ -80,7 +80,7 @@ export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testN
 /** Creates a thread and its pylon. `claudePrompt` makes it a Claude thread whose worker gets that prompt. */
 export function addThread(registry: Registry, options: PylonOptions & { thread?: Partial<Thread>; claudePrompt?: string | undefined } = {}): Thread {
   const thread = testThread(options.thread);
-  registry.threads.createThread(thread, testPylon(thread, options), options.claudePrompt === undefined ? {} : { claude: { prompt: options.claudePrompt } });
+  registry.threads.createThread(thread, testPylon(thread, options), options.claudePrompt === undefined ? {} : { worker: { prompt: options.claudePrompt } });
   return thread;
 }
 
@@ -88,10 +88,10 @@ export function addThread(registry: Registry, options: PylonOptions & { thread?:
  * Moves the thread's pending Claude worker to `to` as its launch would, starting under `session`. A stall or failure
  * says `message`, and appends its thread.failed event.
  */
-export function claudeWorkerAt(registry: Registry, thread: ThreadId, to: "starting" | "started" | "stalled" | "failed", { session = "launch", message = "" }: { session?: string; message?: string } = {}) {
-  assert.ok(registry.threads.moveClaudeWorker(thread, { to: "starting", session }), `${thread} has a pending Claude worker`);
-  if (to === "started") registry.threads.moveClaudeWorker(thread, { to });
-  else if (to !== "starting") registry.threads.moveClaudeWorker(thread, { to, message });
+export function workerAt(registry: Registry, thread: ThreadId, to: "starting" | "started" | "stalled" | "failed", { session = "launch", message = "" }: { session?: string; message?: string } = {}) {
+  assert.ok(registry.threads.moveWorker(thread, { to: "starting", session }), `${thread} has a pending Claude worker`);
+  if (to === "started") registry.threads.moveWorker(thread, { to });
+  else if (to !== "starting") registry.threads.moveWorker(thread, { to, message });
 }
 
 /** Ingests a snapshot of `over.node` (testNode by default) together with the node online, as the loop ingests one. */

@@ -15,7 +15,7 @@ const foreignReads: Record<string, string[]> = {
   "usage-store.ts": ["threads"],
   // reconcileAsks reads each worker and its entries.
   "question-store.ts": ["workers", "worker_entries"],
-  // claudeEntries reads the thread's project's repository, which a stored pull request must be of.
+  // workerEntries reads the thread's project's repository, which a stored pull request must be of.
   "thread-worker.ts": ["threads", "projects"],
 };
 

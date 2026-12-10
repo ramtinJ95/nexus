@@ -111,7 +111,7 @@ export function usageCounter(options: {
    * the other machine, whose model calls were made and counted there, not here.
    */
   function imported(id: ThreadId): [string, FileCursor][] {
-    const handoff = registry.threads.claudeWorker(id)?.handoff;
+    const handoff = registry.threads.worker(id)?.handoff;
     if (handoff === undefined || handoff.seeded === null) return [];
     const file = importedFile(handoff, logs, registry.harnesses);
     return file === undefined ? [] : [[file, [handoff.seeded.offset, handoff.seeded.before]]];
@@ -119,7 +119,7 @@ export function usageCounter(options: {
   const recorded = (id: ThreadId) => (pylon: PylonId) => new Map([...imported(id), ...[...registry.usage.usageCursors(pylon)].map(([path, c]): [string, FileCursor] => [path, [c.position, c.before]])]);
   const readPylon = (id: ThreadId) => once(`${id}/pylon`, async () => {
     // A seed in progress puts the transcript in place a moment before its start is recorded, and no agent runs until then.
-    if (registry.threads.claudeWorker(id)?.state === "seeding") return;
+    if (registry.threads.worker(id)?.state === "seeding") return;
     for (let n = 0; n < maxReadsPerPylon && !closed; n++) {
       if ((await readOn(id, recorded(id)))?.more !== true) return;
     }

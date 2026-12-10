@@ -28,7 +28,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { runningPylon, tempDir, until, watch } from "../test-support/kit.ts";
-import { testPr, claudeWorkerAt, observeNode, storedTranscripts } from "../test-support/registry-kit.ts";
+import { testPr, workerAt, observeNode, storedTranscripts } from "../test-support/registry-kit.ts";
 import { checkCaller } from "./agent-protocol.ts";
 import { node, self, head1, head2, merged, previous, fixture, shown, claudeRead, verdict, answers, serious, declined, reviewing, changesAsked, approved, conflicting, silent, claudeToken, sharedReview, inLine } from "./review-kit.ts";
 
@@ -392,8 +392,8 @@ test("a harness, a Claude worker and a bare thread each give the replies and tak
     { role: "assistant", content: [{ type: "text", text: "Fixed" }, { type: "thinking", thinking: "no" }, { type: "text", text: " it." }], timestamp: 2 } as never,
   );
   const claude = f.registry.threads.thread(f.add("th-claude", true))!;
-  claudeWorkerAt(f.registry, claude.id, "started", { session: "s1" });
-  f.registry.threads.appendClaudeRead(claude.id, { session: "s1", from: transcriptStart, entries: [{ kind: "prompt", at: 1, text: "fix it", from: "person" }, { kind: "reply", at: 2, text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 3 });
+  workerAt(f.registry, claude.id, "started", { session: "s1" });
+  f.registry.threads.appendWorkerRead(claude.id, { session: "s1", from: transcriptStart, entries: [{ kind: "prompt", at: 1, text: "fix it", from: "person" }, { kind: "reply", at: 2, text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 3 });
   const bare = f.registry.threads.thread(f.add("th-check-bare", false, checkCaller, true))!;
 
   const replies = agentReader(f.registry, fake.harness, storedTranscripts).replies;
@@ -429,9 +429,9 @@ test("a model failure is a harness turn's last message that stopped on an error,
   assert.equal(await failure(harness), null, "a turn the model finished did not fail");
 
   const claude = f.registry.threads.thread(f.add("th-claude", true))!;
-  claudeWorkerAt(f.registry, claude.id, "started", { session: "s1" });
+  workerAt(f.registry, claude.id, "started", { session: "s1" });
   const [overloaded] = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n").filter((line) => line !== "").slice(3).map(parseRecord);
-  const append = (entries: WorkerEntry[], offset: number) => f.registry.threads.appendClaudeRead(claude.id, { session: "s1", from: { ...transcriptStart, offset: offset - 1 }, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: 3 });
+  const append = (entries: WorkerEntry[], offset: number) => f.registry.threads.appendWorkerRead(claude.id, { session: "s1", from: { ...transcriptStart, offset: offset - 1 }, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: 3 });
   append([{ kind: "prompt", at: 1, text: "fix it", from: "person" }, ...overloaded!, { kind: "turn", at: 5, durationMs: 100 }], 1);
   assert.match((await failure(claude))!, /^API Error: 529 Overloaded\./);
   append([{ kind: "prompt", at: 6, text: "fix it", from: "other" }, { kind: "reply", at: 7, text: "Done." }], 2);
@@ -453,7 +453,7 @@ test("a conversation's harness watch is stopped when its projection throws", asy
 function realReads(t: import("node:test").TestContext) {
   const fake = fakeHarness();
   const counted = { entries: 0 };
-  const f = fixture(t, { agentState: (registry) => agentReader({ ...registry, threads: { ...registry.threads, claudeEntries: (...args) => { counted.entries++; return registry.threads.claudeEntries(...args); } } }, fake.harness, storedTranscripts).state });
+  const f = fixture(t, { agentState: (registry) => agentReader({ ...registry, threads: { ...registry.threads, workerEntries: (...args) => { counted.entries++; return registry.threads.workerEntries(...args); } } }, fake.harness, storedTranscripts).state });
   /** A harness thread's turn that ended with `text`. */
   const say = (id: ThreadId, text: string) => {
     fake.transcript(id).messages.push({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", timestamp: 1 } as never);
@@ -499,7 +499,7 @@ test("a Claude builder's answer that only its transcript holds is heard, though 
       return agentReader(registry, fake.harness, claude).state;
     },
   });
-  claudeWorkerAt(f.registry, f.builder, "started", { session: "s1" });
+  workerAt(f.registry, f.builder, "started", { session: "s1" });
   observeNode(f.registry, { node, pylons: [runningPylon("pylon-th-builder" as PylonId)] });
   const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
@@ -512,7 +512,7 @@ test("a Claude builder's answer that only its transcript holds is heard, though 
 
   await writeFile(file, line("Looking at the finding."));
   f.registry.threads.reportSession(node, { sequence: (f.registry.threads.eventReceipt(node) ?? 0) + 1, time: f.now, pylon: "pylon-th-builder" as PylonId, event: { kind: "session.turn-started", session: "s1", at: f.now } });
-  await until("the session's event read the transcript", () => f.registry.threads.claudeEntries(f.builder).length === 1);
+  await until("the session's event read the transcript", () => f.registry.threads.workerEntries(f.builder).length === 1);
   await appendFile(file, line(answers(f.review(), [{ id: "F1", action: "rejected", reason: "The cache lives for one request." }])));
   const sent = f.sent.length;
   f.reply(f.builder, "");
@@ -648,7 +648,7 @@ async function sharedReviewer(t: import("node:test").TestContext, committed: num
     registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(people), lands: null, startThread: s.startThread, now: () => clock,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async () => "delivered",
-    agentState: async (target, since) => { hearing(); return { ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }; },
+    agentState: async (target, since) => { hearing(); return { ...heard(target, s.registry.threads.workerEntries(target.id), since), replies: [], failure: null }; },
     personWrote: async () => false, brief: async () => null, runs: () => ({ checks: noRun, live: noRun }),
     release: { self: undefined, repo: "ramtinJ95/nexus", branch: "main" }, wake: () => {}, log: () => {},
   };

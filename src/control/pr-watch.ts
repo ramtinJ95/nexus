@@ -62,12 +62,12 @@ export function prWatcher(options: {
    */
   const named = new Map<ThreadId, { at: string; numbers: readonly number[] }>();
   function transcriptPrs(id: ThreadId): readonly number[] {
-    const read = registry.threads.claudeTranscript(id);
+    const read = registry.threads.workerTranscript(id);
     if (read === undefined) return [];
     const at = `${read.session}:${read.cursor.offset}:${read.cursor.skipping}:${read.cursor.before}:${read.dropped}`;
     const kept = named.get(id);
     if (kept?.at === at) return kept.numbers;
-    const numbers = registry.threads.claudePullRequests(id);
+    const numbers = registry.threads.workerPullRequests(id);
     named.set(id, { at, numbers });
     return numbers;
   }

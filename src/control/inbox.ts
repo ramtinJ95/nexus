@@ -68,7 +68,7 @@ export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, sessio
 const attempts = new WeakMap<InboxRegistry, ReturnType<typeof keyedSerialQueue<string>>>();
 
 async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<ClaudeTyped> {
-  const stored = registry.threads.claudeMessage(thread, requestId);
+  const stored = registry.threads.workerMessage(thread, requestId);
   if (stored?.state === "sent") return { kind: "sent", sent: stored.result };
   let result: Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
   if (stored?.state === "sending") {
@@ -87,26 +87,26 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     const t = registry.threads.thread(thread);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
     const node = pylon === undefined ? undefined : registry.nodes.node(pylon.node);
-    const worker = registry.threads.claudeWorker(thread);
+    const worker = registry.threads.worker(thread);
     const harness = resolveWorkerHarness(worker?.harness);
     const driver = bootWorkerDriver(harness, pylon?.boot.harnesses);
     if (text.length > inlinePromptChars && !probeSupports.longPrompts(node?.observation)) {
       throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send ${driver.shortName} a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
     }
-    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });
+    registry.threads.setWorkerMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });
     try {
       result = await ask(driver.sendCommand({ session, text, requestId, model, handoff: worker?.handoff })) as Extract<CommandResult, { kind: "send-worker" }>;
     } catch (err) {
-      if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
+      if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setWorkerMessage(thread, requestId, null);
       throw err;
     }
   }
   if (result.outcome === "blocked" || result.outcome === "starting" || result.outcome === "moved") {
-    registry.threads.setClaudeMessage(thread, requestId, null);
+    registry.threads.setWorkerMessage(thread, requestId, null);
     return { kind: "nothing", outcome: result.outcome, terminal: result.terminal };
   }
   const sent: ClaudeSent = { session, outcome: result.outcome, resumed: result.resumed };
-  registry.threads.setClaudeMessage(thread, requestId, { state: "sent", result: sent });
+  registry.threads.setWorkerMessage(thread, requestId, { state: "sent", result: sent });
   return { kind: "sent", sent };
 }
 
@@ -122,7 +122,7 @@ export type PromptSenders = (text: string) => Sender | null;
 export function promptSenders(registry: InboxRegistry, thread: ThreadId): PromptSenders {
   const typed = new Map<string, Sender | "person">();
   let before = false;
-  for (const { sender, sha256 } of registry.threads.claudeMessageSenders(thread)) {
+  for (const { sender, sha256 } of registry.threads.workerMessageSenders(thread)) {
     if (sender === "unknown") before = true;
     // The person typing what Nexus once did is the person.
     else if (sha256 !== null && typed.get(sha256) !== "person") typed.set(sha256, sender);

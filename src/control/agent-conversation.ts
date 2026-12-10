@@ -128,16 +128,16 @@ export function agentReads(registry: AgentConversationRegistry, harness: Pick<Ha
       },
     },
     claude: {
-      conversation: async (t) => claudeConversation(registry, t.id, registry.threads.claudeEntries(t.id)),
+      conversation: async (t) => claudeConversation(registry, t.id, registry.threads.workerEntries(t.id)),
       // The session events that read the transcript can miss a reply the hook reported, so a turn that ended would
       // otherwise be heard without its answer.
       async state(t, since) {
         await refreshClaude(claude, t);
-        const entries = registry.threads.claudeEntries(t.id);
+        const entries = registry.threads.workerEntries(t.id);
         const c = claudeConversation(registry, t.id, entries);
         return { ...heard(t, entries, since), replies: repliesOf(c), failure: c.failure };
       },
-      brief: async (t) => registry.threads.claudeWorker(t.id)!.prompt,
+      brief: async (t) => registry.threads.worker(t.id)!.prompt,
       // Its turns run in its pylon, which a deploy of the control plane leaves alone.
       busy: async () => false,
     },

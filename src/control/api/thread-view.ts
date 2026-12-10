@@ -100,7 +100,7 @@ export function threadViews(registry: Registry, agents: ThreadAgents, options: {
     const now = Date.now();
     const d: Omit<ServerDetail, "said"> = {
       thread: t,
-      ...worker === undefined ? {} : { worker, resume: registry.threads.claudeResume(t.id) },
+      ...worker === undefined ? {} : { worker, resume: registry.threads.workerResume(t.id) },
       attention: registry.threads.attention(t.id), seenAt: t.seenAt, lastReplyAt: t.lastReplyAt,
       noChange: noChangeOf(registry, t.id),
       desired: desiredPhase(t, now),

@@ -16,7 +16,7 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
-import { clockSkewMs, type ClaudeWorker } from "./thread-worker.ts";
+import { clockSkewMs, type ThreadWorker } from "./thread-worker.ts";
 import type { Thread } from "../contract/threads.ts";
 import { bootWorkerDriver, threadWorkerDriver } from "./worker-driver.ts";
 
@@ -45,17 +45,17 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
   function step(thread: Thread, pylonId: PylonId, nodeObservation: NodeObservation | null, link: LaunchLink): "tick" | "skip" {
     // Its worker stays starting until the launch ends, which the checks below would read as a launch cut off.
     if (running.has(thread.id)) return "skip";
-    const worker = registry.threads.claudeWorker(thread.id);
+    const worker = registry.threads.worker(thread.id);
     const listed = listsRunning(registry, nodeObservation, pylonId, "work");
     // A launch this process did not finish, as one a control plane restart cut off, goes again under the session it
     // recorded. It fails without one, and for a deleted thread, whose pylon does not run again.
     if (worker?.state === "starting" && nodeObservation !== null && (worker.session === null || thread.status === "deleted")) {
       const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
-      registry.threads.moveClaudeWorker(thread.id, { to: "failed", message: `${name} launch was interrupted; attach to check before starting another session` });
+      registry.threads.moveWorker(thread.id, { to: "failed", message: `${name} launch was interrupted; attach to check before starting another session` });
     } else if ((worker?.state === "pending" || worker?.state === "starting") && thread.status === "active" && listed) {
       // A handoff's seed wrote its transcript under the session picked at its start, which is the one to resume.
       const session = worker.state === "starting" ? worker.session! : worker.handoff?.session ?? randomUUID();
-      registry.threads.moveClaudeWorker(thread.id, { to: "starting", session });
+      registry.threads.moveWorker(thread.id, { to: "starting", session });
       running.set(thread.id, send(thread, worker, session, pylonId, link).finally(() => {
         running.delete(thread.id);
         link.wake();
@@ -65,11 +65,11 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     return "tick";
   }
 
-  async function send(thread: Thread, worker: ClaudeWorker, session: string, pylonId: PylonId, link: LaunchLink): Promise<void> {
+  async function send(thread: Thread, worker: ThreadWorker, session: string, pylonId: PylonId, link: LaunchLink): Promise<void> {
     const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
     // A launch a shutdown cut off has not failed.
     const unfinished = (to: "stalled" | "failed", why: string) =>
-      !shutdown.aborted && registry.threads.moveClaudeWorker(thread.id, { to, message: `${name} launch did not complete; attach to check before starting another session: ${why}` });
+      !shutdown.aborted && registry.threads.moveWorker(thread.id, { to, message: `${name} launch did not complete; attach to check before starting another session: ${why}` });
     // A minute before it is sent, so the turn's own hook, stamped by the pylon's clock, comes after it and replaces it.
     const sent = Date.now() - clockSkewMs;
     try {
@@ -77,7 +77,7 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
       const driver = threadWorkerDriver(registry, thread, worker.harness);
       const result = await launchClaude(link, pylonId, driver.launchCommand({ title: thread.title, session, prompt: worker.prompt, model: worker.model, handoff: worker.handoff }), driver.shortName);
       const stalled = result.kind === "open-session" ? result.stalled : undefined;
-      if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });
+      if (stalled === undefined) registry.threads.moveWorker(thread.id, { to: "started", at: sent });
       else unfinished("stalled", stalled);
     } catch (err) {
       if (unfinished("failed", (err as Error).message)) log(`${pylonId}: the ${name} launch failed: ${(err as Error).message}`);

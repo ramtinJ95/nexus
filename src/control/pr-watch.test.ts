@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openRegistry } from "./registry.ts";
-import { testPr, testPylon, testQueued, testRegistry, testReview, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { testPr, testPylon, testQueued, testRegistry, testReview, testThread, workerAt } from "../test-support/registry-kit.ts";
 import { transcriptStart } from "./claude-transcript.ts";
 import { desiredPhase, ingest } from "./reconcile.ts";
 import { fakeGuest } from "../test-support/fake-guest.ts";
@@ -31,8 +31,8 @@ function fixture(path = ":memory:") {
   function add(id = "th-1", claude = false, output: string | null = "origin/feature") {
     const thread = testThread({ id: id as ThreadId, title: "test", project: project.id, conversationId: claude ? null : "1", startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } });
-    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "/poteto-mode fix it" } } : {});
-    if (claude) claudeWorkerAt(registry, thread.id, "started", { session: "c0ffee00-0000-4000-8000-000000000000" });
+    registry.threads.createThread(thread, pylon, claude ? { worker: { prompt: "/poteto-mode fix it" } } : {});
+    if (claude) workerAt(registry, thread.id, "started", { session: "c0ffee00-0000-4000-8000-000000000000" });
     if (output !== null) registry.threads.apply({ record: "output", pylonId: thread.pylonId, kind: "branch", ref: output });
     return thread.id;
   }
@@ -83,7 +83,7 @@ test("links origin branches, shares reads, and only deliberate messages wake wit
 test("a pull request a builder's Claude opened without pushing its branch from the checkout is linked from its transcript, and no one else's is", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
   const session = "c0ffee00-0000-4000-8000-000000000000";
-  const opens = (id: ThreadId, url: string, number = 1) => f.registry.threads.appendClaudeRead(id, {
+  const opens = (id: ThreadId, url: string, number = 1) => f.registry.threads.appendWorkerRead(id, {
     session, from: transcriptStart, entries: [{ kind: "pull-request", at: 1, number, url, repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1,
   });
   const links = (id: ThreadId) => (f.registry.prWatches.prWatch(id)?.links ?? []).map((l) => l.pr.number);
@@ -127,7 +127,7 @@ test("a pull request a builder's Claude opened without pushing its branch from t
 test("a pull request linked from a transcript follows a close and a reopen, is not another repository's branch's, and holds a queued thread until it merges", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
   const session = "c0ffee00-0000-4000-8000-000000000000";
-  const opens = (id: ThreadId) => f.registry.threads.appendClaudeRead(id, {
+  const opens = (id: ThreadId) => f.registry.threads.appendWorkerRead(id, {
     session, from: transcriptStart, entries: [{ kind: "pull-request", at: 1, number: 1, url: "https://github.com/acme/repo/pull/1", repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1,
   });
   const stateOf = (id: ThreadId) => (f.registry.prWatches.prWatch(id)?.links ?? []).map((l) => l.pr.state);
@@ -151,7 +151,7 @@ test("a pull request linked from a transcript follows a close and a reopen, is n
   assert.deepEqual(stateOf(builder), ["open"], "a reopened pull request is open again, as one found by its branch is");
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "closed" } };
   await f.watcher.poll();
-  f.registry.threads.appendClaudeRead(builder, { session: "c0ffee00-0000-4000-8000-000000000001", from: transcriptStart, entries: [{ kind: "reply", at: 2, text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 2 });
+  f.registry.threads.appendWorkerRead(builder, { session: "c0ffee00-0000-4000-8000-000000000001", from: transcriptStart, entries: [{ kind: "reply", at: 2, text: "Done." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 2 });
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "open" } };
   await f.watcher.poll();
   assert.deepEqual(stateOf(builder), ["open"], "and so is one reopened after another session's transcript replaced the one that named it");
@@ -169,17 +169,17 @@ test("a pull request linked from a transcript follows a close and a reopen, is n
 
   // A read in the same millisecond as the one before it still moves the reader on, so its pull request is seen.
   const later = f.add("th-later", true, null);
-  f.registry.threads.appendClaudeRead(later, { session, from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "On it." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
+  f.registry.threads.appendWorkerRead(later, { session, from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "On it." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
   await f.watcher.poll();
   assert.deepEqual(stateOf(later), []);
-  f.registry.threads.appendClaudeRead(later, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "pull-request", at: 1, number: 1, url: "https://github.com/acme/repo/pull/1", repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 2 }, reset: false, readAt: 1 });
+  f.registry.threads.appendWorkerRead(later, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "pull-request", at: 1, number: 1, url: "https://github.com/acme/repo/pull/1", repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 2 }, reset: false, readAt: 1 });
   await f.watcher.poll();
   assert.deepEqual(stateOf(later), ["open"]);
   // So does a read, in that millisecond too, of a file of the same size that replaced the one read before.
   const replaced = f.add("th-replaced", true, null);
-  f.registry.threads.appendClaudeRead(replaced, { session, from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "On it." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
+  f.registry.threads.appendWorkerRead(replaced, { session, from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "On it." }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
   await f.watcher.poll();
-  f.registry.threads.appendClaudeRead(replaced, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "pull-request", at: 1, number: 1, url: "https://github.com/acme/repo/pull/1", repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 1, before: "another file's bytes" }, reset: true, readAt: 1 });
+  f.registry.threads.appendWorkerRead(replaced, { session, from: { ...transcriptStart, offset: 1 }, entries: [{ kind: "pull-request", at: 1, number: 1, url: "https://github.com/acme/repo/pull/1", repository: "acme/repo" }], cursor: { ...transcriptStart, offset: 1, before: "another file's bytes" }, reset: true, readAt: 1 });
   await f.watcher.poll();
   assert.deepEqual(stateOf(replaced), ["open"]);
 
@@ -747,7 +747,7 @@ test("feedback reaches a Claude worker thread typed into its session once its py
   assert.ok(command.text.startsWith(senders["pr-watch"].prefix));
   assert.match(command.text, /CHANGES_REQUESTED\): https:\/\/example.com\n  Use the cache$/, "line ends and tabs made typeable");
   assert.equal(f.registry.prWatches.prWatch(claude)!.pending, null);
-  assert.deepEqual(f.registry.threads.claudeMessage(claude, pending.id), { state: "sent", result: { session: "c0ffee00-0000-4000-8000-000000000000", outcome: "sent", resumed: false } });
+  assert.deepEqual(f.registry.threads.workerMessage(claude, pending.id), { state: "sent", result: { session: "c0ffee00-0000-4000-8000-000000000000", outcome: "sent", resumed: false } });
   assert.equal(f.registry.threads.thread(claude)!.lastHumanActivityAt, 1, "automated feedback is never human activity");
   assert.equal(f.messages.filter(([thread]) => thread === claude).length, 0, "nothing reaches the harness");
   await watcher.poll();

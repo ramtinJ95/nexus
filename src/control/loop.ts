@@ -275,7 +275,7 @@ export function startLoop(options: LoopOptions): Loop {
         initialSession: () => {
           const current = registry.threads.thread(found.thread);
           if (current === undefined || current.status !== "active") return undefined;
-          const worker = registry.threads.claudeWorker(current.id);
+          const worker = registry.threads.worker(current.id);
           if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
           // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
           const driver = threadWorkerDriver(registry, current, worker.harness);
@@ -285,7 +285,7 @@ export function startLoop(options: LoopOptions): Loop {
           // goes as the open-session that follows.
           if (worker.handoff !== undefined) return undefined;
           const session = worker.state === "starting" ? worker.session! : randomUUID();
-          if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
+          if (worker.state === "pending") registry.threads.moveWorker(current.id, { to: "starting", session });
           return driver.initialSession({ title: current.title, session, prompt: worker.prompt, model: worker.model });
         },
         uncountedFailed: (failure) => {

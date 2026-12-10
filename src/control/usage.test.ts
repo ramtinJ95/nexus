@@ -165,7 +165,7 @@ test("a handed-off pi session counts only the calls after the bytes its seed wro
     session: "01a17f87-262c-71b1-937e-ee435ee114b8", seeded: null,
   };
   const thread = testThread({ startedBy: "nLAPTOP" });
-  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image } }), { claude: { prompt: "go on", harness: "pi", handoff } });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image } }), { worker: { prompt: "go on", harness: "pi", handoff } });
   observe(registry, thread.pylonId, "running");
   recordSeed(registry, thread.id, handoff, [imported.length], `seeded ${imported.length} ${createHash("sha256").update(imported.subarray(-4096)).digest("hex")}\n`, "pi");
   const call = { input: 300, output: 3, cacheRead: 30, cacheWrite: 0 };

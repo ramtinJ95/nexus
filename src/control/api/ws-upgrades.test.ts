@@ -1,5 +1,5 @@
 /** The attach route, which carries a terminal over a WebSocket. */
-import { claudeWorkerAt } from "../../test-support/registry-kit.ts";
+import { workerAt } from "../../test-support/registry-kit.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -169,7 +169,7 @@ test("a Claude worker's attach lands in the terminal of its Claude session, one 
   const s = await withThread(t, { attachTiming: fastAttach });
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix it" });
   const claude = { ...s, thread: started.body as Thread };
-  claudeWorkerAt(s.registry, claude.thread.id, "started", { session: claudeSession });
+  workerAt(s.registry, claude.thread.id, "started", { session: claudeSession });
   const session = (terminal: string, harness: "shell" | "claude-code", harnessSessionId: string | null) => ({ id: terminal, state: "running" as const, terminal, harness, harnessSessionId, status: "idle" as const, title: "x", message: null });
   observeRunning(claude, {});
   s.registry.threads.apply({ record: "sessions", pylonId: claude.thread.pylonId, sessions: [session("t1", "shell", null), session("t2", "claude-code", "another-session"), session("t3", "claude-code", claudeSession)] });
@@ -289,7 +289,7 @@ test("a non-Claude worker's attach lands in the terminal of its own harness sess
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const codex = { ...s, thread: started.body as Thread };
   const codexSession = "codex-session-1";
-  claudeWorkerAt(s.registry, codex.thread.id, "started", { session: codexSession });
+  workerAt(s.registry, codex.thread.id, "started", { session: codexSession });
   observeRunning(codex, {});
   s.registry.threads.apply({
     record: "sessions",

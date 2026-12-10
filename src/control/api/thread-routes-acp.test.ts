@@ -12,7 +12,7 @@ import type { CommandResult } from "../../protocol/commands.ts";
 import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";
 import { processStream } from "../../backends/process-stream.ts";
 import { stoppedPylon, tempDir, testObservation, until } from "../../test-support/kit.ts";
-import { claudeWorkerAt } from "../../test-support/registry-kit.ts";
+import { workerAt } from "../../test-support/registry-kit.ts";
 import { callerOfAnswer, node, observeRunning, seedApi, sent, sharedProject, testApi, withThread } from "../../test-support/api-kit.ts";
 import { peopleOf } from "../people.ts";
 import { tailnet } from "../../test-support/people.ts";
@@ -36,20 +36,20 @@ test("a start that names an ACP agent makes that agent's worker on its default m
   const thread = started.body as Thread;
   assert.equal(thread.title, "fix the bug");
   assert.equal(thread.conversationId, null, "a worker thread starts no Nexus agent conversation");
-  assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { harness: "fake-acp", model: null, prompt: "fix the bug", state: "pending", session: null }, "no Claude prefix and no Claude model");
+  assert.deepEqual(s.registry.threads.worker(thread.id), { harness: "fake-acp", model: null, prompt: "fix the bug", state: "pending", session: null }, "no Claude prefix and no Claude model");
   assert.deepEqual(s.registry.threads.pylon(thread.pylonId)!.boot.harnesses, harnesses, "the pylon boots with the definition that names its driver");
   assert.deepEqual(s.calls.filter(([call]) => call === "send"), [], "the brief is the worker's first prompt, not a message to the Nexus agent");
   assert.equal((await s.call("GET", `/v1/threads/${thread.id}`)).body.worker.harness, "fake-acp");
 
   const modelled = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it", model: "gemini-4-neon-high" });
-  assert.equal(s.registry.threads.claudeWorker(modelled.body.id)!.model, "gemini-4-neon-high");
+  assert.equal(s.registry.threads.worker(modelled.body.id)!.model, "gemini-4-neon-high");
   const claude = await s.call("POST", "/v1/threads", { project: "acme", agent: "claude-code", message: "fix it" });
-  assert.deepEqual(s.registry.threads.claudeWorker(claude.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/work-mode fix it", state: "pending", session: null }, "naming Claude Code is a Claude worker start");
+  assert.deepEqual(s.registry.threads.worker(claude.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/work-mode fix it", state: "pending", session: null }, "naming Claude Code is a Claude worker start");
   const plain = await s.call("POST", "/v1/threads", { project: "acme", message: "fix it" });
-  assert.equal(s.registry.threads.claudeWorker(plain.body.id), undefined, "no agent still starts the Nexus agent");
+  assert.equal(s.registry.threads.worker(plain.body.id), undefined, "no agent still starts the Nexus agent");
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "fake-acp": "/plan" } })).status, 200);
   const prefixed = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
-  assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, "/plan fix it", "the agent's own prefix goes in front of its first prompt");
+  assert.equal(s.registry.threads.worker(prefixed.body.id)!.prompt, "/plan fix it", "the agent's own prefix goes in front of its first prompt");
 
   const refusals: [Record<string, unknown>, RegExp][] = [
     [{ agent: "nosuch", message: "x" }, /^agent: no harness is named "nosuch"\. The harnesses are claude-code, pi, codex, antigravity, shell, fake-acp$/],
@@ -81,7 +81,7 @@ test("agent default starts the builder seat's agent, an explicit agent starts th
   await seedApi(plain);
   const defaulted = await plain.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug" });
   assert.equal(defaulted.status, 201, JSON.stringify(defaulted.body));
-  assert.equal(plain.registry.threads.claudeWorker(defaulted.body.id), undefined, "with no roles the builder seat is the Nexus agent");
+  assert.equal(plain.registry.threads.worker(defaulted.body.id), undefined, "with no roles the builder seat is the Nexus agent");
   assert.equal(plain.fake.transcript(defaulted.body.id).messages[0]!.content, "fix the bug", "which gets the message as its first");
   const modelled = await plain.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix it", model: "m-2" });
   assert.equal(modelled.status, 400);
@@ -91,11 +91,11 @@ test("agent default starts the builder seat's agent, an explicit agent starts th
   await seedApi(s);
   const seated = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug" });
   assert.equal(seated.status, 201, JSON.stringify(seated.body));
-  assert.deepEqual(s.registry.threads.claudeWorker(seated.body.id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null }, "control.json's builder seat names the worker and its model");
-  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix it", model: "m-2" })).body.id)!.model, "m-2", "a start's model wins over the seat's");
-  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", message: "fix it" })).body.id), undefined, "a start with no agent is still a Nexus agent thread");
-  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", agent: "claude-code", message: "fix it" })).body.id)!.harness, "claude-code", "an explicit agent wins over the seat");
-  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", claude: "fix it" })).body.id)!.harness, "claude-code");
+  assert.deepEqual(s.registry.threads.worker(seated.body.id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null }, "control.json's builder seat names the worker and its model");
+  assert.equal(s.registry.threads.worker((await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix it", model: "m-2" })).body.id)!.model, "m-2", "a start's model wins over the seat's");
+  assert.equal(s.registry.threads.worker((await s.call("POST", "/v1/threads", { project: "acme", message: "fix it" })).body.id), undefined, "a start with no agent is still a Nexus agent thread");
+  assert.equal(s.registry.threads.worker((await s.call("POST", "/v1/threads", { project: "acme", agent: "claude-code", message: "fix it" })).body.id)!.harness, "claude-code", "an explicit agent wins over the seat");
+  assert.equal(s.registry.threads.worker((await s.call("POST", "/v1/threads", { project: "acme", claude: "fix it" })).body.id)!.harness, "claude-code");
   const long = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "x".repeat(16_385) });
   assert.equal(long.status, 400, "the seat's worker takes the message as a worker's first prompt is taken");
 });
@@ -116,9 +116,9 @@ test("a pipeline item carries its agent, the builder seat's for default, and an 
   assert.deepEqual([seated, named, none, claude].map((i) => [i.agent, i.model]), [["fake-acp", null], ["fake-acp", "m-1"], [null, null], ["claude-code", "claude-opus-5-5"]]);
   await s.queue!.poll();
   const threadOf = async (i: PipelineItem) => ((await s.call("GET", `/v1/items/${i.id}`)).body as PipelineItem).thread as ThreadId;
-  assert.deepEqual(s.registry.threads.claudeWorker(await threadOf(seated)), { harness: "fake-acp", model: null, prompt: "Build A.", state: "pending", session: null });
-  assert.equal(s.registry.threads.claudeWorker(await threadOf(named))!.model, "m-1");
-  assert.equal(s.registry.threads.claudeWorker(await threadOf(none)), undefined, "an item with no agent is a Nexus agent thread, as one added before items carried an agent is");
+  assert.deepEqual(s.registry.threads.worker(await threadOf(seated)), { harness: "fake-acp", model: null, prompt: "Build A.", state: "pending", session: null });
+  assert.equal(s.registry.threads.worker(await threadOf(named))!.model, "m-1");
+  assert.equal(s.registry.threads.worker(await threadOf(none)), undefined, "an item with no agent is a Nexus agent thread, as one added before items carried an agent is");
   assert.equal(s.fake.transcript(await threadOf(none)).messages[0]!.content, "Build C.");
   const items = s.registry.pipeline.items().length;
   for (const agent of ["nosuch", "shell"]) {
@@ -145,7 +145,7 @@ test("a queued start of agent default keeps the builder seat's agent, and its th
   }
   assert.equal(s.registry.queue.queuedThreads().length, queuedCount, "and records nothing");
   assert.equal((await s.call("POST", `/v1/threads/${id}/start`)).status, 201);
-  assert.deepEqual(s.registry.threads.claudeWorker(id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null });
+  assert.deepEqual(s.registry.threads.worker(id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null });
 });
 
 test("a repeat of a default start under its request ID is refused once the builder seat names another agent", async (t) => {
@@ -172,7 +172,7 @@ test("on a shared install a start names only an agent whose definition is shared
   assert.match(refused.body.error, /^Fake ACP is off on a shared install, so no fake-acp worker starts there\. Start a Claude Code, Codex or Shared ACP worker instead$/);
   const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "shared-acp", message: "fix it" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.harness, "shared-acp");
+  assert.equal(s.registry.threads.worker(started.body.id)!.harness, "shared-acp");
 });
 
 /** A started ACP worker thread whose pylon runs, with its log in a folder of this machine. */
@@ -180,7 +180,7 @@ async function withAcpWorker(t: import("node:test").TestContext) {
   const s = await withThread(t, { harnesses });
   const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
   const thread = started.body as Thread;
-  claudeWorkerAt(s.registry, thread.id, "started", { session });
+  workerAt(s.registry, thread.id, "started", { session });
   const folder = await tempDir("nexus-acp-workers-", t);
   s.probePipes(async (argv) => processStream(argv[0]!, argv.slice(1).map((arg) => arg === workersDir ? folder : arg), () => {}));
   const c = { ...s, thread };
@@ -221,9 +221,9 @@ test("an ACP worker's conversation is its log, read from the running pylon, kept
   await appendFile(s.log, `${JSON.stringify({ kind: "pull-request", at: 1_500, number: 9, url: "https://github.com/acme/repo/pull/9", repository: "acme/repo" })}\n`);
   s.registry.threads.reportSession(node, { sequence: 1, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session } });
   await until("the session event is followed by a read", () => s.streams.length > reads);
-  await until("the read is stored", () => s.registry.threads.claudeEntries(s.thread.id).length === entries.length + 1);
-  assert.deepEqual(s.registry.threads.claudeEntries(s.thread.id).at(-1)!.kind, "record", "the bridge writes no pull request, so a line that says one is shown, not believed");
-  assert.deepEqual(s.registry.threads.claudePullRequests(s.thread.id), []);
+  await until("the read is stored", () => s.registry.threads.workerEntries(s.thread.id).length === entries.length + 1);
+  assert.deepEqual(s.registry.threads.workerEntries(s.thread.id).at(-1)!.kind, "record", "the bridge writes no pull request, so a line that says one is shown, not believed");
+  assert.deepEqual(s.registry.threads.workerPullRequests(s.thread.id), []);
   assert.ok(s.streams.every(([, argv]) => argv[0] !== claudeHook && !argv.includes(claudeProjects)), "it reads no Claude transcript, and a running turn asks no Claude hook");
 
   s.registry.threads.ingested(testObservation(node, { pylons: [stoppedPylon(s.thread.pylonId)] }), []);

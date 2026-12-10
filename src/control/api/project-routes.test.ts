@@ -470,25 +470,25 @@ test("a person sets, changes and clears a project's standing rules, and each cha
 test("a Claude worker's first prompt carries the project's standing rules after its brief, and the thread records their revision", async (t) => {
   const s = await withImage(t);
   const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Before", claude: "fix the bug" });
-  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "fix the bug");
+  assert.equal(s.registry.threads.worker(plain.body.id)!.prompt, "fix the bug");
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a project without rules gives none");
 
   await setRules(s, rules);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Ruled", claude: "fix the bug" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`);
+  assert.equal(s.registry.threads.worker(started.body.id)!.prompt, `fix the bug${section(rules)}`);
   assert.equal((started.body as Thread).standingRulesRevision, 1);
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(((await s.call("GET", "/v1/threads")).body as ThreadRow[]).find((r) => r.id === started.body.id)?.standingRulesRevision, 1, "the thread's row has it too");
 
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const prefixed = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix it" });
-  assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
+  assert.equal(s.registry.threads.worker(prefixed.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
   const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/work-mode fix it" });
-  assert.equal(s.registry.threads.claudeWorker(named.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
+  assert.equal(s.registry.threads.worker(named.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
 
   await setRules(s, "- Rebase first.");
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`, "a started thread keeps what it got");
+  assert.equal(s.registry.threads.worker(started.body.id)!.prompt, `fix the bug${section(rules)}`, "a started thread keeps what it got");
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a thread started before the rules gets none later");
 });
@@ -526,7 +526,7 @@ test("a Claude prompt that the project's standing rules push past 16384 characte
   const room = 16_384 - "/work-mode ".length - section(long).length;
   const fits = await s.call("POST", "/v1/threads", { project: "acme", title: "Fits", claude: "b".repeat(room) });
   assert.equal(fits.status, 201, JSON.stringify(fits.body));
-  assert.equal(s.registry.threads.claudeWorker(fits.body.id)!.prompt.length, 16_384);
+  assert.equal(s.registry.threads.worker(fits.body.id)!.prompt.length, 16_384);
   const over = await s.call("POST", "/v1/threads", { project: "acme", title: "Over", claude: "b".repeat(room + 1) });
   assert.equal(over.status, 400);
   assert.match(over.body.error, /Claude prompt including \/work-mode and project acme's standing rules exceeds 16384 characters/);
@@ -656,7 +656,7 @@ test("a queued thread gets the rules as they are when it starts, not when it was
 
   const claude = (await s.call("POST", "/v1/threads", { project: "acme", title: "Later", after: [s.first.id], claude: "Fix it" })).body as QueuedThread;
   assert.equal((await s.call("POST", `/v1/threads/${claude.id}/start`)).status, 201);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)!.prompt, `Fix it${section(rules)}`);
+  assert.equal(s.registry.threads.worker(claude.id)!.prompt, `Fix it${section(rules)}`);
   assert.equal(await revisionOf(s, claude.id), 1);
 });
 
@@ -688,7 +688,7 @@ test("the review loop's reviewers and check and live-check threads get no standi
   observeNode(s, node, { total: 64, committed: 0 }, { nestedVirtualization: true });
   // The starts the review loop makes, of a Claude reviewer and a Nexus agent one, which the loop sends its request itself.
   const claudeReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main", claude: "Review PR #1.", model: "claude-opus-5-5" }, caller: reviewerCaller, owner: operator, role: "reviewer" });
-  assert.equal(s.registry.threads.claudeWorker(claudeReviewer.id)!.prompt, "Review PR #1.");
+  assert.equal(s.registry.threads.worker(claudeReviewer.id)!.prompt, "Review PR #1.");
   const harnessReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main" }, caller: reviewerCaller, owner: operator, role: "reviewer" });
   const head = "a".repeat(40);
   const check = await s.startThread({ request: checkGate.request(builder, "main", head, 2), caller: checkCaller, owner: operator, role: "check" });

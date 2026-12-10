@@ -156,7 +156,7 @@ test("a handoff run again finds its thread: it finishes one that stopped halfway
   assert.equal(cut.code, 1, cut.stderr);
   assert.match(cut.stderr, /the probe lost the pipe to the pylon/);
   const [thread] = h.threads();
-  assert.equal(h.s.registry.threads.claudeWorker(thread!.id)!.state, "seeding");
+  assert.equal(h.s.registry.threads.worker(thread!.id)!.state, "seeding");
   assert.equal(await h.pylon.git("rev-parse", "HEAD"), h.laptop.base);
 
   h.breakSeeds(null);
@@ -232,7 +232,7 @@ test("a handoff run again while its seeded session is still launching waits for 
   const first = h.handoff();
   await until("the seeded session's launch is under way", () => {
     const [thread] = h.threads();
-    return thread !== undefined && h.s.registry.threads.claudeWorker(thread.id)?.state === "starting";
+    return thread !== undefined && h.s.registry.threads.worker(thread.id)?.state === "starting";
   });
   const connectsBefore = h.s.proxy.connects.length;
   const again = h.handoff();
@@ -262,7 +262,7 @@ test("a handed-off session whose transcript is gone at its launch fails, and no 
   // Every launch of a handoff says its history is imported, which is what makes the probe fail without the transcript.
   await h.tick();
   await h.tick();
-  const session = h.s.registry.threads.claudeWorker(thread!.id)!.handoff!.session;
+  const session = h.s.registry.threads.worker(thread!.id)!.handoff!.session;
   assert.deepEqual(h.opened().map(({ resume, history }) => ({ resume, history })), [{ resume: session, history: "imported" }], "one launch, and none after it under another session");
   const shown = await h.s.json(["show", thread!.id]);
   assert.equal(shown.worker.state, "failed");

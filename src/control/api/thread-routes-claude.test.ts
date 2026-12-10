@@ -45,11 +45,11 @@ test("a Claude worker start stores its first prompt without starting a harness c
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug" });
   assert.equal(started.status, 201);
   assert.equal(started.body.conversationId, null);
-  assert.deepEqual(s.registry.threads.claudeWorker(started.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "fix the bug", state: "pending", session: null });
+  assert.deepEqual(s.registry.threads.worker(started.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "fix the bug", state: "pending", session: null });
   assert.equal((await s.call("GET", `/v1/threads/${started.body.id}`)).body.worker.state, "pending");
   const brief = "fix the bug:\n\t- keep \"quotes\", `ticks` and $HOME\n\nthen test";
   const multiLine = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: brief });
-  assert.equal(s.registry.threads.claudeWorker(multiLine.body.id)!.prompt, brief);
+  assert.equal(s.registry.threads.worker(multiLine.body.id)!.prompt, brief);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "a\0b" })).status, 400);
 });
 
@@ -61,26 +61,26 @@ test("a configured Claude first-prompt prefix is put in front of non-reviewer pr
 
   const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix the bug" });
   assert.equal(plain.status, 201);
-  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "/work-mode fix the bug");
+  assert.equal(s.registry.threads.worker(plain.body.id)!.prompt, "/work-mode fix the bug");
 
   const already = await s.call("POST", "/v1/threads", { project: "acme", title: "Already prefixed", claude: "/work-mode fix the bug" });
   assert.equal(already.status, 201);
-  assert.equal(s.registry.threads.claudeWorker(already.body.id)!.prompt, "/work-mode fix the bug");
+  assert.equal(s.registry.threads.worker(already.body.id)!.prompt, "/work-mode fix the bug");
 
   const onlyPrefix = await s.call("POST", "/v1/threads", { project: "acme", title: "Only prefix", claude: "/work-mode" });
   assert.equal(onlyPrefix.status, 201);
-  assert.equal(s.registry.threads.claudeWorker(onlyPrefix.body.id)!.prompt, "/work-mode");
+  assert.equal(s.registry.threads.worker(onlyPrefix.body.id)!.prompt, "/work-mode");
 
   const similar = await s.call("POST", "/v1/threads", { project: "acme", title: "Similar", claude: "/work-mode-v2 fix it" });
   assert.equal(similar.status, 201);
-  assert.equal(s.registry.threads.claudeWorker(similar.body.id)!.prompt, "/work-mode /work-mode-v2 fix it");
+  assert.equal(s.registry.threads.worker(similar.body.id)!.prompt, "/work-mode /work-mode-v2 fix it");
 
   const reviewer = await s.startThread({ request: { project: "acme", title: "Review #1", claude: "Review this diff" }, caller: "nexus-review", owner: operator, role: "reviewer" });
-  assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, "Review this diff", "a reviewer prompt never gets the prefix");
+  assert.equal(s.registry.threads.worker(reviewer.id)!.prompt, "Review this diff", "a reviewer prompt never gets the prefix");
 
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: null })).status, 200);
   const cleared = await s.call("POST", "/v1/threads", { project: "acme", title: "Cleared", claude: "fix the bug" });
-  assert.equal(s.registry.threads.claudeWorker(cleared.body.id)!.prompt, "fix the bug");
+  assert.equal(s.registry.threads.worker(cleared.body.id)!.prompt, "fix the bug");
 });
 
 test("a Claude worker start or item on a model the install's managed settings deny is refused with 400 naming the file, and records nothing", async (t) => {
@@ -378,7 +378,7 @@ test("a Claude worker thread's conversation is its transcript, read from the run
   const reads = s.streams.length;
   await appendFile(s.transcript, fixture.slice(30, 43).join(""));
   s.registry.threads.reportSession(node, { sequence: 1, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-ended", session: claudeSession } });
-  await until("a session event is followed by a read, with no one watching", () => s.registry.threads.claudeTranscript(s.thread.id)!.readAt > first.readAt!);
+  await until("a session event is followed by a read, with no one watching", () => s.registry.threads.workerTranscript(s.thread.id)!.readAt > first.readAt!);
   assert.equal(s.streams.length, reads + 1);
 
   observePaused(s);
@@ -462,7 +462,7 @@ test("a poll of a Claude worker's streaming page names the view its stream shows
   s.registry.threads.reportSession(node, { sequence: 1, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-ended", session: claudeSession } });
   const replyAt = String(s.registry.threads.thread(s.thread.id)!.lastReplyAt);
   t.mock.timers.tick(1_000);
-  await until("the read after the turn's end stores the reply", () => s.registry.threads.claudeEntries(s.thread.id).some((e) => e.kind === "reply" && e.text.startsWith("The subagent reported 1 line")));
+  await until("the read after the turn's end stores the reply", () => s.registry.threads.workerEntries(s.thread.id).some((e) => e.kind === "reply" && e.text.startsWith("The subagent reported 1 line")));
   const read = await convoRegion(s, "?streaming=1");
   assert.equal(read.replyAt, replyAt);
   assert.notEqual(read.named, shows, "the page has not shown the reply yet, so the poll names another view than it shows");
@@ -579,10 +579,10 @@ test("two page streams of one Claude worker render each new view once between th
   };
   for (const stream of streams) await frame(stream, /Do these steps one at a time/);
   // Each render reads who sent the prompts it shows, and nothing else here does.
-  const senders = s.registry.threads.claudeMessageSenders;
+  const senders = s.registry.threads.workerMessageSenders;
   let renders = 0;
-  s.registry.threads.claudeMessageSenders = (...args) => { renders++; return senders(...args); };
-  t.after(() => { s.registry.threads.claudeMessageSenders = senders; });
+  s.registry.threads.workerMessageSenders = (...args) => { renders++; return senders(...args); };
+  t.after(() => { s.registry.threads.workerMessageSenders = senders; });
   await appendFile(s.transcript, fixture.slice(22, 24).join(""));
   s.registry.threads.reportSession(node, { sequence: 1, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-ended", session: claudeSession } });
   const [a, b] = await Promise.all(streams.map((stream) => frame(stream, /<span class="t-name">Write<\/span>/)));

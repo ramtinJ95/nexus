@@ -70,8 +70,8 @@ export function deadTurnResumer(options: {
   };
 
   async function judge(t: Thread) {
-    const stored = registry.threads.claudeResume(t.id);
-    const save = (next: ClaudeResume | null) => registry.threads.saveClaudeResume(t.id, next);
+    const stored = registry.threads.workerResume(t.id);
+    const save = (next: ClaudeResume | null) => registry.threads.saveWorkerResume(t.id, next);
     const died = t.turnDied;
     if (!covered(t)) {
       // The death stands beside the review that waits on the person, so a builder that stopped mid-turn does not read as one that waits.
@@ -99,7 +99,7 @@ export function deadTurnResumer(options: {
     if (died === undefined) {
       // A turn started since the one that died. Once it ended and the transcript was read past its end without a death
       // in it, the deaths in a row are over: a read that lags the end would show no model error yet.
-      const readAt = registry.threads.claudeTranscript(t.id)?.readAt ?? -Infinity;
+      const readAt = registry.threads.workerTranscript(t.id)?.readAt ?? -Infinity;
       if (left || (record !== null && !t.working && t.lastReplyAt !== null && readAt >= t.lastReplyAt)) save(null);
       return;
     }
@@ -137,11 +137,11 @@ export function deadTurnResumer(options: {
   async function deliver(t: Thread, { turn, count, from, since }: Extract<ClaudeResume, { state: "sending" }>) {
     const requestId = requestIds.resume(t.id, turn);
     if (await inbox(t, { id: requestId, text, sender: "resume" }) !== "delivered") {
-      if (offline(t)) registry.threads.saveClaudeResume(t.id, { state: "sending", turn, count, from, since: clock() });
-      else if (clock() - since >= resumeStartMs) registry.threads.saveClaudeResume(t.id, { state: "person", turn, count, why: `Its turn died (${t.turnDied?.reason ?? "its worker session ended"}). Nexus could not type its resume into the session for ${resumeStartMs / 60_000} minutes.` });
+      if (offline(t)) registry.threads.saveWorkerResume(t.id, { state: "sending", turn, count, from, since: clock() });
+      else if (clock() - since >= resumeStartMs) registry.threads.saveWorkerResume(t.id, { state: "person", turn, count, why: `Its turn died (${t.turnDied?.reason ?? "its worker session ended"}). Nexus could not type its resume into the session for ${resumeStartMs / 60_000} minutes.` });
       return;
     }
-    registry.threads.saveClaudeResume(t.id, { state: "resumed", turn, count, from, at: clock() });
+    registry.threads.saveWorkerResume(t.id, { state: "resumed", turn, count, from, at: clock() });
     registry.threads.appendEvent("thread.resumed", t.id, { turn, count, reason: t.turnDied?.reason ?? null, requestId });
   }
 

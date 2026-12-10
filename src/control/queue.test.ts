@@ -205,7 +205,7 @@ test("a queued thread starts once its predecessor's PR merged, as the PR watch o
   f.review(b, { kind: "landed", commit: "m" }, "m");
   await q.poll();
   assert.deepEqual(f.starts, [first.id, second.id]);
-  assert.equal(f.registry.threads.claudeWorker(second.id)?.prompt, "Fix it", "a Claude worker starts with its recorded prompt");
+  assert.equal(f.registry.threads.worker(second.id)?.prompt, "Fix it", "a Claude worker starts with its recorded prompt");
   await q.poll();
   assert.deepEqual(f.starts, [first.id, second.id], "a started thread never starts again");
 });

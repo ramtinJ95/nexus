@@ -443,7 +443,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         liveHash: liveHashOf(live),
       });
       const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: handoffSession(request.handoff, known), seeded: null } };
-      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model, harness: request.agent, ...continued } }, queued: queued !== undefined, key });
+      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { worker: { prompt: claudePrompt, model: request.model, harness: request.agent, ...continued } }, queued: queued !== undefined, key });
       saved = true;
       wake(node);
       // As the registry reads it back: its pylon has not booted yet.

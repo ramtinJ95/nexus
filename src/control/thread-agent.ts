@@ -69,7 +69,7 @@ export function threadAgents(options: {
 }): ThreadAgents {
   const { registry, harness, claude, inPylon, whileRunning, wake, planning } = options;
   const refuse = (t: Thread): never => { throw new Refusal("conflict", noConversation(t)); };
-  const worker = (t: Thread) => registry.threads.claudeWorker(t.id)!;
+  const worker = (t: Thread) => registry.threads.worker(t.id)!;
 
   const view = harnessView(harness);
   const reads = agentReads(registry, harness, claude);
@@ -130,7 +130,7 @@ export function threadAgents(options: {
         // No retry of the message ends this wait, so the refusal carries no code a client would wait on.
         if (state === "seeding" && handoff !== undefined) throw new Refusal("conflict", waitsForSeed(t.id, handoff));
         if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
-        const stored = registry.threads.claudeMessage(t.id, message.requestId);
+        const stored = registry.threads.workerMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };
         const typed = await inPylon(t, (probe, pylonId) => typeIntoClaude(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
           if (err.code !== "unreachable") throw err;
@@ -167,7 +167,7 @@ export function threadAgents(options: {
           "not-running": `no terminal runs ${name} session ${session}, so there is no turn to interrupt`,
         }[outcome], outcome === "blocked" ? "blocked" : undefined);
       },
-      latestTurn: async (t) => registry.threads.latestClaudeTurn(t.id),
+      latestTurn: async (t) => registry.threads.latestWorkerTurn(t.id),
       detail(t) {
         const { harness, model, state, session, message, handoff } = worker(t);
         return { worker: { harness, model, state, session, ...message === undefined ? {} : { message }, ...handoff === undefined ? {} : { handoff: { from: handoff.from } } }, agent: null };

@@ -213,7 +213,7 @@ export function recordSeed(registry: Pick<Registry, "threads" | "now" | "harness
   const { conversation } = handoff;
   const transcript = conversation !== undefined && workerDriverFor(conversation.harness, registry.harnesses).handoff.seedsTranscript ? seeded : null;
   const at = registry.now();
-  if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
+  if (!registry.threads.seedWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
 
 /** What the pipe's client is told when the script ran but the control plane could not record its seed. */

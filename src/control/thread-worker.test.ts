@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { claudeMoves, type ClaudeMove } from "./thread-worker.ts";
+import { workerMoves, type WorkerMove } from "./thread-worker.ts";
 import type { ClaudeWorkerState } from "../contract/threads.ts";
 import type { LiveHash, ThreadId } from "../foundation/ids.ts";
 import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit.ts";
-import { addThread, claudeWorkerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
+import { addThread, workerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
 
 /** The states of a launch. A handoff's worker waits in `seeding` before them, which api/thread-routes-handoff.test.ts covers. */
@@ -27,15 +27,15 @@ const oldChanges: [from: LaunchState, to: LaunchState, by: string][] = [
 function workerThread(t: Parameters<typeof testRegistry>[0], from: LaunchState): { registry: Registry; id: ThreadId } {
   const registry = seedRegistry(testRegistry(t));
   const { id } = addThread(registry, { claudePrompt: "fix it" });
-  if (from !== "pending") claudeWorkerAt(registry, id, from, { session: "s1", message: `it went ${from}` });
+  if (from !== "pending") workerAt(registry, id, from, { session: "s1", message: `it went ${from}` });
   return { registry, id };
 }
 
-const moveTo = (to: LaunchState): ClaudeMove => to === "starting" ? { to, session: "s2" } : to === "started" ? { to } : { to: to as "stalled" | "failed", message: `went ${to}` };
+const moveTo = (to: LaunchState): WorkerMove => to === "starting" ? { to, session: "s2" } : to === "started" ? { to } : { to: to as "stalled" | "failed", message: `went ${to}` };
 const failedEvents = (registry: Registry) => registry.threads.events("0", { kinds: ["thread.failed"] }).map((e) => e.payload.message);
 
 test("the worker's moves are the state changes it made before they were a table", () => {
-  const table = states.flatMap((from) => claudeMoves[from].map((to) => `${from} -> ${to}`)).sort();
+  const table = states.flatMap((from) => workerMoves[from].map((to) => `${from} -> ${to}`)).sort();
   assert.deepEqual(table, [...new Set(oldChanges.map(([from, to]) => `${from} -> ${to}`))].sort());
 });
 
@@ -44,10 +44,10 @@ for (const from of states) {
     const allowed = oldChanges.some(([f, t]) => f === from && t === to);
     test(`a ${from} worker ${allowed ? "moves" : "does not move"} to ${to}`, (t) => {
       const { registry, id } = workerThread(t, from);
-      const before = registry.threads.claudeWorker(id)!;
+      const before = registry.threads.worker(id)!;
       const failed = failedEvents(registry);
-      assert.equal(registry.threads.moveClaudeWorker(id, moveTo(to)), allowed);
-      const after = registry.threads.claudeWorker(id)!;
+      assert.equal(registry.threads.moveWorker(id, moveTo(to)), allowed);
+      const after = registry.threads.worker(id)!;
       if (!allowed) {
         assert.deepEqual(after, before, "a refused move changes nothing");
         assert.deepEqual(failedEvents(registry), failed, "a refused move appends no event");
@@ -64,8 +64,8 @@ for (const from of states) {
 test("a move of a thread with no worker changes nothing", (t) => {
   const registry = seedRegistry(testRegistry(t));
   const { id } = addThread(registry);
-  assert.equal(registry.threads.moveClaudeWorker(id, { to: "starting", session: "s1" }), false);
-  assert.equal(registry.threads.claudeWorker(id), undefined);
+  assert.equal(registry.threads.moveWorker(id, { to: "starting", session: "s1" }), false);
+  assert.equal(registry.threads.worker(id), undefined);
 });
 
 for (const from of states) {
@@ -75,9 +75,9 @@ for (const from of states) {
     let sequence = 0;
     const turn = (session: string) => registry.threads.reportSession(testNode, { sequence: ++sequence, pylon, time: Date.now(), event: { kind: "session.turn-started", session, at: Date.now() + sequence } });
     turn("another");
-    assert.equal(registry.threads.claudeWorker(id)!.state, from, "another session's turn leaves the worker");
+    assert.equal(registry.threads.worker(id)!.state, from, "another session's turn leaves the worker");
     turn("s1");
-    const worker = registry.threads.claudeWorker(id)!;
+    const worker = registry.threads.worker(id)!;
     assert.equal(worker.state, from === "pending" ? "pending" : "started");
     if (from !== "pending") assert.equal(worker.message, undefined);
   });
@@ -86,8 +86,8 @@ for (const from of states) {
 test("a turn that dies when its pylon stops or its session ends names the worker's display name", (t) => {
   const registry = seedRegistry(testRegistry(t));
   const agy = testThread({ id: "th-agy1" as ThreadId, conversationId: null });
-  registry.threads.createThread(agy, testPylon(agy), { claude: { prompt: "fix it", harness: "antigravity" } });
-  claudeWorkerAt(registry, agy.id, "started", { session: "s-agy" });
+  registry.threads.createThread(agy, testPylon(agy), { worker: { prompt: "fix it", harness: "antigravity" } });
+  workerAt(registry, agy.id, "started", { session: "s-agy" });
   registry.threads.reportSession(testNode, { sequence: 1, pylon: agy.pylonId, time: 1_000, event: { kind: "session.turn-started", session: "s-agy", at: 1_000 } });
   registry.threads.reportSession(testNode, { sequence: 2, pylon: agy.pylonId, time: 2_000, event: { kind: "session.ended", session: "s-agy", at: 2_000 } });
   assert.deepEqual(registry.threads.thread(agy.id)!.turnDied, {
@@ -97,8 +97,8 @@ test("a turn that dies when its pylon stops or its session ends names the worker
   });
 
   const agyCut = testThread({ id: "th-agy2" as ThreadId, conversationId: null });
-  registry.threads.createThread(agyCut, testPylon(agyCut), { claude: { prompt: "fix it too", harness: "antigravity" } });
-  claudeWorkerAt(registry, agyCut.id, "started", { session: "s-agy-2" });
+  registry.threads.createThread(agyCut, testPylon(agyCut), { worker: { prompt: "fix it too", harness: "antigravity" } });
+  workerAt(registry, agyCut.id, "started", { session: "s-agy-2" });
   registry.threads.ingested(testObservation(testNode, { pylons: [runningPylon(agyCut.pylonId, { liveHash: "hash-1" as LiveHash })] }), []);
   registry.threads.reportSession(testNode, { sequence: 3, pylon: agyCut.pylonId, time: 1_000, event: { kind: "session.turn-started", session: "s-agy-2", at: 1_000 } });
   registry.threads.ingested(testObservation(testNode, { pylons: [stoppedPylon(agyCut.pylonId, { sessions: null })] }), []);

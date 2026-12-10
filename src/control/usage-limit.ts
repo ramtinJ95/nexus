@@ -26,11 +26,11 @@ export function usageLimitResumer(options: { registry: UsageLimitRegistry; inbox
       const t = registry.threads.thread(thread);
       if (t === undefined) continue;
       const limit = t.usageLimit;
-      const session = registry.threads.claudeWorker(t.id)?.session ?? null;
+      const session = registry.threads.worker(t.id)?.session ?? null;
       // A reset no later than the stop would stop the worker again at once, every pass. An archived thread's pylon stays paused until the person unarchives it, so the message would wake it.
       if (limit === undefined || limit.resetsAt === null || limit.resetsAt <= limit.stoppedAt || clock() < limit.resetsAt + graceMs || !isOpenStatus(t.status) || session === null) continue;
       const id = `usage-limit:${session}:${limit.stoppedAt}`;
-      if (registry.threads.claudeMessage(t.id, id) !== undefined) continue;
+      if (registry.threads.workerMessage(t.id, id) !== undefined) continue;
       try {
         if (await inbox(t, { id, text, sender: "usage-limit" }) === "delivered") {
           registry.threads.appendEvent("usage-limit.continued", t.id, { session, stoppedAt: limit.stoppedAt, resetsAt: limit.resetsAt, requestId: id });
