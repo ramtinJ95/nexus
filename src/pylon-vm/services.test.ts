@@ -309,6 +309,76 @@ test("a reserved port is refused, and a linked port is saved before it is acknow
 	await second.close();
 });
 
+test("a titled linked port reports its title, replaces it when re-linked with one, keeps it when re-linked without one, and survives a fresh boot", async (t) => {
+	const root = await tempDir("nexus-services-title-", t);
+	const dir = join(root, "instance");
+	await mkdir(dir);
+	const services = (vm: VM) => new GuestServices(vmGuest(vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
+	const first = services(fakeVm().vm);
+	assert.equal(await first.attach(6006, "Storybook"), "port-6006");
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Storybook" }]);
+	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Storybook");
+
+	// Re-linking without a title keeps the existing title.
+	assert.equal(await first.attach(6006), "port-6006");
+	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Storybook");
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Storybook" }]);
+
+	// Re-linking with a new title replaces it and persists the change.
+	assert.equal(await first.attach(6006, "Components"), "port-6006");
+	assert.equal((await first.operate("status")).find((f) => f.name === "port-6006")?.title, "Components");
+	assert.deepEqual(JSON.parse(await readFile(join(dir, "linked.json"), "utf8")), [{ port: 6006, title: "Components" }]);
+	await first.close();
+
+	// A fresh boot (pause/wake or controller restart) restores the titled link.
+	const woken = fakeVm();
+	const second = services(woken.vm);
+	await second.initialize();
+	assert.deepEqual(woken.routes.at(-1), ["/port-6006/"]);
+	assert.equal((await second.operate("status")).find((f) => f.name === "port-6006")?.title, "Components");
+	await second.close();
+});
+
+test("declared and ad hoc services report preview title and description from their declarations, and omit them when absent", async (t) => {
+	const root = await tempDir("nexus-services-decl-title-", t);
+	const yaml = [
+		"services:",
+		"  web:",
+		"    command: serve web",
+		"    port: 3000",
+		"    health: process",
+		"    preview:",
+		"      title: Web App",
+		"      description: Frontend dev server",
+		"  plain:",
+		"    command: serve plain",
+		"    port: 3001",
+		"    health: process",
+		"    preview: true",
+	].join("\n");
+	const { vm, guest } = fakeVm();
+	guest.file = yaml;
+	const services = new GuestServices(vmGuest(vm), root, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {
+		web: "https://node.ts.net:8443",
+		plain: "https://node.ts.net:8444",
+	});
+	t.after(() => services.close());
+	const facts = await services.operate("ensure");
+	const web = facts.find((f) => f.name === "web");
+	const plain = facts.find((f) => f.name === "plain");
+	assert.equal(web?.title, "Web App");
+	assert.equal(web?.description, "Frontend dev server");
+	assert.equal("title" in plain!, false);
+	assert.equal("description" in plain!, false);
+
+	const { storybook } = configSchema.parse({
+		services: { storybook: { command: "storybook", port: 6006, health: "process", preview: { title: "Storybook", description: "UI catalog" } } },
+	}).services;
+	const [adHoc] = await services.adHoc("storybook", storybook!);
+	assert.equal(adHoc?.title, "Storybook");
+	assert.equal(adHoc?.description, "UI catalog");
+});
+
 test("an unlinked port is saved before it stops counting as linked, unlinking again changes nothing, and a fresh boot leaves it out", async (t) => {
 	const root = await tempDir("nexus-services-", t);
 	const dir = join(root, "instance");

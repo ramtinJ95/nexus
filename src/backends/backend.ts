@@ -136,7 +136,7 @@ export interface Guest {
   /** Start an ad hoc service. Rejects a name .nexus/services.yaml declares. Returns the service's facts. */
   startService(name: ServiceName, decl: ServiceDecl): Promise<readonly ServiceFact[]>;
   /** Supervise a port that is already listening. Returns the service name it was registered under. */
-  linkPort(port: number): Promise<string>;
+  linkPort(port: number, title?: string): Promise<string>;
   /**
    * Stop previewing a port linkPort linked. A port not linked is left as it is. Returns why it refused, for a port a
    * service's preview owns, or null.

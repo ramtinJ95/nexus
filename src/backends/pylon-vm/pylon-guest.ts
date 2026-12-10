@@ -105,6 +105,7 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 		return { exitCode: reply.exitCode, output, truncated: reply.truncated ?? false };
 	};
 	let directSupported = true;
+	let previewTitleSupported = true;
 	return {
 		exec: execAsUser,
 		async directExec(argv, { timeoutMs }) {
@@ -165,8 +166,18 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 			start: (service, decl) => run({ action: "service-start", name, service, ...decl }),
 		}),
 
-		async linkPort(port) {
-			return (await run({ action: "preview", name, port })).service;
+		async linkPort(port, title) {
+			if (title === undefined || !previewTitleSupported) return (await run({ action: "preview", name, port })).service;
+			try {
+				return (await run({ action: "preview", name, port, title })).service;
+			} catch (err) {
+				// Rolling-upgrade fallback: a detached controller surviving from an earlier release uses a strict preview schema without `title`.
+				if (err instanceof Error && /unrecognized key.*["']title["']/i.test(err.message)) {
+					previewTitleSupported = false;
+					return (await run({ action: "preview", name, port })).service;
+				}
+				throw err;
+			}
 		},
 
 		async unlinkPort(port) {

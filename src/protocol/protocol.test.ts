@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../foundation/ids.ts";
 import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
-import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
+import { brokenCauses, maxPreviewDescriptionLength, maxPreviewTitleLength, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
   closeSessionOutcomes, interruptWorkerOutcomes, needsHarnesses, parseCommandBody, parsePylonCommand, parsePylonCommandValue, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
   type PylonCommand, type SendWorkerOutcome,
@@ -770,4 +770,39 @@ test("parseCommandBody parses JSON once for needsHarnesses, rejects doubly-encod
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "sess_1.2", text: "hi" })), /^Error: command\.session:/);
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "s-1", text: "a\tb" })), /Replace tabs with spaces/);
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "interrupt-worker", harness: "claude-code", session: "sess_1.2" })), /^Error: command\.session:/);
+});
+
+test("parseProbeEvent cuts overly long service preview titles and descriptions instead of refusing the observation, and accepts older probes without them", () => {
+  const longTitle = "T".repeat(maxPreviewTitleLength + 40);
+  const longDesc = "D".repeat(maxPreviewDescriptionLength + 60);
+  const snapshot = parseProbeEvent(JSON.stringify({
+    type: "snapshot",
+    contract: probeContract,
+    observation: testObservation(node as NodeName, {
+      pylons: [runningPylon(pylonId as PylonId, {
+        services: [
+          { name: "web", state: "ready", port: 3000, declared: true, wantsPreview: true, title: longTitle, description: longDesc },
+          { name: "legacy", state: "ready", port: 3001, declared: true, wantsPreview: true },
+        ],
+      })],
+    }),
+  }));
+  assert.equal(snapshot.type, "snapshot");
+  const running = snapshot.observation.pylons[0]!;
+  assert.equal(running.phase, "running");
+  assert.equal(running.services![0]!.title, "T".repeat(maxPreviewTitleLength));
+  assert.equal(running.services![0]!.description, "D".repeat(maxPreviewDescriptionLength));
+  assert.equal("title" in running.services![1]!, false);
+  assert.equal("description" in running.services![1]!, false);
+
+  const pylonEv = parseProbeEvent(JSON.stringify({
+    type: "pylon",
+    pylon: runningPylon(pylonId as PylonId, {
+      services: [{ name: "web", state: "ready", port: 3000, declared: true, wantsPreview: true, title: longTitle, description: "" }],
+    }),
+  }));
+  assert.equal(pylonEv.type, "pylon");
+  assert.equal(pylonEv.pylon.phase, "running");
+  assert.equal(pylonEv.pylon.services![0]!.title, "T".repeat(maxPreviewTitleLength));
+  assert.equal("description" in pylonEv.pylon.services![0]!, false);
 });

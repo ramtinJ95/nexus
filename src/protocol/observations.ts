@@ -153,10 +153,18 @@ export interface RunningFacts {
 export interface GuestNotAnswering { since: string; timeouts: number }
 
 /**
- * `unrouted` says why a preview's port has no route into the pylon while it has none, such as a pylon VM relay port
- * that something else holds (src/pylon-vm/relay.ts). A probe from before it sends none.
+ * Maximum lengths of a preview's title and description. The pylon API refuses anything longer, and the control plane
+ * cuts longer text read from an observation so a verbose services file never costs a pylon its observation.
  */
-export interface ServiceFact { name: string; state: "starting" | "ready" | "failed" | "stopped"; port: number; declared: boolean; wantsPreview: boolean; unrouted?: string }
+export const maxPreviewTitleLength = 80;
+export const maxPreviewDescriptionLength = 240;
+
+/**
+ * `unrouted` says why a preview's port has no route into the pylon while it has none, such as a pylon VM relay port
+ * that something else holds (src/pylon-vm/relay.ts). `title` and `description` come from the service's declaration or
+ * a linked port's title. A probe or controller from before any of these sends none.
+ */
+export interface ServiceFact { name: string; state: "starting" | "ready" | "failed" | "stopped"; port: number; declared: boolean; wantsPreview: boolean; unrouted?: string; title?: string; description?: string }
 export interface ListeningFact { port: number }
 /**
  * A Core terminal's status. `unknown` is a terminal whose program has reported none, which every plain shell is. The
@@ -296,13 +304,24 @@ export function parseProbeEvent(frame: string): ProbeEvent {
         throw new OlderProbe(`${typeof node === "string" ? node : "the node"} runs a probe of ${typeof contract === "number" ? `contract ${contract}` : "no contract"}, older than the ${minProbeContract} this control plane reads. Upgrade it with nexus deploy`);
       }
       const observation = parse(asSent(observationSchema), event.observation, "event.observation");
-      return { type: "snapshot", observation: { ...observation, pylons: observation.pylons.map(knownCause) } };
+      return { type: "snapshot", observation: { ...observation, pylons: observation.pylons.map(normalizePylon) } };
     }
-    case "pylon": return { type: "pylon", pylon: knownCause(event.pylon) };
+    case "pylon": return { type: "pylon", pylon: normalizePylon(event.pylon) };
     default: return event;
   }
 }
 
-function knownCause(p: PylonObservation): PylonObservation {
-  return p.phase === "broken" && !reportedCauses.includes(p.cause) ? { ...p, cause: "unknown" } : p;
+function normalizePylon(p: PylonObservation): PylonObservation {
+  if (p.phase === "broken" && !reportedCauses.includes(p.cause)) return { ...p, cause: "unknown" };
+  if (p.phase !== "running" || !Array.isArray(p.services)) return p;
+  let changed = false;
+  const services = p.services.map((s) => {
+    const title = typeof s.title === "string" && s.title.length > 0 ? s.title.slice(0, maxPreviewTitleLength) : undefined;
+    const description = typeof s.description === "string" && s.description.length > 0 ? s.description.slice(0, maxPreviewDescriptionLength) : undefined;
+    if (title === s.title && description === s.description && !("title" in s && title === undefined) && !("description" in s && description === undefined)) return s;
+    changed = true;
+    const { title: _t, description: _d, ...rest } = s;
+    return { ...rest, ...(title === undefined ? {} : { title }), ...(description === undefined ? {} : { description }) };
+  });
+  return changed ? { ...p, services } : p;
 }
