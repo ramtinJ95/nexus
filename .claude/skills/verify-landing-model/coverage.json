@@ -1,17 +1,17 @@
 {
-  "syncCommit": "92146ab2a7fe8568e83bff448b03e9757f28e268",
+  "syncCommit": "a9705edc6dfd5ba33a388b9f3de188937ca77a1c",
   "covers": {
-    "src/control/review.ts": "4c6c7e064154e0fa5732dffae2c649c723beb6acbaf2a7abc2100efe25a13707",
-    "src/control/review-holds.ts": "",
-    "src/control/review-merge.ts": "",
-    "src/control/landing.ts": "fbc0ccc0cbdf22925538c0e230dd38e9d281716b694db12199d160c9b700b9f4",
-    "src/control/review-model.ts": "6d454fbd609fdddf335e0ad66405a86bb7d25464714005ae257c460b0517bae9",
-    "src/control/release-store.ts": "e98714acc4aca87e436b140bf05e5c86afe9b2d26b2a2186589ff0661dc2dbb0",
-    "src/control/api/release-routes.ts": "8f54059373e63eeac8679d162fed09005f26d4167b997dddc09a5cac211333e0",
-    "src/protocol/deploy.ts": "0a3214b10f4da49702b7c1c91e1e058dab917353f0a6341a39614c5afe96571c",
+    "src/control/review.ts": "2e93c80d647d0996bba5af720865c7e8b070b07bad2af3b04d433b31fac6af06",
+    "src/control/review-holds.ts": "715e3f99fd063b1a27bb1482b3e2eb6ff29a5cf0a7bc442ea6166694b6e55512",
+    "src/control/review-merge.ts": "127ca8e95eb8d8aed5252fbe18c3b406554fd1cdad138cb659e4bb2bec1cdea1",
+    "src/control/landing.ts": "39df5fd4e04471a1f8e21f3dcab5c495691176d4cd7870f80ced2adc84ea01b9",
+    "src/control/review-model.ts": "d798baee0e3f1c22ca8b755ed85f2cf8d50cc989edf9d41e0d7994bb4c138f65",
+    "src/control/release-store.ts": "6253ef9c3e7c0239faccbb334723acee73b15110d7f99e798eb87b7024fce39d",
+    "src/control/api/release-routes.ts": "c9eb21a93daf9a177f98e8053c25d0cf8508cdb145549e223768eb4d0dbb40c2",
+    "src/protocol/deploy.ts": "25c3ee9cd15acc2ceb9a8509a563beeb53ca902772a34accba9b48f978815760",
     "src/deploy/plan.ts": "62a4e7d3622dcce10bd3fe328639430c163726e9ac8dd0f210c8d8f1c656c4e1",
-    "src/deploy/worker.ts": "0f79e983e5aa5ad7a46028e553897e002dc03eb6719cdc079501d779f4d667fc",
-    "src/deploy/install.ts": "e79308658a628d6c27672cb7db37e90ede0914da24b10bf76c38d92102678086"
+    "src/deploy/worker.ts": "4f9ecc159b08b827baa037fe631d4553f82ea8b892c35a24432788400cb29af2",
+    "src/deploy/install.ts": "f7ae73cbb074788c73f409652f59af1c497a5d5e962938af1a3d6aa5c82c6210"
   },
   "tlc": {
     "version": "1.7.4",
