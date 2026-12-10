@@ -44,7 +44,7 @@ import { createPylonStates } from "./pylon-facts.ts";
 import { probeShutdown, type DrainOutcome, type ShutdownTiming } from "./shutdown.ts";
 import { artifactCleanup } from "./artifacts-route.ts";
 import { createCommands } from "./commands-route.ts";
-import { createClaudeSessionLocks } from "./guest/session-wake.ts";
+import { createWorkerSessionLocks } from "./guest/session-wake.ts";
 
 export interface ProbeOptions {
   node: NodeName;
@@ -138,7 +138,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
-  const sessionLocks = createClaudeSessionLocks();
+  const sessionLocks = createWorkerSessionLocks();
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,

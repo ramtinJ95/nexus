@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { cleanupLaunchPlanTemp, launchPlan, rows, withFixedIds, type LaunchDetails, type ReviewerLaunchDetails } from "../../control/launch-plan.test.ts";
 import { createInitialLaunches, type ProbeDeps } from "../run.ts";
 import { createCommands } from "../commands-route.ts";
-import { createClaudeSessionLocks } from "./session-wake.ts";
+import { createWorkerSessionLocks } from "./session-wake.ts";
 import { labelClaudeSession, seedClaudeState } from "./launchers.ts";
 import { openSession } from "./sessions.ts";
 import { fakeCore, fakeGuest, type ExecReply } from "../../test-support/fake-guest.ts";
@@ -84,7 +84,7 @@ async function replayInProbe(launch: LiveLaunch): Promise<ProbeReplay> {
     return assert.fail(`unexpected exec ${argv.join(" ")}`);
   }
   const backend = { guest: () => guest } as Pick<VmBackend, "guest"> as VmBackend;
-  const sessionLocks = createClaudeSessionLocks();
+  const sessionLocks = createWorkerSessionLocks();
   const initialLaunches = createInitialLaunches(backend, () => {}, sessionLocks);
   const commands = createCommands({ backend, initialLaunches, sessionLocks } as Pick<ProbeDeps, "backend" | "initialLaunches" | "sessionLocks"> as ProbeDeps, () => {});
   initialLaunches.start(anyPylonId, launch.initialSession);

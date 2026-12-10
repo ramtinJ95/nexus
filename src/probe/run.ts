@@ -8,7 +8,7 @@ import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
 import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, pausedSessionsIn, sendToClaude } from "./guest/sessions.ts";
 import { acpDriver } from "./guest/acp-driver.ts";
-import { createClaudeSessionLocks, finishRelaunch, pauseSessions, type ClaudeSessionLocks } from "./guest/session-wake.ts";
+import { createWorkerSessionLocks, finishRelaunch, pauseSessions, type WorkerSessionLocks } from "./guest/session-wake.ts";
 import { type Guest, type PauseSessions, type SecretSource, type VmBackend } from "../backends/backend.ts";
 import { refuseShortDisk } from "../disk-space.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
@@ -38,7 +38,7 @@ export const probePauseSessions: PauseSessions = {
 export function createInitialLaunches(
   backend: Pick<VmBackend, "guest">,
   publishSnapshot: () => void,
-  sessionLocks: ClaudeSessionLocks = createClaudeSessionLocks(),
+  sessionLocks: WorkerSessionLocks = createWorkerSessionLocks(),
 ): InitialLaunches {
   const inFlight = new Map<string, { claimed: boolean; promise: Promise<Extract<CommandResult, { kind: "open-session" }>> }>();
   return {
@@ -71,7 +71,7 @@ export interface ProbeDeps {
   ports: PortLinks;
   initialLaunches: InitialLaunches;
   /** Per-probe worker session lock table, shared by job wakes, initial launches and pylon commands. */
-  sessionLocks: ClaudeSessionLocks;
+  sessionLocks: WorkerSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
   /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
@@ -233,7 +233,7 @@ export const commandPolicies: { readonly [K in CommandKind]: CommandPolicy<K> } 
 };
 
 /** The probe's record of its sends to worker sessions, by request ID. */
-export interface ClaudeSends {
+export interface WorkerSends {
   held(pylonId: PylonId, requestId: string): Promise<WorkerSend> | undefined;
 }
 
@@ -281,7 +281,7 @@ async function openSessionCommand(
 }
 
 /** The caller has checked that the pylon runs. Sessions open in the checkout. */
-export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: ProbeDeps, sends: ClaudeSends): Promise<CommandResult> {
+export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: ProbeDeps, sends: WorkerSends): Promise<CommandResult> {
   // The probe's own record answers it, so it reaches no guest and works for a pylon whose guest cannot be had.
   if (command.kind === "send-worker-outcome") return { kind: "send-worker-outcome", send: await heldOutcome(sends.held(pylonId, command.requestId)) };
   const guest = deps.backend.guest(pylonId);

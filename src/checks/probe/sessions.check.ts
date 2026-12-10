@@ -27,13 +27,13 @@ import type { Guest } from "../../backends/backend.ts";
 import { exit } from "../../foundation/exec.ts";
 import { unusedGuest } from "../../test-support/fake-guest.ts";
 import type { SessionFact } from "../../protocol/observations.ts";
-import { closeSession, dropFailedSession, openSession, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type RecordedSession, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "../../probe/guest/sessions.ts";
+import { closeSession, dropFailedSession, openSession, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type RecordedSession, type WorkerSessionLock, type RelaunchOutcome, type SessionRecord } from "../../probe/guest/sessions.ts";
 import { core } from "../../probe/guest/core.ts";
 import { coreRunning } from "../../guest-contract.ts";
 import { claudeProjects as projects, home as cwd } from "../../../images/pylon/nexus-contract.ts";
 
 /** Nothing else runs here, so no call needs to wait for the relaunch. */
-const unlocked: ClaudeSessionLock = (_, work) => work();
+const unlocked: WorkerSessionLock = (_, work) => work();
 
 const shellCwd = `${cwd}/check-shell-cwd`;
 /** The pylon sets no XDG_STATE_HOME (spikes/herdr-core, pylon-socket), so the core's state is under the home's. */

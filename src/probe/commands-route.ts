@@ -1,9 +1,9 @@
 /** The probe's pylon commands: each kind's policy around runCommand, and the record of worker sends that a send-worker-outcome reads. */
 import type { PylonId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
-import { commandPolicies, runCommand, type ClaudeSends, type CommandPolicy, type ProbeDeps } from "./run.ts";
+import { commandPolicies, runCommand, type WorkerSends, type CommandPolicy, type ProbeDeps } from "./run.ts";
 
-const claudeSendMemoryMs = 60 * 60_000;
+const workerSendMemoryMs = 60 * 60_000;
 
 /** The caller has checked that the pylon runs. */
 export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (pylonId: PylonId, command: PylonCommand) => Promise<CommandResult> {
@@ -16,9 +16,9 @@ export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (p
   function remember(pylonId: PylonId, requestId: string, sending: Promise<CommandResult>) {
     const key = `${pylonId} ${requestId}`;
     sendsById.set(key, sending);
-    void sending.catch(() => undefined).then(() => setTimeout(() => { if (sendsById.get(key) === sending) sendsById.delete(key); }, claudeSendMemoryMs).unref());
+    void sending.catch(() => undefined).then(() => setTimeout(() => { if (sendsById.get(key) === sending) sendsById.delete(key); }, workerSendMemoryMs).unref());
   }
-  const sends: ClaudeSends = {
+  const sends: WorkerSends = {
     held: (pylonId, requestId) => sendsById.get(`${pylonId} ${requestId}`) as Promise<Extract<CommandResult, { kind: "send-worker" }>> | undefined,
   };
 

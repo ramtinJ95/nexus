@@ -40,7 +40,7 @@ import { connectProbe } from "../../protocol/client.ts";
 import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { probePauseSessions, runJob, type ProbeDeps } from "../../probe/run.ts";
-import { createClaudeSessionLocks } from "../../probe/guest/session-wake.ts";
+import { createWorkerSessionLocks } from "../../probe/guest/session-wake.ts";
 import { coreOk } from "../../test-support/fake-guest.ts";
 import { noInitialLaunches, noPauseSessions } from "../../test-support/session-hooks.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
@@ -955,7 +955,7 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
     initialLaunches: noInitialLaunches,
-    sessionLocks: createClaudeSessionLocks(),
+    sessionLocks: createWorkerSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),
   };
@@ -995,7 +995,7 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
     initialLaunches: noInitialLaunches,
-    sessionLocks: createClaudeSessionLocks(),
+    sessionLocks: createWorkerSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),
   };
