@@ -26,7 +26,7 @@ const oldChanges: [from: LaunchState, to: LaunchState, by: string][] = [
 
 function workerThread(t: Parameters<typeof testRegistry>[0], from: LaunchState): { registry: Registry; id: ThreadId } {
   const registry = seedRegistry(testRegistry(t));
-  const { id } = addThread(registry, { claudePrompt: "fix it" });
+  const { id } = addThread(registry, { workerPrompt: "fix it" });
   if (from !== "pending") workerAt(registry, id, from, { session: "s1", message: `it went ${from}` });
   return { registry, id };
 }

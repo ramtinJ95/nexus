@@ -7,7 +7,7 @@ import { agentInbox } from "./inbox.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { deadTurnResumer, resumeWaitsMs } from "./resume.ts";
 import { resumeStartMs } from "./thread-worker.ts";
-import { claudeLaunch } from "./worker-launch.ts";
+import { workerLaunch } from "./worker-launch.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { join } from "node:path";
@@ -632,7 +632,7 @@ test("a launch's turn whose hooks come late, stamped before the control plane he
       return { kind: "open-session", terminal: "t1" };
     },
   };
-  const launches = claudeLaunch({ registry: f.registry, log: assert.fail, retryMs: 1_000, shutdown: new AbortController().signal });
+  const launches = workerLaunch({ registry: f.registry, log: assert.fail, retryMs: 1_000, shutdown: new AbortController().signal });
   assert.equal(launches.step(f.registry.threads.thread(id)!, pylon, f.registry.nodes.node(node)!.observation, { probe, snapshot: async () => true, wake() {} }), "skip");
   await launches.settled();
   assert.equal(f.registry.threads.worker(id)?.state, "started");

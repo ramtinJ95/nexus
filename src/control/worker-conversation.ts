@@ -31,9 +31,9 @@ import type { Registry } from "./registry.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Watch } from "./conversation-view.ts";
 
-type ClaudeConversationRegistry = Pick<Registry, "threads" | "nodes" | "questions" | "projects">;
+type WorkerConversationRegistry = Pick<Registry, "threads" | "nodes" | "questions" | "projects">;
 
-export interface ClaudeConversations {
+export interface WorkerConversations {
   /** From the registry alone, so it never reaches the pylon. */
   view(t: Thread): WorkerConversation;
   /** Reads what the transcript gained since the last read. It never rejects: a failed read keeps what is stored. */
@@ -80,7 +80,7 @@ async function readWaitingAsks(open: OpenPipe): Promise<WaitingAsk[]> {
 /** One refresh takes this many reads at most. A transcript with more to read goes on in the refresh after it. */
 const maxReadsPerRefresh = 16;
 
-export function claudeConversations(options: { registry: ClaudeConversationRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">>; workingReadMs?: number; log: Log }): ClaudeConversations {
+export function workerConversations(options: { registry: WorkerConversationRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">>; workingReadMs?: number; log: Log }): WorkerConversations {
   const { registry, probes, workingReadMs = 2_000, log } = options;
   const readers = new Map<ThreadId, Reader>();
   let closed = false;

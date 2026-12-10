@@ -37,7 +37,7 @@ function openOnline(t: TestContext, path = join(dir, `${randomUUID()}.db`)): Reg
 function addThread(registry: Registry, options: { startedBy?: string; owner?: Person; conversationId?: string | null; phase?: "running" | "paused" } = {}): Thread {
   const conversationId = options.conversationId ?? null;
   // As a start does: a harness thread has no Claude worker.
-  const { id, pylonId } = addTestThread(registry, { node, boot: { image }, thread: { conversationId, startedBy: options.startedBy ?? "nLAPTOP", ...options.owner === undefined ? {} : { owner: options.owner } }, claudePrompt: conversationId === null ? "hello" : undefined });
+  const { id, pylonId } = addTestThread(registry, { node, boot: { image }, thread: { conversationId, startedBy: options.startedBy ?? "nLAPTOP", ...options.owner === undefined ? {} : { owner: options.owner } }, workerPrompt: conversationId === null ? "hello" : undefined });
   observe(registry, pylonId, options.phase ?? "running");
   return registry.threads.thread(id)!;
 }

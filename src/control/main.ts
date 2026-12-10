@@ -228,7 +228,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
     },
   });
-  const { owners, bundles, harness, wake, claude, agents, threads } = composed;
+  const { owners, bundles, harness, wake, workers, agents, threads } = composed;
   const chatgpt = owners === null ? undefined : services.start(chatgptLogins({ logins, changed: (person) => owners.chatgptChanged(person), ...chatgptSignIn === undefined ? {} : { flow: chatgptSignIn } }));
   const githubAppLogins = owners === null || appFlow === null ? undefined : services.start(githubLogins({
     logins,
@@ -244,7 +244,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     release: runningCommit,
   }));
   const inbox = agentInbox({ registry, harness, probes: probeMap, wake: wakeThread, log });
-  services.start(claude);
+  services.start(workers);
   const usage = services.start(usageCounter({ registry, probes: probeMap, harness }));
   services.start(config.resumeAfterUsageLimit ? { everyMs: 30_000, ...usageLimitResumer({ registry, inbox, log }) } : null);
   const backfill = services.start(usageBackfill({ registry, counter: usage, wake }));

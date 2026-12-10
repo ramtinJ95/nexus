@@ -16,12 +16,12 @@ import type { ProbeClient } from "../protocol/client.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
-import { agentReads, harnessView, refreshClaude, type AgentRead } from "./agent-conversation.ts";
-import type { ClaudeConversations } from "./worker-conversation.ts";
+import { agentReads, harnessView, refreshWorker, type AgentRead } from "./agent-conversation.ts";
+import type { WorkerConversations } from "./worker-conversation.ts";
 import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
 import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
-import { typeIntoClaude } from "./inbox.ts";
+import { sendToWorker } from "./inbox.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import { waitsForSeed } from "./handoff.ts";
 import type { Planning } from "./planning.ts";
@@ -64,15 +64,15 @@ export const noConversation = (t: Pick<Thread, "id">) => `thread ${t.id} has no 
  * the API does. `wake` wakes the thread's pylon. Planning composes what a planning thread's messages start with.
  */
 export function threadAgents(options: {
-  registry: ThreadAgentRegistry; harness: ThreadHarness; claude: ClaudeConversations; inPylon: PylonRun; whileRunning: PylonRun; wake(t: Thread): void;
+  registry: ThreadAgentRegistry; harness: ThreadHarness; workers: WorkerConversations; inPylon: PylonRun; whileRunning: PylonRun; wake(t: Thread): void;
   planning: Pick<Planning, "compose" | "sent"> | null;
 }): ThreadAgents {
-  const { registry, harness, claude, inPylon, whileRunning, wake, planning } = options;
+  const { registry, harness, workers, inPylon, whileRunning, wake, planning } = options;
   const refuse = (t: Thread): never => { throw new Refusal("conflict", noConversation(t)); };
   const worker = (t: Thread) => registry.threads.worker(t.id)!;
 
   const view = harnessView(harness);
-  const reads = agentReads(registry, harness, claude);
+  const reads = agentReads(registry, harness, workers);
 
   return {
     harness: {
@@ -99,12 +99,12 @@ export function threadAgents(options: {
     },
     claude: {
       ...reads.claude,
-      view: async (t) => claude.view(t),
+      view: async (t) => workers.view(t),
       async read(t) {
-        await refreshClaude(claude, t);
-        return claude.view(t);
+        await refreshWorker(workers, t);
+        return workers.view(t);
       },
-      watch: (t) => claude.watch(t),
+      watch: (t) => workers.watch(t),
       frames: workerFrames,
       /**
        * Types a message into the Claude worker's session in the pylon, through inPylon, so it wakes a paused pylon and
@@ -132,7 +132,7 @@ export function threadAgents(options: {
         if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
         const stored = registry.threads.workerMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };
-        const typed = await inPylon(t, (probe, pylonId) => typeIntoClaude(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
+        const typed = await inPylon(t, (probe, pylonId) => sendToWorker(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
           if (err.code !== "unreachable") throw err;
           throw Object.assign(new Error(`${err.message}. The message may still reach ${name}, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
         }));
@@ -145,7 +145,7 @@ export function threadAgents(options: {
           } as const)[typed.outcome];
           throw new Refusal("conflict", refusal, code);
         }
-        void claude.refresh(t);
+        void workers.refresh(t);
         return { worker: typed.sent };
       },
       /**
@@ -173,7 +173,7 @@ export function threadAgents(options: {
         return { worker: { harness, model, state, session, ...message === undefined ? {} : { message }, ...handoff === undefined ? {} : { handoff: { from: handoff.from } } }, agent: null };
       },
       // A read that finds the thread deleted lets its reader go.
-      delete: async (t) => { void claude.refresh(t); },
+      delete: async (t) => { void workers.refresh(t); },
     },
     none: {
       ...reads.none,

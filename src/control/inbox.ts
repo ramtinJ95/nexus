@@ -39,7 +39,7 @@ export interface AutomatedMessage { id: string; text: string; sender: Sender }
 /** `later` typed nothing, such as while the pylon wakes. Send the same message again on a later pass. */
 export type Inbox = (t: Thread, message: AutomatedMessage) => Promise<"delivered" | "later">;
 
-type ClaudeTyped =
+type WorkerTyped =
   | { kind: "sent"; sent: ClaudeSent }
   /** Nothing was typed and the request ID is forgotten, so a resend types it. */
   | { kind: "nothing"; outcome: "blocked" | "starting" | "moved"; terminal: string }
@@ -55,7 +55,7 @@ type ClaudeTyped =
  * only a pylon found not running, which typed nothing, forgets it. A fenced ID is asked after, never typed: its first
  * answer may only have been lost, as when the wait for it ran out while the probe still had it queued.
  */
-export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<ClaudeTyped> {
+export function sendToWorker(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<WorkerTyped> {
   const held = attempts.get(registry) ?? keyedSerialQueue<string>();
   attempts.set(registry, held);
   return held.run(`${thread} ${requestId}`, () => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
@@ -67,7 +67,7 @@ export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, sessio
  */
 const attempts = new WeakMap<InboxRegistry, ReturnType<typeof keyedSerialQueue<string>>>();
 
-async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<ClaudeTyped> {
+async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<WorkerTyped> {
   const stored = registry.threads.workerMessage(thread, requestId);
   if (stored?.state === "sent") return { kind: "sent", sent: stored.result };
   let result: Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
@@ -154,9 +154,9 @@ export function agentInbox(options: { registry: InboxRegistry; harness: Pick<Har
     const { worker } = agent;
     const probe = runningProbe(registry, probes, t, "work");
     if (worker.session === null || probe === null) return "later";
-    let typed: ClaudeTyped;
+    let typed: WorkerTyped;
     try {
-      typed = await typeIntoClaude(registry, t.id, worker.session, worker.model, message.id, typeable(message.text), (command) => probe.command(t.pylonId, command), message.sender);
+      typed = await sendToWorker(registry, t.id, worker.session, worker.model, message.id, typeable(message.text), (command) => probe.command(t.pylonId, command), message.sender);
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") return "later";
       throw err;

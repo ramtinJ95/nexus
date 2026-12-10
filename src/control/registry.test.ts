@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { StoredPylon } from "./thread-store.ts";
-import { promptSenders, typeIntoClaude } from "./inbox.ts";
+import { promptSenders, sendToWorker } from "./inbox.ts";
 import { senders } from "./agent-protocol.ts";
 import { seedRegistry, testPylon, testProject, testRegistry, testReview, testThread, workerAt } from "../test-support/registry-kit.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
@@ -47,12 +47,12 @@ const dir = await tempDir("nexus-registry-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);
 const capacity = testCapacity({ committedMemoryGiB: 8, diskFreeGiB: 400 });
 
-function seed(registry: Registry, claudePrompt?: string) {
+function seed(registry: Registry, workerPrompt?: string) {
   seedRegistry(registry, { project });
-  registry.threads.createThread(thread, pylon, claudePrompt === undefined ? {} : { worker: { prompt: claudePrompt } });
+  registry.threads.createThread(thread, pylon, workerPrompt === undefined ? {} : { worker: { prompt: workerPrompt } });
   return registry;
 }
-const seeded = (t: TestContext, path: string, clock?: () => number, claudePrompt?: string) => seed(testRegistry(t, path, clock), claudePrompt);
+const seeded = (t: TestContext, path: string, clock?: () => number, workerPrompt?: string) => seed(testRegistry(t, path, clock), workerPrompt);
 
 test("removed projects stay removed across a registry restart, with their archived threads intact", (t) => {
   const path = tempDb();
@@ -143,7 +143,7 @@ test("a Claude message recorded before senders were reads as unknown, and only i
 
   const fresh = seeded(t, tempDb());
   assert.equal(promptSenders(fresh, threadId)(review), null, "on a thread whose every send is recorded, an unrecorded prompt is the person's");
-  await typeIntoClaude(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   assert.equal(promptSenders(fresh, threadId)(review), "review");
 });
 
@@ -177,7 +177,7 @@ test("a fresh registry's worker runs Claude Code, and every worker from before t
 test("a long message Nexus typed, which Claude recorded as a paste, is still Nexus's", async (t) => {
   const registry = seeded(t, tempDb());
   const review = `${senders.review.prefix}\n${"Review pull request #7, every file of it.\n".repeat(100).trim()}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const record = JSON.stringify({ type: "user", timestamp: "2026-11-10T12:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: `\n\n<pasted_content id="cbe0">\n${review}\n</pasted_content id="cbe0">\n` } });
   const [entry] = parseRecord(record);
   assert.equal(entry?.kind === "prompt" && promptSenders(registry, threadId)(entry.text), "review");
@@ -363,9 +363,9 @@ test("a registry from a newer control plane is refused", async (t) => {
 });
 
 /** Another thread's pylon on `on`, for tests that need neighbours. */
-function addPylon(registry: ReturnType<typeof openRegistry>, id: string, on: NodeName = node, claudePrompt?: string): PylonId {
+function addPylon(registry: ReturnType<typeof openRegistry>, id: string, on: NodeName = node, workerPrompt?: string): PylonId {
   const other = `pylon-${id}` as PylonId;
-  registry.threads.createThread({ ...thread, id: id as ThreadId, pylonId: other }, { ...pylon, thread: id, pylonId: other, node: on, boot: { ...pylon.boot, pylonId: other } }, claudePrompt === undefined ? {} : { worker: { prompt: claudePrompt } });
+  registry.threads.createThread({ ...thread, id: id as ThreadId, pylonId: other }, { ...pylon, thread: id, pylonId: other, node: on, boot: { ...pylon.boot, pylonId: other } }, workerPrompt === undefined ? {} : { worker: { prompt: workerPrompt } });
   return other;
 }
 const ports = { first: 10200, last: 10209 };
@@ -765,7 +765,7 @@ test("a prompt submitted in any of the pylon's Claudes is the person's at its ho
   });
   const human = () => registry.threads.thread(threadId)!.lastHumanActivityAt;
   const feedback = `${senders["pr-watch"].prefix} CI failed`;
-  await typeIntoClaude(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
+  await sendToWorker(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
   started("s1", 5_000, "Fix the checkout");
   assert.equal(human(), thread.lastHumanActivityAt, "the worker's launch prompt is Nexus's");
   started("s1", 6_000, feedback);
@@ -793,7 +793,7 @@ test("a worker launched with a pointer to its first prompt's file, as one too lo
 test("a long message Nexus typed is still Nexus's when Claude hands its hook the message as a paste", async (t) => {
   const registry = seeded(t, tempDb(), undefined, "Fix the checkout");
   const findings = `${senders.review.prefix} ${"finding ".repeat(600)}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await sendToWorker(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const { promptSha256 } = hookReport("session.turn-started", { prompt: `\n\n<pasted_content id="7">\n${findings}\n</pasted_content id="7">\n` });
   registry.threads.reportSession(node, { sequence: 1, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: 5_000, promptSha256 } });
   assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, thread.lastHumanActivityAt);

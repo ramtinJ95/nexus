@@ -301,24 +301,24 @@ async function settled(fake: ReturnType<typeof fakeNode>, loop: Loop) {
 const dir = await tempDir("nexus-loop-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);
 
-function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt" | "owner">> = {}, claudePrompt?: string): Thread {
+function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt" | "owner">> = {}, workerPrompt?: string): Thread {
   seedRegistry(registry, { nodes: [node] });
-  return addThread(registry, { node, boot: { image }, thread: activity, claudePrompt });
+  return addThread(registry, { node, boot: { image }, thread: activity, workerPrompt });
 }
 
 /** A fresh registry, the thread `seed` adds to it, and a fake node: how most tests open. */
-function opened(options: Parameters<typeof fakeNode>[0], claudePrompt?: string) {
+function opened(options: Parameters<typeof fakeNode>[0], workerPrompt?: string) {
   const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, claudePrompt);
+  const thread = seed(registry, {}, workerPrompt);
   const fake = fakeNode(options);
   return { registry, thread, fake };
 }
 
-function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: People; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
+function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; workerLaunchRetryMs?: number; intervalMs?: number; people?: People; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
   const loop = polled(startLoop({ guide: undefined,
     ...(overrides.githubAppToken === undefined ? {} : { githubAppToken: overrides.githubAppToken }),
     policy: overrides.people === undefined ? soloPolicy : installPolicy(overrides.people),
-    ...(overrides.claudeLaunchRetryMs === undefined ? {} : { claudeLaunchRetryMs: overrides.claudeLaunchRetryMs }),
+    ...(overrides.workerLaunchRetryMs === undefined ? {} : { workerLaunchRetryMs: overrides.workerLaunchRetryMs }),
     gitIdentity: overrides.gitIdentity,
     ...(overrides.onSnapshot === undefined ? {} : { onSnapshot: overrides.onSnapshot }),
     registry, probes: Array.isArray(probe) ? probe : [probe], ingest: overrides.ingest ?? ingest, previewPorts: overrides.previewPorts ?? previewPorts, intervalMs: overrides.intervalMs ?? 10, reconnectMs: 10,
@@ -2977,7 +2977,7 @@ test("a pass wakes a paused pylon while another's Claude launch on its node wait
   await until("the pylon is paused", () => registry.threads.pylon(paused.pylonId)?.pauses === 1);
 
   // Its pylon sorts first, so a pass that waited on its launch would never reach the paused pylon.
-  const builder = addThread(registry, { node, boot: { image }, thread: { id: "th-aaaaaaaaaaaa" as Thread["id"] }, claudePrompt: "hello" });
+  const builder = addThread(registry, { node, boot: { image }, thread: { id: "th-aaaaaaaaaaaa" as Thread["id"] }, workerPrompt: "hello" });
   await until("the launch waits on the probe", () => registry.threads.worker(builder.id)?.state === "starting");
   registry.threads.setThreadStatus(paused.id, "active");
   registry.threads.recordActivity(paused.id, { human: Date.now() });
@@ -2999,7 +2999,7 @@ test("a Claude launch whose probe stays away fails once the wait is over", async
     fake.disconnect();
     throw Object.assign(new Error(`${node}: socket hang up`), { code: "unreachable" });
   } };
-  run(t, registry, probe, { log: () => {}, claudeLaunchRetryMs: 200 });
+  run(t, registry, probe, { log: () => {}, workerLaunchRetryMs: 200 });
   await until("worker failed", () => registry.threads.worker(thread.id)?.state === "failed");
   assert.equal(commands.length, 1);
   assert.match(registry.threads.worker(thread.id)!.message!, /socket hang up, and the probe did not come back within 0\.2 seconds$/);

@@ -13,7 +13,7 @@ import { prWatchMs } from "./pr-watch-model.ts";
 import { tempDir, until, watch } from "../test-support/kit.ts";
 import { testReview } from "../test-support/registry-kit.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
-import { node, head1, head2, merged, tempDb, previous, fixture, shown, claudeRead, archive, verdict, answers, serious, healthy, released, reviewing, autoReviewing, changesAsked, approved, merged2, secondBuilder, conflicting, rebased, unshownChange, reservedHolds, pushed, silent, imageHold, dockerfile, holdQuestions, yolo, capped } from "./review-kit.ts";
+import { node, head1, head2, merged, tempDb, previous, fixture, shown, workerRead, archive, verdict, answers, serious, healthy, released, reviewing, autoReviewing, changesAsked, approved, merged2, secondBuilder, conflicting, rebased, unshownChange, reservedHolds, pushed, silent, imageHold, dockerfile, holdQuestions, yolo, capped } from "./review-kit.ts";
 
 test("a landing under the policy merges the approved head, deploys it and waits for every service to be healthy", async (t) => {
   const dir = await tempDir("nexus-review-", t);
@@ -297,7 +297,7 @@ test("a builder in a turn as its review lands, as one answering the approval's n
   released(f, previous);
   f.files = [{ path: "images/pylon/Dockerfile", previous: null, patch: "@@ -1 +1 @@\n-FROM a\n+FROM b" }];
   const loop = await autoReviewing(f);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: "Opened #7." }, { kind: "prompt", at: f.now + 1, text: "Keep the cache small", from: "person" }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: "Opened #7." }, { kind: "prompt", at: f.now + 1, text: "Keep the cache small", from: "person" }], []);
   f.tick(1_000);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "N1", priority: "P3", where: "src/cache.ts:1", summary: "Name the constant" }] }));
   await loop.poll();
@@ -315,7 +315,7 @@ test("a builder in a turn as its review lands, as one answering the approval's n
   await loop.poll();
   assert.deepEqual(f.statuses(), ["active", "archived"], "its transcript is not read since the landing");
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: "Named the constant." }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: "Named the constant." }], []);
   await loop.poll();
   assert.deepEqual(f.statuses(), ["archived", "archived"], "the person's message before the landing does not keep it");
   assert.deepEqual(f.woken.at(-1), f.builder, "the planner hears of the archive, so its pylon pauses");
@@ -338,7 +338,7 @@ test("a builder the person wrote to after its review landed stays open once its 
   await loop.poll();
   assert.deepEqual(f.statuses(), ["active", "archived"], "a transcript not read since the turn ended cannot say the person did not write");
   f.tick(1_000);
-  claudeRead(f, [{ kind: "prompt", at: wrote, text: "Now write the follow-up", from: "person" }, { kind: "reply", at: wrote + 1, text: "On it." }], []);
+  workerRead(f, [{ kind: "prompt", at: wrote, text: "Now write the follow-up", from: "person" }, { kind: "reply", at: wrote + 1, text: "On it." }], []);
   await loop.poll();
   await loop.poll();
   assert.deepEqual(f.statuses(), ["active", "archived"], "the person's message since the landing makes it theirs");
@@ -360,7 +360,7 @@ test("a builder that starts a turn or is deleted while the loop reads whether th
     const loop = await approved(f, "nLAPTOP");
     f.registry.threads.recordActivity(f.builder, { agent: 2, agentTurnRunning: false });
     f.tick(1_000);
-    claudeRead(f, [], []);
+    workerRead(f, [], []);
     await loop.poll();
     assert.deepEqual(f.statuses(), [meanwhile === "turn" ? "active" : "deleted", "archived"], meanwhile);
   }
@@ -564,7 +564,7 @@ test("a landing whose head's checks GitHub could not read neither merges nor goe
 });
 
 test("a PR merged outside the review is held by the policy like this review's own merge, and never deployed past a hold", async (t) => {
-  const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
+  const f = fixture(t, { workerBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   released(f, previous);
   f.files = [{ path: "images/pylon/Dockerfile", previous: null, patch: "@@ -1 +1 @@\n-FROM a\n+FROM b" }];
   f.check = { kind: "running" };

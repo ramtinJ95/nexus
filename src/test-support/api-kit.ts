@@ -193,7 +193,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
-    registry: _r, people: _p, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
+    registry: _r, people: _p, logins: _l, setups: _s, harness: _h, workers: _w2, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
     host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride,
@@ -202,7 +202,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const composed = await composeControlPlane({
     registry,
     probes,
-    claudeProbes: apiProbes ?? probes,
+    workerProbes: apiProbes ?? probes,
     people,
     policy,
     logins,

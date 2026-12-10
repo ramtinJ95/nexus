@@ -194,7 +194,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   const before = openRegistry(path);
   seedRegistry(before);
   const secrets = [ownerGrants.claude, ownerGrants.github, chatgptTokenGrant];
-  const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, claudePrompt: "fix it" });
+  const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, workerPrompt: "fix it" });
   const solo = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } } });
   before.close();
   // The registry as a control plane before this slice left it: its migration and those after it not yet applied.

@@ -21,7 +21,7 @@ import { reviewLoop, type ReviewDeps } from "./review.ts";
 import { installPolicy } from "./install-policy.ts";
 import { agentReader, heard } from "./agent-conversation.ts";
 import { agentInbox } from "./inbox.ts";
-import { claudeConversations } from "./worker-conversation.ts";
+import { workerConversations } from "./worker-conversation.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import type { ProbeClient } from "../protocol/client.ts";
@@ -30,7 +30,7 @@ import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcr
 import { runningPylon, tempDir, until, watch } from "../test-support/kit.ts";
 import { testPr, workerAt, observeNode, storedTranscripts } from "../test-support/registry-kit.ts";
 import { checkCaller } from "./agent-protocol.ts";
-import { node, self, head1, head2, merged, previous, fixture, shown, claudeRead, verdict, answers, serious, declined, reviewing, changesAsked, approved, conflicting, silent, claudeToken, sharedReview, inLine } from "./review-kit.ts";
+import { node, self, head1, head2, merged, previous, fixture, shown, workerRead, verdict, answers, serious, declined, reviewing, changesAsked, approved, conflicting, silent, claudeToken, sharedReview, inLine } from "./review-kit.ts";
 
 /**
  * A Claude builder's turn that ends in its transcript while a background shell keeps it working, as the pylon's Stop
@@ -39,7 +39,7 @@ import { node, self, head1, head2, merged, previous, fixture, shown, claudeRead,
 function heldTurn(f: ReturnType<typeof fixture>, text: string) {
   f.replies.set(f.builder, [...f.replies.get(f.builder) ?? [], text]);
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text }, { kind: "turn", at: f.now, durationMs: 60_000 }], ["session.turn-started", "session.heartbeat"]);
+  workerRead(f, [{ kind: "reply", at: f.now, text }, { kind: "turn", at: f.now, durationMs: 60_000 }], ["session.turn-started", "session.heartbeat"]);
   f.tick(1_000);
 }
 
@@ -260,7 +260,7 @@ test("a Claude builder that starts a newer turn after a held one gets no reminde
   const loop = await changesAsked(f);
   const sent = f.sent.length;
   heldTurn(f, "Started the tests in the background.");
-  claudeRead(f, [{ kind: "task", at: f.now, toolUseId: "b1", status: "completed", summary: "Background command finished", result: null }], ["session.turn-started"]);
+  workerRead(f, [{ kind: "task", at: f.now, toolUseId: "b1", status: "completed", summary: "Background command finished", result: null }], ["session.turn-started"]);
   f.tick(61_000);
   await loop.poll();
   assert.equal(f.sent.length, sent, "no reminder while the turn the finished shell started runs");
@@ -278,7 +278,7 @@ test("a Claude builder that answers it fixed findings in a turn that has not end
   const text = answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a 5-minute TTL." }]);
   f.replies.set(f.builder, [text]);
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text }], ["session.turn-started"]);
+  workerRead(f, [{ kind: "reply", at: f.now, text }], ["session.turn-started"]);
   f.tick(20 * 60_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing");
@@ -294,11 +294,11 @@ test("a fixed failed check answered in a Claude builder's newer turn waits for t
   const loop = await approved(f, null);
   assert.equal(f.review().phase.kind, "fixing");
   heldTurn(f, "Started the tests in the background.");
-  claudeRead(f, [{ kind: "task", at: f.now, toolUseId: "b1", status: "completed", summary: "Background command finished", result: null }], ["session.turn-started"]);
+  workerRead(f, [{ kind: "task", at: f.now, toolUseId: "b1", status: "completed", summary: "Background command finished", result: null }], ["session.turn-started"]);
   f.tick(11 * 60_000);
   const text = answers(f.review(), [{ id: "CHECK", action: "fixed", reason: "Fixed the failing test." }]);
   f.replies.set(f.builder, [...f.replies.get(f.builder) ?? [], text]);
-  claudeRead(f, [{ kind: "reply", at: f.now, text }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text }], []);
   f.tick(1_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing", "the turn that answered still runs, so its push may still come");
@@ -383,7 +383,7 @@ test("a message that waits to be delivered is not sent once the PR merged, and a
 });
 
 test("a harness, a Claude worker and a bare thread each give the replies and take the messages of their kind", async (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   const fake = fakeHarness();
   const harness = f.registry.threads.thread(f.builder)!;
   await fake.harness.startThread({ threadId: harness.id, pylonId: harness.pylonId });
@@ -414,7 +414,7 @@ test("a harness, a Claude worker and a bare thread each give the replies and tak
 });
 
 test("a model failure is a harness turn's last message that stopped on an error, or a Claude worker's API error with nothing after it", async (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   const fake = fakeHarness();
   const harness = f.registry.threads.thread(f.builder)!;
   await fake.harness.startThread({ threadId: harness.id, pylonId: harness.pylonId });
@@ -439,7 +439,7 @@ test("a model failure is a harness turn's last message that stopped on an error,
 });
 
 test("a conversation's harness watch is stopped when its projection throws", async (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   const fake = fakeHarness();
   const harness = f.registry.threads.thread(f.builder)!;
   await fake.harness.startThread({ threadId: harness.id, pylonId: harness.pylonId });
@@ -473,7 +473,7 @@ test("a step reads a waiting Claude builder's transcript once", async (t) => {
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing");
   f.tick(1_000);
-  claudeRead(f, [{ kind: "reply", at: f.now, text: answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]) }, { kind: "turn", at: f.now, durationMs: 1_000 }], []);
+  workerRead(f, [{ kind: "reply", at: f.now, text: answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]) }, { kind: "turn", at: f.now, durationMs: 1_000 }], []);
   f.tick(1_000);
   counted.entries = 0;
   await loop.poll();
@@ -494,7 +494,7 @@ test("a Claude builder's answer that only its transcript holds is heard, though 
   };
   const f = fixture(t, {
     agentState(registry) {
-      const claude = claudeConversations({ registry, probes: new Map([[node, probe]]), log: assert.fail });
+      const claude = workerConversations({ registry, probes: new Map([[node, probe]]), log: assert.fail });
       t.after(() => claude.close());
       return agentReader(registry, fake.harness, claude).state;
     },
@@ -603,7 +603,7 @@ test("both reviewers get the builder's brief, cut at 8,000 characters, so a chan
   assert.match(first, /The brief the builder was given, which says what the change must do\. .*\n<brief>\nfix it\n<\/brief>/);
   assert.match(f.started[1]!.request.claude!, /<brief>\nfix it\n<\/brief>/, "the second reviewer gets the same brief");
 
-  const g = fixture(t, { claudeBuilder: false, secrets: claudeToken });
+  const g = fixture(t, { workerBuilder: false, secrets: claudeToken });
   g.briefs.set(g.builder, "x".repeat(9_000));
   await reviewing(g);
   assert.equal(g.review().brief, "x".repeat(8_000), "a harness builder's first message, cut at 8,000 characters");
@@ -611,7 +611,7 @@ test("both reviewers get the builder's brief, cut at 8,000 characters, so a chan
 });
 
 test("a builder's brief is its Claude worker's prompt or its harness conversation's first message, and a bare thread has none", async (t) => {
-  const f = fixture(t, { claudeBuilder: false });
+  const f = fixture(t, { workerBuilder: false });
   const fake = fakeHarness();
   const harness = f.registry.threads.thread(f.builder)!;
   await fake.harness.startThread({ threadId: harness.id, pylonId: harness.pylonId });

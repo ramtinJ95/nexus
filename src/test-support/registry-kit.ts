@@ -16,7 +16,7 @@ import { openRegistry, type Registry } from "../control/registry.ts";
 import type { StoredPylon } from "../control/thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Review } from "../contract/reviews.ts";
-import type { ClaudeConversations } from "../control/worker-conversation.ts";
+import type { WorkerConversations } from "../control/worker-conversation.ts";
 
 export const testNode = "rj-firebat" as NodeName;
 /** The tailnet IDs tests assert for their nodes. Another node gets `n<name>`. */
@@ -77,10 +77,10 @@ export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testN
   return { ...pylon, thread: thread.id, ...booted && { bootedAt: 0 } };
 }
 
-/** Creates a thread and its pylon. `claudePrompt` makes it a Claude thread whose worker gets that prompt. */
-export function addThread(registry: Registry, options: PylonOptions & { thread?: Partial<Thread>; claudePrompt?: string | undefined } = {}): Thread {
+/** Creates a thread and its pylon. `workerPrompt` makes it a Claude thread whose worker gets that prompt. */
+export function addThread(registry: Registry, options: PylonOptions & { thread?: Partial<Thread>; workerPrompt?: string | undefined } = {}): Thread {
   const thread = testThread(options.thread);
-  registry.threads.createThread(thread, testPylon(thread, options), options.claudePrompt === undefined ? {} : { worker: { prompt: options.claudePrompt } });
+  registry.threads.createThread(thread, testPylon(thread, options), options.workerPrompt === undefined ? {} : { worker: { prompt: options.workerPrompt } });
   return thread;
 }
 
@@ -127,4 +127,4 @@ export function testReview(over: Partial<Review> = {}): Review {
 }
 
 /** Claude transcripts that no refresh reads, so a read of a Claude worker answers what the registry stores. */
-export const storedTranscripts: Pick<ClaudeConversations, "refresh"> = { refresh: async () => {} };
+export const storedTranscripts: Pick<WorkerConversations, "refresh"> = { refresh: async () => {} };

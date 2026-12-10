@@ -141,8 +141,8 @@ const workerTablesBefore = `ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE
 test("the arc's worker migration renames the worker tables and index, keeps their rows, and rewrites each stored value that said claude", async (t) => {
   const path = join(await tempDir("nexus-schema-worker-", t), "registry.db");
   const seeded = seedRegistry(openRegistry(path));
-  const builder = addThread(seeded, { claudePrompt: "fix the build" });
-  const reviewer = addThread(seeded, { claudePrompt: "review it" });
+  const builder = addThread(seeded, { workerPrompt: "fix the build" });
+  const reviewer = addThread(seeded, { workerPrompt: "review it" });
   seeded.threads.moveWorker(builder.id, { to: "starting", session: "s1" });
   seeded.threads.appendWorkerRead(builder.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "done" }], cursor: { offset: 9, skipping: false, before: "h" }, reset: false, readAt: 2 });
   seeded.threads.setWorkerMessage(builder.id, "msg:1", { state: "sending" }, { sender: "person", sha256: "0".repeat(64) });
@@ -200,8 +200,8 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
 test("the arc's handoff migration gives every worker from before it no handoff, and keeps its rows otherwise", async (t) => {
   const path = join(await tempDir("nexus-schema-handoff-", t), "registry.db");
   const seeded = seedRegistry(openRegistry(path));
-  const pending = addThread(seeded, { claudePrompt: "fix the build" });
-  const started = addThread(seeded, { claudePrompt: "review it" });
+  const pending = addThread(seeded, { workerPrompt: "fix the build" });
+  const started = addThread(seeded, { workerPrompt: "review it" });
   seeded.threads.moveWorker(started.id, { to: "starting", session: "s1" });
   seeded.threads.moveWorker(started.id, { to: "started" });
   seeded.close();

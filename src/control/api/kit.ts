@@ -5,7 +5,7 @@ import type { ServerResponse } from "node:http";
 import { z } from "zod";
 import type { TailnetNodeId } from "../../foundation/ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
-import type { ClaudeConversations } from "../worker-conversation.ts";
+import type { WorkerConversations } from "../worker-conversation.ts";
 import type { TurnGate } from "../drain.ts";
 import type { InstallPolicy } from "../install-policy.ts";
 import { Refusal } from "../refusal.ts";
@@ -83,7 +83,7 @@ export interface ApiKit extends Access, PylonAccess, ThreadViews, EventStreams {
   policy: InstallPolicy;
   harness: ThreadHarness;
   startThread(start: Start): Promise<Thread>;
-  claude: ClaudeConversations;
+  workers: WorkerConversations;
   agents: ThreadAgents;
   /** The thread views as `reads` reads the records, as a render's reads that read each record once (read-once.ts). */
   viewsOf(reads: Registry): ThreadViews;

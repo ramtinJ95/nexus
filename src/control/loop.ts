@@ -37,7 +37,7 @@ import { freeHeldRoom, probeSupports } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
 import type { InstallPolicy } from "./install-policy.ts";
-import { claudeLaunch } from "./worker-launch.ts";
+import { workerLaunch } from "./worker-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon } from "./thread-store.ts";
@@ -78,7 +78,7 @@ export interface LoopOptions {
   silenceMs?: number;
   reconnectMs?: number;
   /** How long a Claude launch that lost its probe connection waits for the probe to come back. Default 3 minutes. */
-  claudeLaunchRetryMs?: number;
+  workerLaunchRetryMs?: number;
   /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
   githubAppToken?: (() => Promise<string>) | undefined;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
@@ -124,10 +124,10 @@ export function startLoop(options: LoopOptions): Loop {
   const offlineAfterMs = options.offlineAfterMs ?? 30_000;
   const reconnectMs = options.reconnectMs ?? 2_000;
   const silenceMs = options.silenceMs ?? 90_000;
-  const claudeLaunchRetryMs = options.claudeLaunchRetryMs ?? 3 * 60_000;
+  const workerLaunchRetryMs = options.workerLaunchRetryMs ?? 3 * 60_000;
   const log = options.log ?? ((message: string) => console.error(message));
   const shutdown = new AbortController();
-  const launches = claudeLaunch({ registry, log, retryMs: claudeLaunchRetryMs, shutdown: shutdown.signal });
+  const launches = workerLaunch({ registry, log, retryMs: workerLaunchRetryMs, shutdown: shutdown.signal });
 
   const links = new Map<NodeName, Link>();
   const followers: Promise<void>[] = [];

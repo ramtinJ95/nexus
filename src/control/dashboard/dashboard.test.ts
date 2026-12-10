@@ -32,7 +32,7 @@ import { setupStore } from "../setups.ts";
 import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
-import { promptSenders, typeIntoClaude } from "../inbox.ts";
+import { promptSenders, sendToWorker } from "../inbox.ts";
 import { senders } from "../agent-protocol.ts";
 import { startHint, type HintPart } from "./start-hint.ts";
 import { agoText, clock } from "./elapsed.ts";
@@ -2721,7 +2721,7 @@ test("a Claude worker's prompt is Nexus's only when Nexus typed it, the usage li
   const theirs = "[Nexus review] got this wrong, so leave the cache as it is.";
   const entries: WorkerEntry[] = [{ kind: "prompt", at: 1, text: continued, from: "person" }, { kind: "prompt", at: 2, text: theirs, from: "person" }];
   const thread = await claudeThread(s, entries);
-  const typed = await typeIntoClaude(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
+  const typed = await sendToWorker(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
   assert.equal(typed.kind, "sent");
   const rows = conversationOf((await s.call("GET", `/threads/${thread.id}`)).text).rows;
   assert.ok(rows.includes(`Nexus usage limit ${continued}`), rows.join("\n"));
@@ -3418,7 +3418,7 @@ test("the home page reads as many statements for many open threads as for a few"
     for (let i = 0; i < n; i++) {
       const project = (i % 2 === 0 ? "acme" : "beta") as ProjectId;
       const kind = i < 4 ? 4 + i % 2 : i % 4;
-      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { claudePrompt: "Do it" } : {} });
+      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { workerPrompt: "Do it" } : {} });
       if (kind === 1) workerAt(s.registry, thread.id, "started", { session: "s1" });
       if (kind === 2) s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.waiting", session: "s1", message: "Claude needs your permission to use Bash" } });
       if (kind === 3) s.registry.prWatches.savePrWatch(thread.id, { links: [{ pr: testPr({ repo: "acme/nexus", number: i }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });

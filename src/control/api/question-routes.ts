@@ -32,8 +32,8 @@ function answeredWith<Q extends Question>(answered: Q, option: string): Q {
   return answered;
 }
 
-export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "claude" | "answerRefusalOf" | "refuseLanding">, features: Features): readonly RouteEntry[] {
-  const { execInPylon, registry, claude, answerRefusalOf, refuseLanding } = kit;
+export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "workers" | "answerRefusalOf" | "refuseLanding">, features: Features): readonly RouteEntry[] {
+  const { execInPylon, registry, workers, answerRefusalOf, refuseLanding } = kit;
 
   /**
    * Hands the person's choices to the Claude worker's AskUserQuestion dialog through the hook that waits in its pylon,
@@ -49,7 +49,7 @@ export function questionRoutes(kit: Pick<ApiKit, "execInPylon" | "registry" | "c
     }
     const t = registry.threads.thread(question.thread)!;
     const { exitCode, output } = await execInPylon(t, [claudeHook, "answer", JSON.stringify(askAnswer(question.ask, choices))]);
-    void claude.refresh(t);
+    void workers.refresh(t);
     if (exitCode === answerExits.nobodyWaits) {
       registry.questions.withdrawAsk(question.id);
       throw new Refusal("conflict", "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead", "question-closed");
