@@ -8,6 +8,7 @@ import { connect, createServer as createNetServer } from "node:net";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createDockerBackend } from "./docker-backend.ts";
+import { createServiceSupervisors } from "./guest-services.ts";
 import { dockerHostBridge } from "./docker-host-bridge.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
 import { GuestServices } from "../pylon-vm/services.ts";
@@ -183,6 +184,19 @@ test("a container's services file is read by its stamp, a missing one declares n
   assert.deepEqual(await guest.execute("echo out; echo err >&2; exit 3", 10_000), { exitCode: 3, output: "out\nerr\n" });
   await guest.writeFile(`${checkoutDir}/written`, "content");
   assert.equal((await guest.readFile(`${checkoutDir}/written`))?.toString(), "content");
+});
+
+test("the Docker backend's services manager links a titled port and reports its title in the service fact", async (t) => {
+  const docker = await fakeDocker(t);
+  const prefix = `nexus-docker-title-${process.pid}-${Date.now()}`;
+  const supervisor = createServiceSupervisors(prefix, (id) => dockerServiceGuest(id));
+  t.after(() => supervisor.delete(pylon));
+  t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));
+  await supervisor.supervise(pylon, {}, true);
+  const ops = supervisor.guestOps(pylon);
+  assert.equal(await ops.linkPort(6006, "Storybook"), "port-6006");
+  const listed = await ops.services("list");
+  assert.equal(listed.services.find((f) => f.name === "port-6006")?.title, "Storybook");
 });
 
 test("the ingress sends each request to its longest matching route's port, without the prefix and with Gondolin's forwarded headers, and answers 404 without a route and 502 without a listener", async (t) => {

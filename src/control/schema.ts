@@ -368,6 +368,10 @@ export const migrations: Migrations = [
      WHERE q.node IS NOT NULL AND o.value ->> 'state' = 'deleted'
        AND o.key = CASE i.value ->> 'kind' WHEN 'release' THEN 'release-' || (i.value ->> 'name') ELSE i.value ->> 'id' END;
    DELETE FROM questions WHERE node IS NOT NULL;`,
+  // Each preview's title and description, from the service's declaration or a linked port's title, so a paused pylon's
+  // preview keeps them while its facts are gone. Previews recorded before keep neither until the next observation.
+  `ALTER TABLE previews ADD COLUMN title TEXT;
+   ALTER TABLE previews ADD COLUMN description TEXT;`,
 ];
 
 /**

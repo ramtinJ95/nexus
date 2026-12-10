@@ -29,7 +29,12 @@ const assignmentsSchema = z.record(
 	}),
 );
 
+type LinkedEntry = {
+	portal: Awaited<ReturnType<typeof openPortal>>;
+	title?: string;
+};
 const linkedSchema = z.array(z.number().int().min(1).max(65535));
+const linkedTitlesSchema = z.record(z.string().regex(/^[1-9]\d{0,4}$/), z.string().min(1));
 
 /**
  * Supervises the services `configPath` declares, plus ad hoc ones, each as `user` from `root`. A service's
@@ -40,7 +45,8 @@ export class GuestServices {
 	private entries = new Map<string, Entry>();
 	private assignments: z.infer<typeof assignmentsSchema> = {};
 	private reservedPorts: number[] = [];
-	private attached = new Map<number, Awaited<ReturnType<typeof openPortal>>>();
+	private attached = new Map<number, LinkedEntry>();
+	private hasLinkedTitlesFile = false;
 	private adHocConfig: Record<string, Service> = {};
 	private declaredNames = new Set<string>();
 	/** The services file's last parse, and the stamp `stat` gave the file then. */
@@ -91,10 +97,11 @@ export class GuestServices {
 	}
 	async initialize(): Promise<void> {
 		const files = instanceFiles(this.dir);
-		const [assignments, adHoc, rawLinked] = await Promise.all([
+		const [assignments, adHoc, rawLinked, rawLinkedTitles] = await Promise.all([
 			readJson(files.services),
 			readJson(files.adHoc),
 			readJson(files.linked, []),
+			readJson(files.linkedTitles),
 		]);
 		if (assignments !== undefined) this.assignments = assignmentsSchema.parse(assignments);
 		// Saved by a controller that let Nexus's own ports through, they are dropped rather than failing the wake.
@@ -111,10 +118,14 @@ export class GuestServices {
 			}
 		}
 		// A linked port outlives the boot, because the control plane keeps its preview for the thread's life.
+		// Titles stay in linked-titles.json so linked.json stays a plain port array for older releases after a rollback.
 		const linked = linkedSchema.parse(rawLinked);
+		this.hasLinkedTitlesFile = rawLinkedTitles !== undefined;
+		const titles = rawLinkedTitles === undefined ? {} : linkedTitlesSchema.parse(rawLinkedTitles);
 		for (const port of linked) {
+			const title = titles[String(port)];
 			if (reservedPorts.has(port)) console.log(`services: linked port ${port} ${reservedPortMessage}, so it is not routed`);
-			else this.attached.set(port, await openPortal(await this.ingress(), `/${linkedName(port)}`));
+			else this.attached.set(port, { portal: await openPortal(await this.ingress(), `/${linkedName(port)}`), ...(title === undefined ? {} : { title }) });
 		}
 		await this.routes();
 	}
@@ -357,24 +368,42 @@ export class GuestServices {
 	private previewServices(): PreviewService[] {
 		return [...this.entries].map(([name, entry]) => ({ name, port: entry.port, previewed: entry.portal !== undefined, declared: entry.declared }));
 	}
+	private savedLinkedTitles(entries: Iterable<[number, { title?: string }]>): Record<string, string> {
+		return Object.fromEntries([...entries].flatMap(([port, { title }]) => (title === undefined ? [] : [[String(port), title]])));
+	}
 	/** Previews a port that is already listening, unsupervised. Returns the name it is reported under. */
-	async attach(port: number): Promise<string> {
+	async attach(port: number, title?: string): Promise<string> {
 		const target = linkTarget(port, this.previewServices(), this.configPath);
 		if (target !== "link") {
 			if ("refused" in target) throw new Error(target.refused);
 			return target.service;
 		}
-		if (!this.attached.has(port)) {
+		const existing = this.attached.get(port);
+		const files = instanceFiles(this.dir);
+		if (existing === undefined) {
 			this.roomFor(port);
 			// Saved before the port counts as attached, so a failed save leaves a retry to save it again.
 			const portal = await openPortal(await this.ingress(), `/${linkedName(port)}`);
+			const entry: LinkedEntry = { portal, ...(title === undefined ? {} : { title }) };
 			try {
-				await saveJson(instanceFiles(this.dir).linked, [...this.attached.keys(), port]);
+				if (title !== undefined || this.hasLinkedTitlesFile) {
+					await saveJson(files.linkedTitles, this.savedLinkedTitles([...this.attached, [port, entry]]));
+					this.hasLinkedTitlesFile = true;
+				}
+				await saveJson(files.linked, [...this.attached.keys(), port]);
 			} catch (error) {
 				await portal.close();
 				throw error;
 			}
-			this.attached.set(port, portal);
+			this.attached.set(port, entry);
+		} else if (title !== undefined && title !== existing.title) {
+			const updated: LinkedEntry = { portal: existing.portal, title };
+			await saveJson(
+				files.linkedTitles,
+				this.savedLinkedTitles([...this.attached].map(([linked, current]) => [linked, linked === port ? updated : current])),
+			);
+			this.hasLinkedTitlesFile = true;
+			this.attached.set(port, updated);
 		}
 		// Also when the port was linked already, so a retry after a failed write of the relay map writes it.
 		await this.routes();
@@ -386,13 +415,18 @@ export class GuestServices {
 	 * name a service holds, because the caller drops the preview of that name. Otherwise null.
 	 */
 	async detach(port: number): Promise<string | null> {
-		const portal = this.attached.get(port);
-		if (!portal) return unlinkRefusal(port, this.previewServices(), this.configPath);
+		const existing = this.attached.get(port);
+		if (!existing) return unlinkRefusal(port, this.previewServices(), this.configPath);
+		const files = instanceFiles(this.dir);
+		const remaining = [...this.attached].filter(([linked]) => linked !== port);
 		// Saved before the port stops counting as attached, so a failed save leaves it linked and a retry saves it again.
-		await saveJson(instanceFiles(this.dir).linked, [...this.attached.keys()].filter((linked) => linked !== port));
+		await saveJson(files.linked, remaining.map(([linked]) => linked));
+		if (existing.title !== undefined || this.hasLinkedTitlesFile) {
+			await saveJson(files.linkedTitles, this.savedLinkedTitles(remaining));
+		}
 		this.attached.delete(port);
 		await this.routes();
-		await portal.close();
+		await existing.portal.close();
 		return null;
 	}
 	/** `running` is whether its process runs, when the caller has just asked. */
@@ -597,6 +631,7 @@ export class GuestServices {
 			failed: this.failures.has(name),
 			watched: this.watches.has(name),
 		});
+		const preview = typeof entry.service.preview === "object" ? entry.service.preview : undefined;
 		return {
 			name,
 			state,
@@ -604,6 +639,8 @@ export class GuestServices {
 			declared: entry.declared,
 			wantsPreview: wantsPreview(entry.service),
 			...(entry.portal ? this.unroutedFact(entry.port) : {}),
+			...(preview?.title ? { title: preview.title } : {}),
+			...(preview?.description ? { description: preview.description } : {}),
 		};
 	}
 	private unroutedFact(port: number): Pick<ServiceFact, "unrouted"> {
@@ -611,6 +648,7 @@ export class GuestServices {
 		return unrouted === undefined ? {} : { unrouted };
 	}
 	private async linkedFact(port: number): Promise<ServiceFact> {
+		const title = this.attached.get(port)?.title;
 		return {
 			name: linkedName(port),
 			state: (await this.answers(port)) ? "ready" : "stopped",
@@ -618,6 +656,7 @@ export class GuestServices {
 			declared: false,
 			wantsPreview: true,
 			...this.unroutedFact(port),
+			...(title === undefined ? {} : { title }),
 		};
 	}
 	async adHoc(name: string, service: Service): Promise<ServiceFact[]> {
@@ -646,7 +685,7 @@ export class GuestServices {
 			...[...this.entries].flatMap(([name, entry]) =>
 				entry.portal ? [[name, entry.portal.url]] : [],
 			),
-			...[...this.attached].map(([port, portal]) => [linkedName(port), portal.url]),
+			...[...this.attached].map(([port, { portal }]) => [linkedName(port), portal.url]),
 		]);
 	}
 	names(): string[] {
@@ -662,7 +701,7 @@ export class GuestServices {
 			await entry.portal?.close();
 			entry.portal = undefined;
 		}
-		for (const portal of this.attached.values()) await portal.close();
+		for (const { portal } of this.attached.values()) await portal.close();
 		this.attached.clear();
 	}
 	async stopAll(): Promise<void> {

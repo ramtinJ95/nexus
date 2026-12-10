@@ -16,7 +16,7 @@ import type { PylonStates } from "./pylon-facts.ts";
 
 /** Linking or unlinking a pylon's port together with its preview route, so no snapshot read overlaps either. */
 export interface PortLinks {
-  link(pylonId: PylonId, port: number): Promise<ServiceName>;
+  link(pylonId: PylonId, port: number, title?: string): Promise<ServiceName>;
   /** The guest's refusal, or null once the port is unlinked and its route withdrawn. */
   unlink(pylonId: PylonId, port: number): Promise<string | null>;
 }

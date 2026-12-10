@@ -6,7 +6,7 @@ import { renderOverlay, type PylonOverlay } from "../control/overlay.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { ServiceDecl } from "../services-file.ts";
 import type { NodeName, PylonId } from "../foundation/ids.ts";
-import type { ServiceFact } from "../protocol/observations.ts";
+import { maxPreviewDescriptionLength, maxPreviewTitleLength, type ServiceFact } from "../protocol/observations.ts";
 import { createPylonApi, type PylonApiDeps } from "./pylon-api.ts";
 import { until } from "../test-support/kit.ts";
 import { pylonInfoFile } from "../../images/pylon/nexus-contract.ts";
@@ -40,8 +40,8 @@ function setup(guest: Partial<Guest>, deps: Partial<PylonApiDeps> = {}) {
       return new Map([...served].map((port) => [port, url(port)]));
     },
     ports: {
-      async link(_pylonId, port) {
-        const service = await pylon.linkPort(port);
+      async link(_pylonId, port, title) {
+        const service = await pylon.linkPort(port, title);
         relinked.push(service);
         return service;
       },
@@ -108,14 +108,47 @@ test("a body that is not a request this API takes is refused with 400", async ()
 
 test("preview links the port, reports the change at once, and answers with the URL once a spawn publishes it", async () => {
   const linked: unknown[] = [];
-  const t = setup({ async linkPort(port) { linked.push(port); return "storybook"; } });
+  const t = setup({ async linkPort(port, title) { linked.push([port, title]); return "storybook"; } });
   const reply = t.call({ op: "preview", port: 6006, title: "Storybook" });
   await until("the call waits for the URL", () => t.changes() === 1);
-  assert.deepEqual(linked, [6006]);
+  assert.deepEqual(linked, [[6006, "Storybook"]]);
   assert.equal(t.changes(), 1, "the control plane hears of the new service before the wait");
   assert.deepEqual(t.relinked, ["storybook"], "spawns may route it again after an earlier unpreview");
   t.publish([{ service: "storybook", httpsPort: 10102 }]);
   assert.deepEqual(await reply, { status: 200, reply: { service: "storybook", port: 6006, url: url(10102) } });
+});
+
+test("preview and service-start refuse titles and descriptions past their length bounds or carrying $AMP_USER_EMAIL", async () => {
+  const t = setup({ linkPort: () => assert.fail("not linked"), startService: () => assert.fail("not started") });
+  const tooLongTitle = await t.call({ op: "preview", port: 6006, title: "a".repeat(maxPreviewTitleLength + 1) });
+  assert.equal(tooLongTitle.status, 400);
+  assert.match(String(tooLongTitle.reply), new RegExp(`at most ${maxPreviewTitleLength} characters`));
+
+  const ampTitle = await t.call({ op: "preview", port: 6006, title: "hi $AMP_USER_EMAIL" });
+  assert.equal(ampTitle.status, 400);
+  assert.match(String(ampTitle.reply), /\$AMP_USER_EMAIL is not available/);
+
+  const startLongTitle = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: "a".repeat(maxPreviewTitleLength + 1) } } });
+  assert.equal(startLongTitle.status, 400);
+  assert.match(String(startLongTitle.reply), new RegExp(`at most ${maxPreviewTitleLength} characters`));
+
+  const startLongDesc = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: "Web", description: "d".repeat(maxPreviewDescriptionLength + 1) } } });
+  assert.equal(startLongDesc.status, 400);
+  assert.match(String(startLongDesc.reply), new RegExp(`at most ${maxPreviewDescriptionLength} characters`));
+
+  for (const bad of ["bad\x1b]52;c;YQ==\x07", "line1\nline2", "cr\rhere", "c1\x9b31m", "del\x7f"]) {
+    const prevCtrl = await t.call({ op: "preview", port: 6006, title: bad });
+    assert.equal(prevCtrl.status, 400, JSON.stringify(bad));
+    assert.match(String(prevCtrl.reply), /must not contain control characters/);
+
+    const startCtrlTitle = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: bad } } });
+    assert.equal(startCtrlTitle.status, 400, JSON.stringify(bad));
+    assert.match(String(startCtrlTitle.reply), /must not contain control characters/);
+
+    const startCtrlDesc = await t.call({ op: "service-start", name: "web", decl: { command: "serve", preview: { title: "Web", description: bad } } });
+    assert.equal(startCtrlDesc.status, 400, JSON.stringify(bad));
+    assert.match(String(startCtrlDesc.reply), /must not contain control characters/);
+  }
 });
 
 test("preview answers with no URL when nothing is published within the wait", async () => {

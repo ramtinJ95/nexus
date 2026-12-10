@@ -864,7 +864,7 @@ export class SandboxRuntime {
 			}
 			case "preview":
 				return this.persisting(
-					this.managed!.attach(action.port).then((service) => ({ service })),
+					this.managed!.attach(action.port, action.title).then((service) => ({ service })),
 				);
 			case "unpreview":
 				return this.persisting(this.managed!.detach(action.port).then((refused) => ({ refused })));

@@ -1540,6 +1540,39 @@ test("a published preview whose service is starting shows starting and one whose
   }, "the gateway can only answer 502 for it");
 });
 
+test("the thread page shows a preview's title, service note, and description, sets the Open aria-label, and escapes markup in both", async (t) => {
+  const s = await seeded(t);
+  const fix = await s.start("acme", "Titled previews");
+  s.observe(fix);
+  const xssTitle = 'Storybook <script>alert("x")</script>';
+  const xssDesc = 'UI <b>catalog</b> & "docs"';
+  s.registry.threads.allocatePreviews(fix.pylonId, [
+    { service: "port-6006", title: xssTitle, description: xssDesc },
+    { service: "api", title: null, description: null },
+  ], { first: 8443, last: 8444 });
+  s.registry.threads.apply({ record: "preview", pylonId: fix.pylonId, service: "port-6006", httpsPort: 8443, ready: true });
+  s.registry.threads.apply({ record: "preview", pylonId: fix.pylonId, service: "api", httpsPort: 8444, ready: true });
+
+  const html = (await s.call("GET", `/threads/${fix.id}`)).text;
+  const previewsHtml = sectionOf(html, "previews-h");
+  const stripHtml = html.split('id="strip"')[1]!.split("</div>")[0]!.replace(/^[^>]*>/, "");
+
+  assert.ok(!previewsHtml.includes("<script>"), "markup in title is escaped in Previews");
+  assert.ok(!previewsHtml.includes("<b>catalog</b>"), "markup in description is escaped in Previews");
+  assert.ok(!stripHtml.includes("<script>"), "markup in title is escaped in the phone strip");
+
+  assert.ok(previewsHtml.includes('<span class="pv-name">Storybook &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</span>'));
+  assert.ok(previewsHtml.includes('<span class="pv-note pv-svc">port-6006</span>'));
+  assert.ok(previewsHtml.includes('aria-label="Open Storybook &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"'));
+  assert.ok(previewsHtml.includes('aria-label="Unpublish Storybook &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"'));
+  assert.ok(previewsHtml.includes('<div class="pv-desc">UI &lt;b&gt;catalog&lt;/b&gt; &amp; &quot;docs&quot;</div>'));
+  assert.ok(stripHtml.includes("Storybook &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; (port-6006) ↗"));
+
+  // Untitled preview renders identically to before.
+  assert.ok(previewsHtml.includes('<span class="pv-name">api</span><a class="btn btn-xs" href="https://rj-firebat.tail.ts.net:8444/" target="_blank" rel="noopener" aria-label="Open api">Open ↗</a>'));
+  assert.ok(stripHtml.includes(">api ↗</a>"));
+});
+
 test("a lone tool call is its own line, and a run of calls folds under a line that says what it did, over rows where only failures and edits start open", async (t) => {
   const s = await seeded(t);
   const fix = await s.start("acme", "Fix checkout");

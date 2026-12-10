@@ -141,7 +141,7 @@ export function createServiceSupervisors(
             return supervised(pylonId, (services) => services.adHoc(name, service));
           },
         }),
-        linkPort: (port) => supervised(pylonId, (services) => services.attach(port)),
+        linkPort: (port, title) => supervised(pylonId, (services) => services.attach(port, title)),
         unlinkPort: (port) => supervised(pylonId, (services) => services.detach(port)),
         previewOrigin(service) {
           const services = supervisors.get(pylonId)?.services;

@@ -162,7 +162,7 @@ test("ports lists what the pylon listens on, and preview publishes one and waits
   assert.deepEqual(await s.json(["ports", thread.id]), [{ port: 3000, service: null, preview: null }]);
   assert.equal((await s.nexus(["ports", thread.id])).stdout, `Port  Service  Preview\n3000  -        -\n\`nexus preview ${thread.id} <port>\` publishes a port.\n`);
 
-  const preview = { pylon: thread.pylonId, service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" };
+  const preview = { pylon: thread.pylonId, service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null };
   assert.deepEqual(await s.json(["preview", thread.id, "3000"]), preview, "the reply names the URL before it is served");
   const asked = s.requests();
   const waiting = s.json(["preview", thread.id, "3000", "--wait"]);
@@ -182,7 +182,7 @@ test("show reports a published preview whose service is starting as not ready, a
   observeRunning(s, thread, [web("ready")], [8003]);
   s.registry.threads.allocatePreviews(thread.pylonId, ["web"], { first: 10200, last: 10299 });
   s.registry.threads.apply({ record: "preview", pylonId: thread.pylonId, service: "web", httpsPort: 10200, ready: true });
-  const preview = { pylon: thread.pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" };
+  const preview = { pylon: thread.pylonId, service: "web", httpsPort: 10200, ready: true, failed: null, url: "https://rj-firebat.tail.ts.net:10200/", title: null, description: null };
   assert.deepEqual((await s.json(["show", thread.id])).previews, [preview]);
 
   observeRunning(s, thread, [web("starting")], [8003]);
@@ -214,6 +214,48 @@ test("show reports a published preview whose service is starting as not ready, a
   observeRunning(s, thread, [{ ...web("ready"), unrouted }], [8003]);
   assert.deepEqual(await s.json(["ports", thread.id]), [{ port: 8003, service: "web", preview: { ...preview, ready: false, failed: unrouted } }]);
   assert.equal((await s.nexus(["ports", thread.id])).stdout, `Port  Service  Preview\n8003  web      ${preview.url} (not ready: ${unrouted})\n`);
+});
+
+test("show and ports display a preview's title with its service in brackets, its description, and carry both in --json", async (t) => {
+  const s = await setup(t);
+  const thread: Thread = await s.json(["start", "--project", "acme", "--title", "titled previews"]);
+  const web: ServiceFact = { name: "web", state: "ready", port: 8003, declared: true, wantsPreview: true, title: "Web App", description: "Main frontend" };
+  const plain: ServiceFact = { name: "api", state: "ready", port: 8080, declared: true, wantsPreview: true };
+  observeRunning(s, thread, [web, plain], [8003, 8080]);
+  s.registry.threads.allocatePreviews(thread.pylonId, [
+    { service: "web", title: "Web App", description: "Main frontend" },
+    { service: "api", title: null, description: null },
+  ], { first: 10200, last: 10299 });
+  s.registry.threads.apply({ record: "preview", pylonId: thread.pylonId, service: "web", httpsPort: 10200, ready: true });
+  s.registry.threads.apply({ record: "preview", pylonId: thread.pylonId, service: "api", httpsPort: 10201, ready: true });
+
+  const shown = (await s.nexus(["show", thread.id])).stdout;
+  assert.match(shown, /^preview: Web App \(web\) at https:\/\/rj-firebat\.tail\.ts\.net:10200\/\n  Main frontend$/m);
+  assert.match(shown, /^preview: api at https:\/\/rj-firebat\.tail\.ts\.net:10201\/$/m);
+  assert.match(shown, /^port: 8003, service Web App \(web\), previewed at https:\/\/rj-firebat\.tail\.ts\.net:10200\/$/m);
+  assert.match(shown, /^port: 8080, service api, previewed at https:\/\/rj-firebat\.tail\.ts\.net:10201\/$/m);
+
+  const json = await s.json(["show", thread.id]);
+  assert.deepEqual(json.previews.map((p: { service: string; title: string | null; description: string | null }) => [p.service, p.title, p.description]), [
+    ["api", null, null],
+    ["web", "Web App", "Main frontend"],
+  ]);
+
+  assert.equal(
+    (await s.nexus(["ports", thread.id])).stdout,
+    `Port  Service        Preview\n8003  Web App (web)  https://rj-firebat.tail.ts.net:10200/\n8080  api            https://rj-firebat.tail.ts.net:10201/\n`,
+  );
+
+  // Control characters stored in preview text are stripped before reaching the terminal.
+  s.registry.threads.allocatePreviews(thread.pylonId, [
+    { service: "web", title: "\x1b]52;c;YQ==\x07Web\r\n", description: "Desc\x9b31m\nspoof" },
+  ], { first: 10200, last: 10299 });
+  const safeShow = (await s.nexus(["show", thread.id])).stdout;
+  assert.doesNotMatch(safeShow, /[\u001b\u0007\u000d\u009b]/);
+  assert.match(safeShow, /^preview: \]52;c;YQ==Web \(web\) at https:\/\/rj-firebat\.tail\.ts\.net:10200\/\n  Desc31mspoof$/m);
+  const safePorts = (await s.nexus(["ports", thread.id])).stdout;
+  assert.doesNotMatch(safePorts, /[\u001b\u0007\u000d\u009b]/);
+  assert.equal(safePorts.trim().split("\n").length, 3, "ports table stays one row per port");
 });
 
 test("files, changes and diff read the pylon's checkout, and wait for a paused pylon to run", async (t) => {

@@ -30,6 +30,7 @@ test("every state and instance file keeps the name it had on disk", () => {
 		services: "/state/instances/p1/services.json",
 		adHoc: "/state/instances/p1/adhoc.json",
 		linked: "/state/instances/p1/linked.json",
+		linkedTitles: "/state/instances/p1/linked-titles.json",
 		checkpoint: "/state/instances/p1/nexus-checkpoint.json",
 	});
 });

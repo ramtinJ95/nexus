@@ -14,12 +14,12 @@ import type { HostBridgeAnswer } from "../host-bridge.ts";
 import type { PortLinks } from "./run.ts";
 import { quickExec } from "./guest/core.ts";
 import { addOutput, listOutputs, OutputRefused } from "./guest/outputs.ts";
-import { serviceDecl, serviceName, type ParsesTo, type ServiceDecl, type ServiceName } from "../services-file.ts";
+import { previewText, serviceDecl, serviceName, type ParsesTo, type ServiceDecl, type ServiceName } from "../services-file.ts";
 import type { PreviewAssignment } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
 import { efforts } from "../protocol/roles.ts";
 import type { PylonId } from "../foundation/ids.ts";
-import { pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
+import { maxPreviewDescriptionLength, maxPreviewTitleLength, previewControlChars, pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
 import { parseJson } from "../foundation/parse.ts";
 import { callTimeoutMs, maxServiceLogLines, servicesActions } from "../guest-contract.ts";
 import { type PylonInfo, pylonInfoFile, type sessionKinds } from "../../images/pylon/nexus-contract.ts";
@@ -97,13 +97,38 @@ class Invalid extends Error {}
 /** A request the pylon turns down for a reason the agent can act on, such as a port a service's preview owns. */
 class Refused extends Error {}
 
+const noControlChars = "must not contain control characters";
+const boundedServiceDecl = serviceDecl.superRefine((decl, ctx) => {
+  if (typeof decl.preview !== "object") return;
+  if (decl.preview.title !== undefined) {
+    if (decl.preview.title.length > maxPreviewTitleLength) {
+      ctx.addIssue({ code: "custom", path: ["preview", "title"], message: `must be at most ${maxPreviewTitleLength} characters` });
+    }
+    if (previewControlChars.test(decl.preview.title)) {
+      ctx.addIssue({ code: "custom", path: ["preview", "title"], message: noControlChars });
+    }
+  }
+  if (decl.preview.description !== undefined) {
+    if (decl.preview.description.length > maxPreviewDescriptionLength) {
+      ctx.addIssue({ code: "custom", path: ["preview", "description"], message: `must be at most ${maxPreviewDescriptionLength} characters` });
+    }
+    if (previewControlChars.test(decl.preview.description)) {
+      ctx.addIssue({ code: "custom", path: ["preview", "description"], message: noControlChars });
+    }
+  }
+});
+
 const requestSchema = z.discriminatedUnion("op", [
   pylonEventSchema.extend({ op: z.literal("event") }),
   z.strictObject({ op: z.literal("info") }),
   z.strictObject({ op: z.literal("services"), action: z.enum(servicesActions), name: serviceName.optional() }),
   z.strictObject({ op: z.literal("service-logs"), name: serviceName, lines: z.int().min(1).max(maxServiceLogLines) }),
-  z.strictObject({ op: z.literal("service-start"), name: serviceName, decl: serviceDecl }),
-  z.strictObject({ op: z.literal("preview"), port: z.int().min(1).max(65535), title: z.string().min(1).optional() }),
+  z.strictObject({ op: z.literal("service-start"), name: serviceName, decl: boundedServiceDecl }),
+  z.strictObject({
+    op: z.literal("preview"),
+    port: z.int().min(1).max(65535),
+    title: previewText.min(1).max(maxPreviewTitleLength, `must be at most ${maxPreviewTitleLength} characters`).refine((s) => !previewControlChars.test(s), noControlChars).optional(),
+  }),
   z.strictObject({ op: z.literal("unpreview"), port: z.int().min(1).max(65535) }),
   z.strictObject({
     op: z.literal("output-add"),
@@ -199,7 +224,7 @@ export function createPylonApi(deps: PylonApiDeps): PylonApi {
         return { services: await views(pylonId, services, waitMs) };
       }
       case "preview": {
-        const service = await deps.ports.link(pylonId, request.port);
+        const service = await deps.ports.link(pylonId, request.port, request.title);
         deps.changed();
         const found = await urls(pylonId, [service], waitMs);
         return { service, port: request.port, url: found.get(service) ?? null };

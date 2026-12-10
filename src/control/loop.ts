@@ -177,7 +177,12 @@ export function startLoop(options: LoopOptions): Loop {
         if (linkedPort(service) !== null && !services.some((s) => s.name === service)) registry.threads.releasePreview(pylon.pylonId, service);
       }
       try {
-        registry.threads.allocatePreviews(pylon.pylonId, services.filter((s) => s.wantsPreview).map((s) => s.name), previewPorts, observation);
+        registry.threads.allocatePreviews(
+          pylon.pylonId,
+          services.filter((s) => s.wantsPreview).map((s) => ({ service: s.name, title: s.title ?? null, description: s.description ?? null })),
+          previewPorts,
+          observation,
+        );
       } catch (err) {
         log(`${pylon.pylonId}: ${(err as Error).message}`);
       }
