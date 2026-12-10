@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { claudeMoves, type ClaudeMove } from "./claude-worker.ts";
+import { claudeMoves, type ClaudeMove } from "./thread-worker.ts";
 import type { ClaudeWorkerState } from "../contract/threads.ts";
 import type { LiveHash, ThreadId } from "../foundation/ids.ts";
 import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit.ts";

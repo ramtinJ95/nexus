@@ -5,7 +5,7 @@ import { agentInbox, promptSenders } from "./inbox.ts";
 import { cut, textLimits } from "./claude-transcript.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { maxMessageChars, type CommandResult, type PylonCommand } from "../protocol/commands.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { textSha256, typedForm } from "./worker-driver.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";

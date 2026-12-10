@@ -5,7 +5,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { ClaudeConversations } from "./claude-conversation.ts";
+import type { ClaudeConversations } from "./worker-conversation.ts";
 import { errorStop, type WorkerEntry } from "./claude-transcript.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import { busyOf } from "./conversation-view.ts";

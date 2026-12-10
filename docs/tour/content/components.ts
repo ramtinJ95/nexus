@@ -242,8 +242,8 @@ export const components: Record<string, Component> = {
     summary:
       "Claude Code in one of the pylon's terminals, signed in with the node's Claude token. You can use it by hand, or it can be the thread's agent: a Claude worker, which runs its own loop in the pylon in place of the harness. Its hooks tell the probe what it is doing.",
     paths: [
-      "src/control/claude-worker.ts",
-      "src/control/claude-conversation.ts",
+      "src/control/thread-worker.ts",
+      "src/control/worker-conversation.ts",
       "src/probe/guest/launchers.ts"
     ],
     inMultiplayer:

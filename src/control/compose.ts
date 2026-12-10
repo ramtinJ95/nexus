@@ -11,7 +11,7 @@ import type { ClaudeModelPolicy } from "../protocol/models.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { startApi, type Api, type ApiOptions } from "./api/server.ts";
-import { claudeConversations } from "./claude-conversation.ts";
+import { claudeConversations } from "./worker-conversation.ts";
 import { isDraining, turnGate, type TurnGate } from "./drain.ts";
 import { noFeatures, type Features } from "./features.ts";
 import type { Log } from "./log-once.ts";

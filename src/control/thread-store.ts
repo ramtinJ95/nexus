@@ -1,6 +1,6 @@
 /**
  * The thread core. It composes the event log (event-log.ts), pylon store (pylon-store.ts), session activity store
- * (session-activity-store.ts), and worker store (claude-worker.ts). The features with per-thread state of their
+ * (session-activity-store.ts), and worker store (thread-worker.ts). The features with per-thread state of their
  * own take part through a ThreadParticipant each, which the registry registers.
  */
 import { attentionOf, type Attention, type Need } from "./attention.ts";
@@ -15,7 +15,7 @@ import type { NodeObservation } from "../protocol/observations.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { bootWorkerDriver, resolveWorkerHarness } from "./worker-driver.ts";
 import type { PylonRecord } from "./tick.ts";
-import { claudeWorkerStore, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
+import { claudeWorkerStore, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./thread-worker.ts";
 import type { NodeStore } from "./node-store.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
 import { ownerLeftText } from "./people.ts";

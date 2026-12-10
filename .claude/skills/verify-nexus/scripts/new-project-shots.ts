@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { startApi } from "../../../../src/control/api/server.ts";
 import { soloPolicy } from "../../../../src/control/install-policy.ts";
 import { solo } from "../../../../src/control/people.ts";
-import { claudeConversations } from "../../../../src/control/claude-conversation.ts";
+import { claudeConversations } from "../../../../src/control/worker-conversation.ts";
 import { turnGate } from "../../../../src/control/drain.ts";
 import { noFeatures } from "../../../../src/control/features.ts";
 import { loginStore } from "../../../../src/control/logins.ts";

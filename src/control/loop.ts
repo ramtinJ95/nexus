@@ -37,7 +37,7 @@ import { freeHeldRoom, probeSupports } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
 import type { InstallPolicy } from "./install-policy.ts";
-import { claudeLaunch } from "./claude-launch.ts";
+import { claudeLaunch } from "./worker-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon } from "./thread-store.ts";

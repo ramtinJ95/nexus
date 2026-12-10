@@ -22,7 +22,7 @@ import type { GitIdentity } from "../../protocol/spawn.ts";
 import { version } from "../../version.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import { attachTiming, type AttachTiming } from "../attach.ts";
-import type { ClaudeConversations } from "../claude-conversation.ts";
+import type { ClaudeConversations } from "../worker-conversation.ts";
 import { asset, entry } from "../dashboard/assets.ts";
 import { isDraining, type TurnGate } from "../drain.ts";
 import type { Features } from "../features.ts";

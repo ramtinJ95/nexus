@@ -1,7 +1,7 @@
 /**
  * What the control plane does with a thread's agent, one implementation per kind. The registry says which agent a
  * thread has (`Registry.agent`), and the API takes that kind's implementation here: the harness for a harness thread,
- * and claude-conversation.ts and the registry for a worker. A bare thread has neither, and its agent refuses
+ * and worker-conversation.ts and the registry for a worker. A bare thread has neither, and its agent refuses
  * everything a conversation would answer. Each kind also answers what the loops read of it (agent-conversation.ts).
  *
  * The wire keeps each kind's own shapes: a harness conversation's view and its `/events` stream, and a worker's
@@ -17,7 +17,7 @@ import type { HarnessHost } from "./harness/host.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { agentReads, harnessView, refreshClaude, type AgentRead } from "./agent-conversation.ts";
-import type { ClaudeConversations } from "./claude-conversation.ts";
+import type { ClaudeConversations } from "./worker-conversation.ts";
 import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
 import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";

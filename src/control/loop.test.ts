@@ -13,7 +13,7 @@ import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange } from "./thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { addThread, seedRegistry, claudeWorkerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";

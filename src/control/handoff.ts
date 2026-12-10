@@ -15,7 +15,7 @@ import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../foundation/ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import { workerDriverFor } from "./worker-driver.ts";

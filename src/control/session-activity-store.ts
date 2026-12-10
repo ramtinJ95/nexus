@@ -8,7 +8,7 @@ import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { pylonEventSchema, type ReportedEvent } from "../protocol/observations.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import { bootWorkerDriver } from "./worker-driver.ts";
-import type { ClaudeWorker } from "./claude-worker.ts";
+import type { ClaudeWorker } from "./thread-worker.ts";
 import type { AppendEvent } from "./event-log.ts";
 import type { StoredPylon } from "./pylon-store.ts";
 import type { ThreadStatus } from "../contract/threads.ts";

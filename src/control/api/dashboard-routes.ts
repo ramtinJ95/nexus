@@ -256,7 +256,7 @@ export function dashboardRoutes(
     view.kind === "worker" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
   const itemsFor = (thread: ThreadId, view: AgentView | Error | null, worker: ShownWorker | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread, worker)(view);
   const unnamed = (thread: ThreadId): never => { throw new Error(`${thread} has a worker's transcript and no worker`); };
-  /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (claude-launch.ts). */
+  /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (worker-launch.ts). */
   const shownWorker = (t: Thread, worker: { harness: HarnessId; model: string | null } | undefined): ShownWorker | null => {
     if (worker === undefined) return null;
     const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);

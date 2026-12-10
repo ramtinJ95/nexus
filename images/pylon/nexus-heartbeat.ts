@@ -15,7 +15,7 @@ const settleMs = 30_000;
 /**
  * What a hook reports: its kind, the background shells a turn end waits for, and a turn start's SHA-256 of its prompt
  * as it was written, without the tags Claude wraps a paste in, which the control plane matches against the hashes of
- * what Nexus typed (textSha256 in src/control/claude-worker.ts). A prompt no one typed, such as a finished task's
+ * what Nexus typed (textSha256 in src/control/thread-worker.ts). A prompt no one typed, such as a finished task's
  * notification, gets no hash, so it counts for nobody. Claude's Stop hook also runs when the main turn ends
  * with background tasks still running, and Claude starts a new turn as each one finishes, so such a turn end only
  * proves activity. A shell may be a dev server that never finishes, so while only shells run, holdTurnEnd keeps the

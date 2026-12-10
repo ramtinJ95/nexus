@@ -16,7 +16,7 @@ import { openRegistry, type Registry } from "../control/registry.ts";
 import type { StoredPylon } from "../control/thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Review } from "../contract/reviews.ts";
-import type { ClaudeConversations } from "../control/claude-conversation.ts";
+import type { ClaudeConversations } from "../control/worker-conversation.ts";
 
 export const testNode = "rj-firebat" as NodeName;
 /** The tailnet IDs tests assert for their nodes. Another node gets `n<name>`. */

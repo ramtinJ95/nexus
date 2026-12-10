@@ -7,7 +7,7 @@
  * what is recorded.
  */
 import { readAgentUsage, agentLogs, sealAgentLogs, type FileCursor } from "./agent-usage.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import type { ConversationId } from "./harness/host.ts";
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";

@@ -21,7 +21,7 @@ import { reviewLoop, type ReviewDeps } from "./review.ts";
 import { installPolicy } from "./install-policy.ts";
 import { agentReader, heard } from "./agent-conversation.ts";
 import { agentInbox } from "./inbox.ts";
-import { claudeConversations } from "./claude-conversation.ts";
+import { claudeConversations } from "./worker-conversation.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import type { ProbeClient } from "../protocol/client.ts";

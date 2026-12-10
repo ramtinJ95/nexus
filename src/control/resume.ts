@@ -21,7 +21,7 @@ import { senders } from "./agent-protocol.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import type { Inbox } from "./inbox.ts";
 import type { Registry } from "./registry.ts";
-import { resumeStartMs } from "./claude-worker.ts";
+import { resumeStartMs } from "./thread-worker.ts";
 import type { ClaudeResume, Thread } from "../contract/threads.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
 import { settled } from "./review-model.ts";

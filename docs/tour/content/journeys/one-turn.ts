@@ -292,7 +292,7 @@ export const oneTurn: Journey = {
         "The conversation is pulled, not pushed. After the hooks report, the control plane reads the session's transcript through the probe, stores it, and streams it to the clients."
       ],
       code: [
-        { path: "src/control/claude-conversation.ts", symbol: "claudeConversations" },
+        { path: "src/control/worker-conversation.ts", symbol: "claudeConversations" },
         { path: "src/control/inbox.ts", symbol: "typeIntoClaude" }
       ]
     },

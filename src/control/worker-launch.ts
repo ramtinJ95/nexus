@@ -1,6 +1,6 @@
 /**
  * The launch of a worker thread's session, moved along before each tick of its pylon through the worker's
- * states (claude-worker.ts).
+ * states (thread-worker.ts).
  *
  * A launch waits up to 40 seconds on the probe, and longer across a probe restart, so it runs beside the node's pass,
  * one per thread. The pass skips the pylon's tick while its launch runs, and the launch wakes the node when it ends.
@@ -16,7 +16,7 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
-import { clockSkewMs, type ClaudeWorker } from "./claude-worker.ts";
+import { clockSkewMs, type ClaudeWorker } from "./thread-worker.ts";
 import type { Thread } from "../contract/threads.ts";
 import { bootWorkerDriver, threadWorkerDriver } from "./worker-driver.ts";
 

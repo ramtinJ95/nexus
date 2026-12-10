@@ -8,7 +8,7 @@ import type { Thread } from "../contract/threads.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { usageCounter } from "./usage-counter.ts";
 import { recordSeed } from "./handoff.ts";
-import type { WorkerHandoff } from "./claude-worker.ts";
+import type { WorkerHandoff } from "./thread-worker.ts";
 import { usageFilter } from "./usage.ts";
 import { tokenCount, utc } from "../contract/usage.ts";
 import type { AgentCall } from "./agent-usage.ts";

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { queryObjects } from "node:v8";
-import { claudeConversations } from "./claude-conversation.ts";
+import { claudeConversations } from "./worker-conversation.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { Thread } from "../contract/threads.ts";
 import { addThread, observeNode, seedRegistry, testProject, testRegistry, claudeWorkerAt } from "../test-support/registry-kit.ts";
