@@ -211,3 +211,17 @@ test("a standby whose pylon disk is larger than the template's copies the templa
 
 /** Where a claim moves the standby while its controller specializes it. The fake never renames it into instances/. */
 const stagingOf = (root: string) => stagingDirectory(root, "instances", "pylon-th-1");
+
+test("a warm aborted before it boots frees its slot, so the pool closes empty and an evicted template warms again", async (t) => {
+	const { pool, disk, img, key, launches } = await fakePool(t, 10, 10);
+	pool.warm(key, disk, img);
+	await pool.evictForArtifact(key.template);
+	assert.deepEqual(pool.stats(), { ready: 0, warming: 0 }, "the evicted warm still holds a slot");
+	pool.warm(key, disk, img);
+	await until("the template warms again after its eviction", () => pool.stats().ready === 1);
+	assert.equal(launches(), 1);
+
+	pool.warm({ ...key, template: "tpl-ba9876543210" }, disk, img);
+	await pool.close();
+	assert.deepEqual(pool.stats(), { ready: 0, warming: 0 }, "a warm cut short by close outlives it");
+});
