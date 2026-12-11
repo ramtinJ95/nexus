@@ -257,7 +257,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   }
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
-    const owner = sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner as Person | undefined;
+    const row = sql("SELECT owner, status FROM threads WHERE id = ?").get(id);
+    const owner = row?.owner as Person | undefined;
+    // A delete removed what the thread ran with, so nothing opens or archives it again.
+    if (row?.status === "deleted" && status !== "deleted") throw new Refusal("conflict", `thread ${id} is deleted`);
     if (isOpenStatus(status) && owner !== undefined && policy.ownerLeft(owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
     transaction(() => {
       sql("UPDATE threads SET status = $status, deleted_at = CASE WHEN $status = 'deleted' THEN coalesce(deleted_at, $at) END WHERE id = $id").run({ $status: status, $at: clock(), $id: id });
