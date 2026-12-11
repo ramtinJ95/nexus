@@ -1,5 +1,5 @@
 /**
- * The multiplayer arc's perf probe, which docs/multiplayer-plan.md's perf boxes compare against a baseline:
+ * A perf probe, written for the multiplayer plan, which prints one of these numbers:
  *   node scripts/mp-probe.ts api           200 GET /v1/threads, alternating alice and bob, on a stack holding 50 threads
  *   node scripts/mp-probe.ts boot          POST /v1/threads to a running pylon whose resume exited, for a template boot
  *   node scripts/mp-probe.ts fresh-boot    POST /v1/threads on setup-change, whose .nexus/setup differs from main's, to a running pylon booted fresh

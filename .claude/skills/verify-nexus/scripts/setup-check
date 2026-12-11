@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the stack's Docker backend shows of docs/multiplayer-plan.md's mp-19, and not the box itself, which needs Claude
+# What the stack's Docker backend shows of the multiplayer plan's mp-19, and not the box itself, which needs Claude
 # Code on a real login to show the line in its loaded memory. On the stack started with people, alice and bob sign in to
 # Claude and GitHub with made-up tokens, and alice syncs a home of her own whose CLAUDE.md holds a distinctive line,
 # whose settings.json holds hooks, and whose ~/.claude/.credentials.json is unreadable. Each starts a thread on spoon.

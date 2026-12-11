@@ -60,3 +60,21 @@ test("a scoped flight runs wakes and polls one at a time, sharing one run among 
   await Promise.all([whole, joined, d, e]);
   assert.deepEqual(runs, [null, ["d", "e"]], "a poll joins a run over everything, and a burst of wakes runs once after it");
 });
+
+test("a failed run fails every call that waited on it, and what they asked for runs in no later run", async () => {
+  const runs: (string[] | null)[] = [];
+  const gate = Promise.withResolvers<void>();
+  const flight = scopedFlight<string>(async (only) => {
+    runs.push(only === null ? null : [...only].sort());
+    if (runs.length === 1) { await gate.promise; throw new Error("the run failed"); }
+  });
+  const woken = flight.wake("a");
+  const polled = flight.poll();
+  const b = flight.wake("b");
+  gate.resolve();
+  await assert.rejects(woken, { message: "the run failed" });
+  await assert.rejects(polled, { message: "the run failed" });
+  await assert.rejects(b, { message: "the run failed" });
+  await flight.wake("c");
+  assert.deepEqual(runs, [["a"], ["c"]], "a wake after the failure runs over its own key, not the failed flight's poll");
+});

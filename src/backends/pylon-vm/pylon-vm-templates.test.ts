@@ -15,7 +15,7 @@ const template: TemplateId = "tpl-0123456789ab";
 const image: ImageId = "img-0123456789ab";
 
 /** A state root holding a prepared build of `template`, and a fork that lists it until it is destroyed. */
-async function preparedBuild(t: TestContext) {
+async function preparedBuild(t: TestContext, statesBeforePrepared: string[] = []) {
   const root = await tempDir("nexus-tpl-publish-", t);
   const stateRoot = join(root, "state");
   const dir = directory(stateRoot, "templates", template);
@@ -24,7 +24,7 @@ async function preparedBuild(t: TestContext) {
   const actions: string[] = [];
   const sandbox = (async (action: { action: string }) => {
     actions.push(action.action);
-    if (action.action === "list") return existsSync(dir) ? [{ name: template, labels: { "nexus.image": image }, status: { name: template, state: "prepared" } }] : [];
+    if (action.action === "list") return existsSync(dir) ? [{ name: template, labels: { "nexus.image": image }, status: { name: template, state: statesBeforePrepared.shift() ?? "prepared" } }] : [];
     if (action.action === "destroy") {
       await rm(dir, { recursive: true, force: true });
       return { name: template, destroyed: true };
@@ -61,4 +61,11 @@ test("a build whose store is on another filesystem than its state root publishes
   const published = join(store.path(template), "disk.qcow2");
   assert.notEqual((await stat(published)).ino, built);
   assert.equal(await readFile(published, "utf8"), "prepared template disk");
+});
+
+test("a build replayed while its prepare still checkpoints waits for it and publishes it, rather than destroying it", async (t) => {
+  const { store, actions, build } = await preparedBuild(t, ["stopping", "stopping"]);
+  await build();
+  assert.equal(await readFile(join(store.path(template), "disk.qcow2"), "utf8"), "prepared template disk");
+  assert.deepEqual(actions, ["list", "list", "list", "destroy"]);
 });
