@@ -4,7 +4,7 @@
  */
 import type { NodeName, Person, PylonId } from "../foundation/ids.ts";
 import type { NodeObservation, PylonObservation } from "../protocol/observations.ts";
-import { desiredPhase, wantsToRun } from "./reconcile.ts";
+import { backingOff, desiredPhase, wantsToRun } from "./reconcile.ts";
 import { gib } from "../util/gib.ts";
 import type { Registry } from "./registry.ts";
 import type { StoredPylon } from "./pylon-store.ts";
@@ -132,14 +132,15 @@ const byWait = (a: { since: number; id: PylonId }, b: { since: number; id: Pylon
 /**
  * The owner's pylons among `open` that wait for a place under their cap and waited longer than `p`, so the place is
  * theirs first. Read from the registry, so the first pass after a restart counts them before it ticks them. One the
- * planner held for anything else, as for memory or a secret, could not boot in the place, so it takes none of `p`'s.
+ * planner held for anything else, as for memory or a secret, or that backs off after a failed job, could not boot in
+ * the place, so it takes none of `p`'s.
  */
 function capAhead(registry: WakeRegistry, cap: PylonCap, p: StoredPylon, seen: PylonObservation | undefined, open: readonly OpenPylon[]): Thread[] {
   const now = registry.now();
   const mine = open.find((w) => w.pylon.pylonId === p.pylonId);
   if (mine === undefined) return [];
   const at = { since: waitedSince(registry, p, mine.thread, seen, now), id: p.pylonId };
-  return open.filter((w) => w !== mine && !w.up && w.thread.owner === cap.person && w.pylon.failed === null
+  return open.filter((w) => w !== mine && !w.up && w.thread.owner === cap.person && w.pylon.failed === null && !backingOff(w.pylon.attempts, now)
     && desiredPhase(w.thread, now) === "running" && uncounted(w.pylon, w.seen).memoryGiB > 0
     && waitsForPlace(registry, w.pylon.pylonId))
     .map((w) => ({ thread: w.thread, place: { since: waitedSince(registry, w.pylon, w.thread, w.seen, now), id: w.pylon.pylonId } }))

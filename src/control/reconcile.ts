@@ -163,6 +163,8 @@ export function backoffMs(attempt: number): number {
   if (!Number.isInteger(attempt) || attempt < 1) throw new RangeError(`attempt must be a positive integer, got ${attempt}`);
   return backoffScheduleMs[Math.min(attempt, backoffScheduleMs.length) - 1]!;
 }
+/** Whether a pylon waits out the backoff after its last failed job, so it boots in no place before then. */
+export const backingOff = ({ count, last }: Attempts, now: number) => last !== null && now < last.at + backoffMs(count);
 
 /** A rule returns null when it does not apply. planPylon returns the first step a rule gives, in this order. */
 type Rule = (input: PlanInput, now: number) => PlanStep | null;
@@ -200,7 +202,7 @@ const planRules: readonly Rule[] = [
   ({ desired, attempts: { last } }) => desired === "reading" && last !== null ? wait("backoff") : null,
   ({ attempts: { last } }) => last !== null && !retryable[last.code] ? fail(last.code, `last job failed with ${last.code}, which is not retryable: ${last.message}`) : null,
   ({ attempts: { count, last } }) => last !== null && count >= maxAttempts ? fail(last.code, `gave up after ${count} failed attempts, the last with ${last.code}: ${last.message}`) : null,
-  ({ attempts: { count, last } }, now) => last !== null && now < last.at + backoffMs(count) ? wait("backoff") : null,
+  (i, now) => backingOff(i.attempts, now) ? wait("backoff") : null,
   // A failed job or interrupted retry can leave a live controller running, unavailable or stuck stopping.
   (i) => i.retrying && i.observed !== "absent" && ["running", "booting", "stopping"].includes(i.observed.phase)
     ? submit({ kind: "pause", pylonId: i.pylonId, checkpoint: i.nextCheckpoint, retry: true }) : null,
