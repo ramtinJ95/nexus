@@ -74,8 +74,8 @@ export interface ProbeDeps {
   sessionLocks: WorkerSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
-  /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
-  hold(artifact: PortableArtifactId): Promise<void>;
+  /** Runs `work` after a delete of the artifact already running, and keeps any drop request from deleting it until `work` settles. */
+  hold<T>(artifact: PortableArtifactId, work: () => Promise<T>): Promise<T>;
 }
 
 /** Owns `tailscale serve --bg --https=<port>` entries. One gateway port on loopback routes by the Host header's port. */
@@ -122,21 +122,22 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
       case "fetch-artifact": {
         const artifact = job.artifact;
         if (!isPortableArtifactId(artifact)) throw new JobFailure("invalid", `${artifact} is a checkpoint, and a checkpoint never leaves its node`);
-        await deps.hold(artifact);
-        const held = await deps.backend.artifacts.manifest(artifact);
-        if (held !== null) {
-          // A template this node built names no sha256 until an export hashes it, so it is exported for that alone.
-          const sha256 = held.sha256 ?? await deps.backend.artifacts.export(artifact).then(({ manifest, stream }) => { stream.destroy(); return manifest.sha256; });
-          if (sha256 !== job.sha256) throw new JobFailure("invalid", `this node holds ${artifact} with sha256 ${sha256}, and the job asks for ${job.sha256}`);
-          return;
-        }
-        const copy = await deps.fetchPeer(job.from, artifact, job.sha256, signal);
-        if ("refused" in copy) throw new JobFailure("invalid", `${job.from} refuses the copy: ${copy.refused}`);
-        if (copy.manifest.id !== artifact || copy.manifest.sha256 !== job.sha256) {
-          copy.stream.destroy();
-          throw new JobFailure("invalid", `${job.from} offers ${copy.manifest.id} with sha256 ${copy.manifest.sha256}, and the job asks for ${artifact} with ${job.sha256}`);
-        }
-        await deps.backend.artifacts.import(copy.manifest, copy.stream, signal);
+        await deps.hold(artifact, async () => {
+          const held = await deps.backend.artifacts.manifest(artifact);
+          if (held !== null) {
+            // A template this node built names no sha256 until an export hashes it, so it is exported for that alone.
+            const sha256 = held.sha256 ?? await deps.backend.artifacts.export(artifact).then(({ manifest, stream }) => { stream.destroy(); return manifest.sha256; });
+            if (sha256 !== job.sha256) throw new JobFailure("invalid", `this node holds ${artifact} with sha256 ${sha256}, and the job asks for ${job.sha256}`);
+            return;
+          }
+          const copy = await deps.fetchPeer(job.from, artifact, job.sha256, signal);
+          if ("refused" in copy) throw new JobFailure("invalid", `${job.from} refuses the copy: ${copy.refused}`);
+          if (copy.manifest.id !== artifact || copy.manifest.sha256 !== job.sha256) {
+            copy.stream.destroy();
+            throw new JobFailure("invalid", `${job.from} offers ${copy.manifest.id} with sha256 ${copy.manifest.sha256}, and the job asks for ${artifact} with ${job.sha256}`);
+          }
+          await deps.backend.artifacts.import(copy.manifest, copy.stream, signal);
+        });
         return;
       }
       case "drop-artifact":
@@ -293,7 +294,7 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
     case "close-session":
       return { kind: "close-session", outcome: await closeSession(guest, command.terminal, command.session) };
     case "drop-failed-session":
-      return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id) };
+      return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id, deps.sessionLocks(pylonId)) };
     case "send-worker": {
       const { session, text, model, requestId, load } = command;
       return { kind: "send-worker", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }), ...(load === undefined ? {} : { load }) }) };

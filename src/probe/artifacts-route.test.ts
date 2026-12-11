@@ -45,13 +45,19 @@ async function storeBackend(t: TestContext, prefix: string) {
   const store = artifactDirectory(await tempDir(prefix, t), fileCodec("disk"));
   const fail = (): never => { throw new Error("no pylon here"); };
   const held = new Map<PortableArtifactId, ReturnType<typeof gate>>();
+  const importing = new Map<PortableArtifactId, ReturnType<typeof gate>>();
   const backend: VmBackend = {
     ensureRunning: fail, ensurePaused: fail, sessionWake: noSessionWake, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
     list: async () => [], state: async () => "absent", updateSecret: async () => [],
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
     artifacts: {
       list: () => store.list(), has: async (id) => (await store.manifest(id)) !== null, manifest: (id) => store.manifest(id),
-      export: (id) => store.export(id), import: (manifest, stream, signal) => store.import(manifest, stream, signal),
+      export: (id) => store.export(id),
+      async import(manifest, stream, signal) {
+        const result = await store.import(manifest, stream, signal);
+        await importing.get(manifest.id)?.pass();
+        return result;
+      },
       bytes: async (id) => existsSync(store.path(id)) ? 1 : null,
       async drop(id) {
         await held.get(id)?.pass();
@@ -64,7 +70,13 @@ async function storeBackend(t: TestContext, prefix: string) {
     held.set(id, waiting);
     return waiting;
   }
-  return { store, backend, holdDrop };
+  /** Holds the import of `id` open once the bundle is kept, before the put that imports it answers. */
+  function holdImport(id: PortableArtifactId) {
+    const waiting = gate(t);
+    importing.set(id, waiting);
+    return waiting;
+  }
+  return { store, backend, holdDrop, holdImport };
 }
 
 async function publishBundle(store: ArtifactDirectory, id: BundleId): Promise<BundleManifest> {
@@ -260,4 +272,20 @@ test("a request deletes every template before any image, whatever order it names
   const request = artifactCleanup(artifacts, () => undefined).arrived();
   assert.deepEqual(await request.drop([image, template]), { [image]: { state: "deleted", bytes: 10 }, [template]: { state: "deleted", bytes: 10 } });
   request.end();
+});
+
+test("a drop request that arrives while a put of the bundle is still importing skips it, though the put answers before the request reads its list", async (t) => {
+  const { connect, local, put, holds, holdWhois } = await setup(t);
+  const importing = local.holdImport(second);
+  const putting = put(second);
+  await importing.running;
+  const whois = holdWhois();
+  const dropping = connect().dropArtifacts([second]);
+  await whois.running;
+  importing.release();
+  await putting;
+  whois.release();
+  const skipped = (await dropping).outcomes[second];
+  assert.ok(skipped?.state === "skipped" && putAgain.test(skipped.reason), JSON.stringify(skipped));
+  assert.equal(await holds(second), true, "the bundle the put answered for is still on the node");
 });

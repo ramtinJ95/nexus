@@ -472,20 +472,21 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
         return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
       }
       // The store imports one write of an ID at a time, so a put beside a fetch of the same bundle waits for it.
-      await cleanup.hold(bundle);
-      const held = await backend.artifacts.manifest(bundle);
-      if (held !== null) {
-        req.resume();
-        return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
-      }
-      try {
-        await backend.artifacts.import(manifest, req, shutdown.signal, { onDuplicate: "drain" });
-      } catch (err) {
-        return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
-      }
-      log(`artifact ${bundle}: put by the control plane`);
-      void publishSnapshot();
-      return void res.writeHead(204).end();
+      return cleanup.hold(bundle, async () => {
+        const held = await backend.artifacts.manifest(bundle);
+        if (held !== null) {
+          req.resume();
+          return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
+        }
+        try {
+          await backend.artifacts.import(manifest, req, shutdown.signal, { onDuplicate: "drain" });
+        } catch (err) {
+          return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
+        }
+        log(`artifact ${bundle}: put by the control plane`);
+        void publishSnapshot();
+        return void res.writeHead(204).end();
+      });
     },
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");

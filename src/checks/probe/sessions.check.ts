@@ -343,7 +343,7 @@ for (const [harness, title] of [["claude-code", unprompted.claude], ["pi", unpro
   for (const r of (await recordSessions(guest)) ?? []) {
     if (r.title !== title) continue;
     if (r.terminal === null) {
-      assert.ok(await dropFailedSession(guest, r.id), `FRESH: the failed record of ${title} is dropped`);
+      assert.ok(await dropFailedSession(guest, r.id, unlocked), `FRESH: the failed record of ${title} is dropped`);
       continue;
     }
     await closeSession(guest, r.terminal);

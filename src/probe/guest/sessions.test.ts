@@ -16,6 +16,8 @@ import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../test-support/fake-guest.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
+import { createWorkerSessionLocks } from "./session-wake.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import { coreCall } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, claudeProjects, piSessions, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 
@@ -691,6 +693,28 @@ test("a wake resumes an agent in a new terminal, typing nothing, when the termin
   }
 });
 
+test("a wake whose send Core refused as unsettled reads the shell again, and types nothing into a program a person started there meanwhile", async () => {
+  let refused = false;
+  const core = fakeCore({
+    answer: (method, params, fake) => {
+      if (method !== "terminal.send" || refused) return undefined;
+      refused = true;
+      const t = fake.terminals[0]!;
+      t.foreground = { argv: ["vim", "notes"], cwd: t.cwd, name: "vim" };
+      return stillStarting(params.terminal as string);
+    },
+  });
+  const guest = pylon(core);
+  await openSession(guest, { harness: "claude-code", title: "review", cwd: "/home/user/app", resume: "aaaa" });
+  await recordSessions(guest);
+  core.restart();
+  const shell = core.terminals[0]!;
+  const [o] = await relaunchSessions(guest, unlocked);
+  assert.deepEqual([o!.result, o!.terminal], ["relaunched", "t2"]);
+  assert.match(o!.result === "relaunched" ? o!.notInPlace ?? "" : "", /^t1's shell is running \["vim","notes"\]$/);
+  assert.deepEqual(shell.sent, [], "nothing was typed into vim");
+});
+
 test("a wake resumes a hand-run agent in place in its kept terminal, which has no harness label, and labels nothing", async () => {
   const core = fakeCore();
   const guest = pylon(core);
@@ -884,7 +908,7 @@ test("a second record of one Claude session is dropped, and its terminal closed"
   assert.equal(runs(none).length, 1);
 });
 
-test("pi records of one session each come back in a terminal of their own, and only Claude Code sessions are held while the relaunch runs", async () => {
+test("pi records of one session each come back in a terminal of their own, and only the sessions file and Claude Code sessions are held while the relaunch runs", async () => {
   const records: SessionRecord[] = [
     { terminal: "t91", harness: "pi", title: "plan", cwd: "/home/user", harnessSessionId: "/s.jsonl" },
     { terminal: "t92", harness: "pi", title: "plan again", cwd: "/home/user", harnessSessionId: "/s.jsonl" },
@@ -896,7 +920,7 @@ test("pi records of one session each come back in a terminal of their own, and o
     held.push(sessions);
     return work();
   });
-  assert.deepEqual(held, [["bd2c2d6b"]]);
+  assert.deepEqual(held, [[sessionsFile], ["bd2c2d6b"]]);
   const opened = outcomes.map((o) => o.terminal);
   assert.deepEqual(placed(outcomes), records.map((r, i) => [r.title, "relaunched", opened[i]]));
   assert.deepEqual(opened.sort(), ["t1", "t2", "t3", "t4"], "each in a new terminal of its own");
@@ -992,7 +1016,7 @@ test("a stalled relaunch keeps its terminal as the failed session's, until a rel
   assert.deepEqual([outcome!.result, outcome!.terminal], ["failed", "t1"]);
   assert.match(outcome!.result === "failed" ? outcome!.message : "", /Claude Code launch stalled/);
   stalling = false;
-  assert.equal(await dropFailedSession(guest, "t1"), false, "one in a terminal is dropped by closing the terminal, not by its ID");
+  assert.equal(await dropFailedSession(guest, "t1", unlocked), false, "one in a terminal is dropped by closing the terminal, not by its ID");
   assert.deepEqual(await recordSessions(guest), [{ ...records[0], terminal: "t1", id: "t1" }]);
   assert.deepEqual((await sessionFacts(guest)).map((f) => [f.id, f.state, f.terminal, f.harness, f.harnessSessionId, f.status]), [["t1", "failed", "t1", "claude-code", "aaaa", "idle"]], "its terminal is the failed session, with its status");
   assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["review", "present", "t1"]]);
@@ -1016,13 +1040,28 @@ test("dropping a failed session in no terminal removes it from the sessions file
   const records: SessionRecord[] = [{ terminal: "t91", harness: "pi", title: "plan", cwd: "/home/user", harnessSessionId: "/s.jsonl" }];
   const guest = pylon(fakeCore({ start: (t) => exits(t, 1, "") }), { file: records });
   assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["plan", "failed", null]]);
-  assert.equal(await dropFailedSession(guest, "t1"), false, "another address does not name it");
-  assert.equal(await dropFailedSession(guest, "t91"), true);
+  assert.equal(await dropFailedSession(guest, "t1", unlocked), false, "another address does not name it");
+  assert.equal(await dropFailedSession(guest, "t91", unlocked), true);
   assert.deepEqual(lastFile(guest).failed, []);
   assert.deepEqual(await sessionFacts(guest), []);
   assert.deepEqual(await relaunchSessions(guest, unlocked), []);
-  assert.equal(await dropFailedSession(guest, "t91"), false, "dropping it again finds nothing");
-  assert.equal(await dropFailedSession(pylon(fakeCore()), "t91"), false, "nor does a pylon that never paused");
+  assert.equal(await dropFailedSession(guest, "t91", unlocked), false, "dropping it again finds nothing");
+  assert.equal(await dropFailedSession(pylon(fakeCore()), "t91", unlocked), false, "nor does a pylon that never paused");
+});
+
+test("drops side by side, and a drop beside a relaunch, each keep what the other wrote", async () => {
+  const records: SessionRecord[] = ["t91", "t92"].map((terminal) => ({ terminal, harness: "pi", title: terminal, cwd: "/home/user", harnessSessionId: `/${terminal}.jsonl` }));
+  const guest = pylon(fakeCore({ start: (t) => exits(t, 1, "") }), { file: records });
+  const lock = createWorkerSessionLocks()("pylon-a" as PylonId);
+  assert.deepEqual(placed(await relaunchSessions(guest, lock)), [["t91", "failed", null], ["t92", "failed", null]]);
+  assert.deepEqual(await Promise.all([dropFailedSession(guest, "t92", lock), dropFailedSession(guest, "t91", lock)]), [true, true]);
+  assert.deepEqual(lastFile(guest).failed, [], "neither drop's write undid the other's");
+
+  const again = pylon(fakeCore({ start: (t) => exits(t, 1, "") }), { file: records });
+  await relaunchSessions(again, lock);
+  const [, dropped] = await Promise.all([relaunchSessions(again, lock), dropFailedSession(again, "t91", lock)]);
+  assert.equal(dropped, true);
+  assert.deepEqual(lastFile(again).failed.map((f) => f.record.terminal), ["t92"], "the relaunch's write did not bring the dropped session back");
 });
 
 test("Claude user state merges onboarding, trust, bypass acceptance and the autocompact notice's answer without losing login or hooks", async (t) => {
