@@ -18,7 +18,8 @@ import type { PylonRecord } from "./tick.ts";
 import { trackActivity } from "./harness/activity.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, DocumentObserver, LiveState, TaskId } from "@earendil-works/pi-durable";
-import type { JobId, LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
+import type { JobId, LiveHash, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
+import { Refusal } from "./refusal.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { TemplateRecord } from "./templates.ts";
 import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
@@ -651,6 +652,30 @@ test("seen with no time given is the registry clock's now", (t) => {
   assert.equal(registry.threads.thread(threadId)!.seenAt, 5000);
 });
 
+test("a seen mark through a reply the registry does not have marks the owner and anyone else alike, at its newest reply", (t) => {
+  for (const lastReply of [null, 50]) {
+    const registry = seeded(t, tempDb());
+    if (lastReply !== null) registry.threads.recordReply(threadId, lastReply);
+    const owner = registry.threads.thread(threadId)!.owner;
+    registry.threads.markSeenBy(threadId, owner, false, 1000, 100);
+    registry.threads.markSeenBy(threadId, "bob@example.com" as Person, false, 1000, 100);
+    const seen = registry.threads.thread(threadId)!.seenAt;
+    assert.equal(seen, registry.threads.seenMarks("bob@example.com" as Person).get(threadId));
+    assert.equal(seen, lastReply ?? 0);
+  }
+});
+
+test("a deleted thread stays deleted: no status change opens or archives it again", (t) => {
+  const registry = seeded(t, tempDb());
+  registry.threads.setThreadStatus(threadId, "deleted");
+  for (const status of ["active", "idle", "archived"] as const) {
+    assert.throws(() => registry.threads.setThreadStatus(threadId, status), (err) => err instanceof Refusal && err.kind === "conflict");
+    assert.equal(registry.threads.threadStatus(threadId), "deleted");
+  }
+  registry.threads.setThreadStatus(threadId, "deleted");
+  assert.equal(registry.threads.threadStatus(threadId), "deleted");
+});
+
 test("adding PR watches preserves the shared seen and reply markers from schema 8", (t) => {
   const path = tempDb();
   const first = seed(openRegistry(path));
@@ -1018,6 +1043,25 @@ test("distinct reports at the same stamp all apply, with or without IDs", () => 
       assert.deepEqual(registry.threads.events("0", { kinds: ["session.waiting"] }).slice(count).map((e) => e.payload.message), ["Approve file 0", "Approve file 1"]);
     }
   } finally { registry.close(); }
+});
+
+test("a turn that starts at a dialog's stamp runs, while one at its turn's end stays ended", (t) => {
+  let now = 10_000_000;
+  const registry = seeded(t, tempDb(), () => now);
+  let sequence = 0;
+  const report = (kind: import("../protocol/observations.ts").PylonEvent["kind"], at: number) => registry.threads.reportSession(node, {
+    sequence: ++sequence, time: now, pylon: pylonId, event: { kind, session: "c1", at },
+  });
+  report("session.turn-started", now);
+  now++;
+  report("session.waiting", now);
+  report("session.turn-started", now);
+  assert.equal(registry.threads.thread(threadId)!.sessionWaiting, undefined);
+  assert.equal(registry.threads.thread(threadId)!.sessionTurnRunning, true, "the person answered the dialog and the turn runs on");
+  now++;
+  report("session.turn-ended", now);
+  report("session.turn-started", now);
+  assert.equal(registry.threads.thread(threadId)!.sessionTurnRunning, undefined, "a start at the end's stamp may be the ended turn's own");
 });
 
 test("a newer heartbeat resumes waiting with a fresh lease, while older or equal stamps do not", async (t) => {
