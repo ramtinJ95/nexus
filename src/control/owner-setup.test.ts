@@ -1,5 +1,5 @@
 /**
- * docs/multiplayer-plan.md's mp-19 on the boot path: the config files a person synced reach their own pylons only,
+ * the multiplayer plan's mp-19 on the boot path: the config files a person synced reach their own pylons only,
  * fixed when each starts, and never a template, which every person's pylons share.
  */
 import { test } from "node:test";

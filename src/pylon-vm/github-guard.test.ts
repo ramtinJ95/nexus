@@ -10,7 +10,7 @@ import { bootSchema, type BootSpec } from "./contracts.ts";
 import { networkOptions } from "./network.ts";
 
 /**
- * The 84 probes of interrogate/guard-github/probes.mjs, each as the requests it sends, with the decision the guard must
+ * The 84 probes of interrogate/guard-github/probes.mjs at f68a8d34, each as the requests it sends, with the decision the guard must
  * make for each. The requests gh sends are written from gh's own GraphQL operations; the pushes are bytes git 2.39.5
  * sent (github-guard.pushes.json). `refuse` names a part of the reason the guard must give.
  */

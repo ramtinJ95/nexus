@@ -43,7 +43,7 @@ export const transcriptIn = (projects: string, session: string): string => `${pr
 /**
  * A program `node -e` runs on a Codex session's file as it lands, with the file's path, which points the two fields
  * that name its model provider at the pylon's and changes no other byte. Codex refuses to resume a session under a
- * provider other than the one it recorded, and a person's machine records `openai` (interrogate/handoff/codex.md). A
+ * provider other than the one it recorded, and a person's machine records `openai` (interrogate/handoff/codex.md at f68a8d34). A
  * file whose header is not one it knows, or that `codex exec` made, which codex-acp does not list, is refused: it prints
  * why and exits refusedSeed, since the file stays what it is on a rerun.
  */

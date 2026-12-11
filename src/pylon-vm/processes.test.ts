@@ -260,3 +260,64 @@ test("worker.py fails with exitCode 127 and does not run the command when the re
 	assert.match(readFileSync(join(dir, "output"), "utf8"), /Unknown user: no-such-nexus-user-999/);
 	assert.equal(existsSync(marker), false, "command must not execute when requested user cannot be resolved");
 });
+
+const fileRpcLatencyMs = 10;
+
+async function pruneWhileReading() {
+	const files = new Map<string, string>();
+	const writes: string[] = [];
+	let probing: () => void = () => {};
+	const probed = new Promise<void>((started) => { probing = started; });
+	let release: () => void = () => {};
+	const released = new Promise<void>((go) => { release = go; });
+	let pruneRead: () => void = () => {};
+	const pruneReadAll = new Promise<void>((read) => { pruneRead = read; });
+	const { vm } = fakeVm();
+	let oldest = "";
+	let held = false;
+	let readsSinceHeld = 0;
+	vm.exec = (async () => ({ exitCode: 0, stdout: "", stderr: "" })) as unknown as VM["exec"];
+	vm.fs.readFile = (async (path: string) => {
+		if (path.endsWith("/pid")) return Buffer.from("42");
+		if (path.endsWith("/done")) {
+			if (oldest !== "" && path.includes(oldest) && !held) { held = true; probing(); await released; }
+			else if (held && ++readsSinceHeld === 129) pruneRead();
+			return Buffer.from(exited(0));
+		}
+		const content = files.get(path);
+		if (content === undefined) throw fileNotFound(path);
+		return Buffer.from(content);
+	}) as unknown as VM["fs"]["readFile"];
+	vm.fs.writeFile = (async (path: string) => { writes.push(path); }) as unknown as VM["fs"]["writeFile"];
+	vm.fs.deleteFile = (async (path: string) => {
+		for (const file of files.keys()) if (file.startsWith(`${path}/`)) files.delete(file);
+		await delay(fileRpcLatencyMs);
+	}) as unknown as VM["fs"]["deleteFile"];
+	const processes = new GuestProcesses(vm, new AbortController().signal);
+	const pids = [];
+	for (let i = 0; i < 128; i++) pids.push(await processes.launch("true", "/"));
+	oldest = pids[0]!;
+	files.set(`/var/lib/pi-sandbox/commands/${oldest}/output`, "the oldest command's output");
+	const status = processes.status(oldest, 0);
+	status.catch(() => {});
+	await probed;
+	const launching = processes.launch("true", "/");
+	await pruneReadAll;
+	await new Promise(setImmediate);
+	return { processes, oldest, status, writes, prune: async () => { release(); await launching; } };
+}
+const expiredHandle = (error: unknown) => error instanceof Error && /expired/.test(error.message);
+
+test("a status of a command that a launch prunes while the status reads fails as expired, never as finished without its output", async () => {
+	const { status, prune } = await pruneWhileReading();
+	await prune();
+	await assert.rejects(status, expiredHandle);
+});
+
+test("a kill of a command that a launch prunes fails as expired, and writes nothing into its removed directory", async () => {
+	const { processes, oldest, writes, prune } = await pruneWhileReading();
+	const kill = processes.kill(oldest);
+	await prune();
+	await assert.rejects(kill, expiredHandle);
+	assert.deepEqual(writes.filter((path) => path.endsWith("/kill")), []);
+});

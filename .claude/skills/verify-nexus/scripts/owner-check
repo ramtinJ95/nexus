@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-03: on the stack started with people, alice an admin and bob an engineer,
+# The live box of the multiplayer plan's mp-03: on the stack started with people, alice an admin and bob an engineer,
 # bob's `nexus send`, `nexus attach` and `nexus archive` on alice's thread are each refused with a 403 that names alice,
 # alice's own send passes access to her pylon, her thread stays active, and alice archives bob's thread. Each thread is a
 # Claude worker, as a shared install's must be since mp-16, and this stack's image has no Claude Code, so no message

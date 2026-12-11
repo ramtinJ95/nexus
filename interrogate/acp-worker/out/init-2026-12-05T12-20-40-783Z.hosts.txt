@@ -1,3 +1,0 @@
-hosts looked up:
-  allowed play.googleapis.com
-agy log lines with 403 or "blocked by policy": 0

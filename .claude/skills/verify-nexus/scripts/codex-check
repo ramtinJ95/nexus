@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-13, Codex in a pylon, in two parts.
+# The live box of the multiplayer plan's mp-13, Codex in a pylon, in two parts.
 #
 #   codex-check stack
 #     Needs no ChatGPT account, so a builder runs it. On the two-person stack, whose control plane stands in for

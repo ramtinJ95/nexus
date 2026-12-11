@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-02: on the stack started with people, alice an admin and bob an engineer,
+# The live box of the multiplayer plan's mp-02: on the stack started with people, alice an admin and bob an engineer,
 # alice starts a thread, bob's `nexus show` names alice as its owner, and the node's identity is refused on a person route.
 # Exits 0 only if every step did what it should.
 set -euo pipefail
