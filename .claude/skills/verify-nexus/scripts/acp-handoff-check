@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the Docker stack shows of `nexus handoff` for an ACP worker that only the stack's control.json defines
-# (docs/explorations/handoff-any-harness.md, L5's live box and the definition of done's custom-harness line). The
+# (the plan for handoff in any harness, L5's live box and the definition of done's custom-harness line). The
 # harness `verify-notes` runs the fake ACP agent and names its session file as its conversation. A session of it on
 # this machine, under a home of the check's own, started in a folder that is not the checkout and whose first prompt
 # holds a made-up word, is handed off with `--harness` and `--session` from a git worktree. The thread's worker then

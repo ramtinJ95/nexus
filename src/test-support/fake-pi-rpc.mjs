@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A stand-in for `pi --mode rpc` that a test installs as `pi` on PATH, with the records Pi 1.5.0 sends
- * (interrogate/handoff/pi.md). A prompt's text scripts its turn:
+ * (interrogate/handoff/pi.md at f68a8d34). A prompt's text scripts its turn:
  *
  * - `run: <command>` runs the command with `sh -c` as a `bash` tool call, then replies with what it printed.
  * - `fail: <text>` ends the model call with `stopReason: "error"` and the text as its `errorMessage`.

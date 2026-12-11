@@ -6,7 +6,7 @@
  * its value, so the guard never sees a secret.
  *
  * What it cannot read it refuses: an undecodable path or body, a body with a duplicate key, a GraphQL document that
- * does not parse, a receive-pack command list it cannot walk. The prototype in interrogate/guard-github/ showed why a
+ * does not parse, a receive-pack command list it cannot walk. The prototype in interrogate/guard-github/ at f68a8d34 showed why a
  * list of forbidden operations is not enough: GitHub has more ways to land a change than such a list holds.
  */
 import { brotliDecompressSync, createBrotliDecompress, createGunzip, createInflate, gunzipSync, inflateSync } from "node:zlib";

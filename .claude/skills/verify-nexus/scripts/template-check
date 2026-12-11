@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-18: on the stack started with people, alice starts a thread of ladle,
+# The live box of the multiplayer plan's mp-18: on the stack started with people, alice starts a thread of ladle,
 # whose repository is the stack's templateRepo, on alice/wip, which changes only the script .nexus/setup runs so that
 # it leaves alice-wrote-this in the checkout. Her start asks for the template of that setup. Once it is ready, bob
 # starts a thread on main, which boots from it. Pass when bob's checkout holds no alice-wrote-this.
