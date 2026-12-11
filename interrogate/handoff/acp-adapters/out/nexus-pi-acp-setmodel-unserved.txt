@@ -1,5 +1,0 @@
-    809ms turn answered {"answer":{"error":{"code":-32603,"message":"OpenAI API error (400): {\"type\":\"invalid_request_error\",\"code\":\"model_not_found\",\"message\":\"The 'gpt-4.1-mini' model is not supported when using Codex with a ChatGPT account.\",\"subreason\":\"model_not_in_accessible_catalog\"}"}},"firstChunkMs":null,"reply":"","tools":[]}
-setmodel: processes left behind: []
-P2     264ms update user_message_chunk {"content":{"type":"text","text":"Reply with the single word ok."}}
-setmodel P2: processes left behind: []
-exit 0

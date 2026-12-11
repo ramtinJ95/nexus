@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-26: on the stack started with people, holds and the GitHub stand-in,
+# The live box of the multiplayer plan's mp-26: on the stack started with people, holds and the GitHub stand-in,
 # sized so two pylons fit, alice runs a builder whose pushed branch links the stand-in's open pull request, and bob runs
 # one thread. Alice asks for a review. Its reviewer is made and held, and `nexus show` of the reviewer says it waits for
 # memory, naming the pylons that hold the room. Once bob archives his thread, the reviewer boots with no step by hand,

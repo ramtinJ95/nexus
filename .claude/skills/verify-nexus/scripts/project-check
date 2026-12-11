@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-05: on the stack started with people, alice an admin and bob an engineer,
+# The live box of the multiplayer plan's mp-05: on the stack started with people, alice an admin and bob an engineer,
 # bob's `nexus project edit` of spoon is refused with a 403 that says only an admin may edit a project, his
 # `nexus project show` reads spoon as it was before, and alice's own edit of spoon succeeds.
 # Exits 0 only if every step did what it should.

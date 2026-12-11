@@ -678,7 +678,7 @@ A one-person install can hold one Sign in with Google for Antigravity, as it hol
 The client's ID and secret ship in `agy`'s public binary and are not in this repository. Read both from your own `agy`:
 
 - The client ID is the `client_id` of the link that `agy acp --login` prints.
-- The client secret is the one `agy` sends with its refresh. The command that reads it from the binary is in [the W0 spike's notes](../interrogate/acp-worker/README.md#3-sign-in-and-refresh-without-agy).
+- The client secret is the one `agy` sends with its refresh. The command that reads it from the binary is in [the W0 spike's notes](https://github.com/ramtinJ95/nexus/blob/f68a8d34d31d15d6a02a417527ef031bdd29d199/interrogate/acp-worker/README.md#3-sign-in-and-refresh-without-agy).
 
 A new `agy` release may change both. A wrong pair shows as Google's `invalid_client` when `nexus login antigravity` exchanges its code.
 
