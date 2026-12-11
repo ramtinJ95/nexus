@@ -37,7 +37,8 @@ export type SingleFlight = ReturnType<typeof singleFlight>;
 /**
  * Runs `run` one at a time, over everything (null) or over the keys asked for since the run before began. A poll
  * joins a run over everything in flight, and otherwise asks for one. A wake asks for its key in the next run, which
- * every wake before that run starts shares.
+ * every wake before that run starts shares. A failed run ends the flight and fails every call that waited on it, so
+ * what those calls asked for is dropped, not carried into the next flight.
  */
 export function scopedFlight<K>(run: (only: ReadonlySet<K> | null) => Promise<void>, stopped: () => boolean = () => false) {
   let all = false;
@@ -50,13 +51,20 @@ export function scopedFlight<K>(run: (only: ReadonlySet<K> | null) => Promise<vo
     whole = only === null;
     try { await run(only); } finally { whole = false; }
   }, stopped);
+  const dropFailed = () => {
+    if (flight.busy()) return;
+    all = false;
+    keys = new Set();
+  };
   return {
     poll(): Promise<void> {
       if (whole) return flight.join();
+      dropFailed();
       all = true;
       return flight.rerun();
     },
     wake(key: K): Promise<void> {
+      dropFailed();
       keys.add(key);
       return flight.rerun();
     },
