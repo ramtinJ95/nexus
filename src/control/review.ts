@@ -181,7 +181,7 @@ export function reviewLoop(deps: ReviewDeps) {
   });
   const starts = reviewStarts({
     registry, github, readBrief: deps.brief, startThread: deps.startThread, harnessModel: deps.harnessModel, lands,
-    policy, ofReleaseRepo, refuseLanding, heldBehind, secondRule, secondFor, toPerson, poll, retried, log, now,
+    policy, ofReleaseRepo, refuseLanding, heldBehind, secondRule, secondFor, toPerson, dropHolds: (builder) => holds.ask(builder, null), poll, retried, log, now,
   });
 
   /** Past every check, a review records what holds its head, then stops at approval, or lands when asked to. */
