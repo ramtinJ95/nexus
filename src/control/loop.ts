@@ -244,6 +244,8 @@ export function startLoop(options: LoopOptions): Loop {
         }
       }
       const pylon = { ...stored, desired: desiredPhase(thread, registry.now()) };
+      // What the tick's next save starts from, so no save undoes a move, retry or cleared attempts made while it waited.
+      let read: Pick<StoredPylon, "node" | "attempts" | "failed" | "retrying"> = stored;
       let heldFor: HeldFor | null = null;
       const ctx: TickContext = {
         probe: link.probe,
@@ -251,12 +253,13 @@ export function startLoop(options: LoopOptions): Loop {
         holders: holders(node),
         artifactSha256,
         save: (p) => {
+          registry.threads.savePylon(p, read);
+          read = { ...p };
           // Only an archive's settle deletes the pylon of a thread that is not deleted, once its disk may go. Recorded before
           // its delete goes out, so the delete ends on the node's report of the disk, whatever the probe forgets of the job.
           if (p.submitted?.job.kind === "delete" && p.desired === "deleted" && present && registry.threads.threadStatus(thread.id) !== "deleted") {
             registry.threads.requestDiskDelete(pylonId, thread.id);
           }
-          registry.threads.savePylon(p);
           moves++;
         },
         // A thread retention purged during the tick keeps the phase the tick began with.

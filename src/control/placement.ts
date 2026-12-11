@@ -108,7 +108,7 @@ function nodeMemoryAdmission(registry: WeighingRegistry, node: NodeRecord): Memo
   if (o === null) return null;
   const placed = registry.threads.pylonsWithThreadsOn(node.name);
   const { pending } = roomLeft(registry, node.name, o, o.capacity, { cpus: 0, memoryGiB: 0, diskGiB: 0 }, placed);
-  const reclaimable = heldRoom(registry, node.name, registry.now());
+  const reclaimable = heldRoom(registry, node.name, o, registry.now());
   const free = freeMemory(registry, node.name, o, o.capacity, registry.now(), placed.map(({ pylon }) => pylon));
   return memoryBudget(o.capacity, free, pending.memoryGiB, reclaimable);
 }
@@ -141,7 +141,7 @@ export function memoryShort(registry: WeighingRegistry, name: NodeName, need: Ne
   // Apart from the image, secrets and disk weigh asks for first, which a named start may still lack.
   const placed = registry.threads.pylonsWithThreadsOn(name);
   const { left, pending } = roomLeft(registry, name, o, o.capacity, need.resources, placed);
-  const held = heldRoom(registry, name, registry.now());
+  const held = heldRoom(registry, name, o, registry.now());
   pending.memoryGiB -= held;
   left.memoryGiB += held;
   const tight = memoryTight(registry, name, o, o.capacity, need, left, pending, placed.map(({ pylon }) => pylon));
@@ -177,7 +177,7 @@ function weigh(registry: WeighingRegistry, node: NodeRecord, need: Need): Weighe
   if (disks !== undefined && need.resources.diskGiB + keptFreeGiB(disks.totalGiB) > disks.totalGiB) return refused(`has ${gib(disks.totalGiB)} GiB on the filesystem of its pylons' disks, too little for a ${need.resources.diskGiB} GiB pylon disk and the ${gib(keptFreeGiB(disks.totalGiB))} GiB it keeps free`);
   const placed = registry.threads.pylonsWithThreadsOn(node.name);
   const { left, pending } = roomLeft(registry, node.name, o, c, need.resources, placed);
-  const held = heldRoom(registry, node.name, registry.now());
+  const held = heldRoom(registry, node.name, o, registry.now());
   pending.memoryGiB -= held;
   left.memoryGiB += held;
   // Disk frees only as pylons are deleted, not as they pause, so a node short of it is no wait for room, even short of memory too.
@@ -213,13 +213,20 @@ function memoryTight(registry: WeighingRegistry, node: NodeName, o: NodeObservat
 
 /**
  * The pylons on `node` that run only because a hold (`awaitedUntil`) keeps them up. Their room is other work's to take:
- * placement counts it as free, and `freeHeldRoom` pauses them once the node needs it.
+ * placement counts it as free, and `freeHeldRoom` pauses them once the node needs it. Only one whose room the node
+ * counts, up or about to boot (roomLeft's `pending`), has room to give: one stopped while it waits for its owner's cap
+ * holds none.
  */
-function heldOnly(registry: PlacementRegistry, node: NodeName, now: number) {
+function heldOnly(registry: PlacementRegistry, node: NodeName, o: NodeObservation, now: number) {
+  const seen = new Map(o.pylons.map((p) => [p.pylonId, p]));
+  const holdsRoom = (pylon: StoredPylon) => {
+    const p = seen.get(pylon.pylonId);
+    return (p !== undefined && isUp(p)) || (registry.placement.heldFor(pylon.pylonId) !== "cap" && uncounted(pylon, p).memoryGiB > 0);
+  };
   return registry.threads.pylonsWithHeldThreadsOn(node).filter(({ pylon, thread: { awaitedUntil, ...unheld } }) => pylon.failed === null && awaitedUntil !== undefined
-    && desiredPhase({ ...unheld, awaitedUntil }, now) === "running" && desiredPhase(unheld, now) === "paused");
+    && desiredPhase({ ...unheld, awaitedUntil }, now) === "running" && desiredPhase(unheld, now) === "paused" && holdsRoom(pylon));
 }
-const heldRoom = (registry: PlacementRegistry, node: NodeName, now: number) => heldOnly(registry, node, now).reduce((gib, { pylon }) => gib + pylon.boot.resources.memoryGiB, 0);
+const heldRoom = (registry: PlacementRegistry, node: NodeName, o: NodeObservation, now: number) => heldOnly(registry, node, o, now).reduce((gib, { pylon }) => gib + pylon.boot.resources.memoryGiB, 0);
 
 /**
  * Releases the holds on `node` while the rest of its work leaves it short of memory: committed past its size,
@@ -231,7 +238,7 @@ export function freeHeldRoom(registry: WeighingRegistry & { placement: Pick<Regi
   const o = record?.state === "online" ? record.observation : null;
   if (o == null) return [];
   const now = registry.now();
-  const held = heldOnly(registry, node, now).sort((a, b) => a.thread.awaitedUntil! - b.thread.awaitedUntil!);
+  const held = heldOnly(registry, node, o, now).sort((a, b) => a.thread.awaitedUntil! - b.thread.awaitedUntil!);
   if (held.length === 0) return [];
   // Every pass asks this while a hold is up, so it reads only the pylons that take or give back room: those the node
   // or its health read names, and those about to boot. The rest of what the node ever had is stopped and stays so.

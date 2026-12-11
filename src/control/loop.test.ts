@@ -597,6 +597,60 @@ test("an unarchive while a pass waits on the probe gets no delete, though the pa
   assert.equal(fake.pylons.get(thread.pylonId)?.phase, "running");
 });
 
+/**
+ * The pass's tick of the pylon, which waits on the probe for the job it sent before a restart, its envelope since
+ * expired, while `act` writes the pylon. `check` reads the pylon once that pass ends, and the next pass settles the
+ * expired job of a pylon still on the node. What the loop logs is returned.
+ */
+async function tickAround(t: import("node:test").TestContext, registry: Registry, thread: Thread, job: Job, act: () => void, check: () => void): Promise<string[]> {
+  const stale = envelope(job, node, Date.now() - 60_000);
+  registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, submitted: stale });
+  const fake = fakeNode({ autoFinish: false });
+  const asked = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const probe: ProbeClient = { ...fake.probe, async job(jobId) { asked.resolve(); await hold.promise; return fake.probe.job(jobId); } };
+  const lines: string[] = [];
+  const loop = run(t, registry, probe, { intervalMs: 600_000, log: (line) => lines.push(line) });
+  const pass = loop.wake(node);
+  await asked.promise;
+  act();
+  hold.resolve();
+  await pass;
+  check();
+  // A moved pylon is its new node's to settle.
+  if (registry.threads.pylon(thread.pylonId)!.node !== node) return lines;
+  await loop.wake(node);
+  assert.notEqual(registry.threads.pylon(thread.pylonId)!.submitted?.jobId, stale.jobId, "the next pass settles the job the refused save left recorded");
+  return lines;
+}
+
+test("attempts cleared while a tick waits on the probe stay cleared", async (t) => {
+  const registry = openRegistry(tempDb());
+  const thread = seed(registry);
+  registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, attempts: { count: 1, last: { at: Date.now() - 3_600_000, code: "backend", message: "boom", job: "spawn" } } });
+  const lines = await tickAround(t, registry, thread, { kind: "pause", pylonId: thread.pylonId, checkpoint: `ckpt-${thread.id}-1` as CheckpointId }, () => registry.threads.clearPylonAttempts(thread.pylonId),
+    () => assert.deepEqual(registry.threads.pylon(thread.pylonId)!.attempts, { count: 0, last: null }));
+  assert.match(lines.join("\n"), /changed while its tick waited on the probe/);
+});
+
+for (const [what, act, check] of [
+  ["a retry", (r: Registry, p: PylonId) => assert.ok(r.threads.retryPylon(p)), (r: Registry, p: PylonId) => assert.deepEqual([r.threads.pylon(p)!.failed, r.threads.pylon(p)!.retrying], [null, true])],
+  ["a move", (r: Registry, p: PylonId) => {
+    const pylon = r.threads.pylon(p)!;
+    r.nodes.upsertNode({ name: "other" as NodeName, tailnetHost: "other.tail.ts.net", tailnetNodeId: "nOTHER" as TailnetNodeId });
+    assert.ok(r.threads.movePylon(p, node, { node: "other" as NodeName, firstBoot: { kind: "fresh", preSetup: null }, live: pylon.live, liveHash: pylon.liveHash,
+      placement: { how: "named", node: "other" as NodeName }, setup: { how: "fresh", reason: "moved" } }));
+  }, (r: Registry, p: PylonId) => assert.deepEqual([r.threads.pylon(p)!.node, r.threads.pylon(p)!.failed], ["other", null])],
+] as const) {
+  test(`${what} of a failed pylon while its delete's tick waits on the probe is not undone by the tick`, async (t) => {
+    const registry = openRegistry(tempDb());
+    const thread = seed(registry);
+    registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, failed: "gave up", attempts: { count: 3, last: { at: Date.now() - 3_600_000, code: "backend", message: "boom", job: "delete" } } });
+    registry.threads.setThreadStatus(thread.id, "deleted");
+    await tickAround(t, registry, thread, { kind: "delete", pylonId: thread.pylonId }, () => act(registry, thread.pylonId), () => check(registry, thread.pylonId));
+  });
+}
+
 test("a thread unarchived while its pylon's delete runs boots fresh, its Claude entries kept for the new transcript", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
