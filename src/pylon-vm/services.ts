@@ -67,7 +67,7 @@ export class GuestServices {
 	/** The generation of the last relay map written, the last map, and the relay's last status. */
 	private generation = 0;
 	/** startRelay initializes relays.json to an empty map at generation 0, so an empty route table needs no rewrite. */
-	private relaysWritten = "[]";
+	private relaysWritten: string | undefined = "[]";
 	private relayStatus = noRelayStatus;
 	/** The ingress routes last set, and why each previewed port without one has none. */
 	private published: { prefix: string; port: number; stripPrefix: boolean }[] | undefined;
@@ -294,6 +294,8 @@ export class GuestServices {
 		await this.relayStep(async () => {
 			const json = JSON.stringify([...relays]);
 			if (json !== this.relaysWritten) {
+				// A failed write may or may not reach the relay, so the next change writes its map again, under a new generation.
+				this.relaysWritten = undefined;
 				await writeRelayMap(this.guest, ++this.generation, relays);
 				this.relaysWritten = json;
 			}
