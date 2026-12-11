@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-31 on the stack's Docker backend. alice syncs a setup with a skill and
+# The live box of the multiplayer plan's mp-31 on the stack's Docker backend. alice syncs a setup with a skill and
 # starts a thread, syncs a changed skill and starts a second, so the node holds two bundles. Both stay through a cleanup
 # pass while a pylon names each. She deletes the first thread, and the node's own list of artifacts, the probe's
 # GET /v1/cleanup, loses the first bundle within one cleanup pass of the delete and keeps the second. Nobody is asked

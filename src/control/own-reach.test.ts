@@ -1,5 +1,5 @@
 /**
- * docs/multiplayer-plan.md's mp-11 on the boot path: what a person adds for their own pylons reaches those pylons only,
+ * the multiplayer plan's mp-11 on the boot path: what a person adds for their own pylons reaches those pylons only,
  * fixed when each starts. A pylon's network is read as its VM backend reads its boot, through networkOptions.
  */
 import { test } from "node:test";

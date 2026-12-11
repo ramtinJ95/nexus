@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-20 on the stack's Docker backend. alice syncs a scratch home whose
+# The live box of the multiplayer plan's mp-20 on the stack's Docker backend. alice syncs a scratch home whose
 # Claude Code has one plugin the stack's image lacks, hello-bundle@alice-verify, which brings hooks, and one skill. alice
 # and bob each start a thread on spoon. Claude Code from the machine that runs this, NEXUS_VERIFY_CLAUDE or `claude` on
 # PATH resolved to its real file, is copied into both containers, and its `claude plugin list --json`, run as user, lists

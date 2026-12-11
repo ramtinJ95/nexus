@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The part of docs/multiplayer-plan.md's mp-14 live box this stack can run: on the stack started with people, alice an
+# The part of the multiplayer plan's mp-14 live box this stack can run: on the stack started with people, alice an
 # admin and bob an engineer, `nexus land` on each one's own thread, alice's `nexus review --land`, and alice's
 # `nexus project edit spoon --auto-review land` and `yolo` are each refused with a 403 whose code is landing-off, bob's
 # refusal names no `install.sh --admit`, and alice's switch to `review` is taken. The stack configures no GitHub token,

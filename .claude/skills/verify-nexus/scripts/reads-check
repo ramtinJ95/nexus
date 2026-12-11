@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-04: on the stack started with people, alice's thread publishes a
+# The live box of the multiplayer plan's mp-04: on the stack started with people, alice's thread publishes a
 # preview and sits idle until its pylon pauses. Then for 60 s bob makes the requests the dashboard's thread page makes,
 # with its diff open: the page, its visit, the changes, the diff and the files, every 5 s as the page polls, and he
 # loads the preview, as does a request with no tailnet login. Pass when alice's pylon is still paused, has no

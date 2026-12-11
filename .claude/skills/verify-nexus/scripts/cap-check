@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-22: on the stack started with people, alice, whose cap is the default of
+# The live box of the multiplayer plan's mp-22: on the stack started with people, alice, whose cap is the default of
 # two, starts three threads. Her third is held with the reason her `nexus show` gives, and boots once she archives one.
 # With `order`, the live box of mp-32: her cap is one, and she runs thread A, then starts B, then C, which her cap holds.
 # Once she archives A, B boots and C still waits. Thread IDs are random, so the planner's old order, by ID, passes one

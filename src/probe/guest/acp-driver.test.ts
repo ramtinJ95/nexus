@@ -411,7 +411,7 @@ test("the fake agent answers a running prompt end_turn when a second arrives and
 
 /**
  * An agent that sends a command's output and a cancelled command's end as codex-acp 2.13.0 does, in spike S0's
- * recorded messages (interrogate/handoff/acp-adapters/out/codex-acp-tool.jsonl:49 and codex-acp-cancel.jsonl:34): the
+ * recorded messages (interrogate/handoff/acp-adapters/out/codex-acp-tool.jsonl:49 and codex-acp-cancel.jsonl:34 at f68a8d34): the
  * output only in `_meta.terminal_output_delta`, over two updates, and after a cancel the command's `completed` update
  * between the next prompt's reply chunks.
  */

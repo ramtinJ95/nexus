@@ -1,7 +1,0 @@
-   2447ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
-   2555ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1103,"outputTokens":5,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1108}},"firstChunkMs":2166,"reply":"ok","tools":[]}
-setmodel: processes left behind: []
-P2     297ms update user_message_chunk {"content":{"type":"text","text":"Reply with the single word ok."}}
-P2     297ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
-setmodel P2: processes left behind: []
-exit 0
