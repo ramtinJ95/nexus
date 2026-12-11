@@ -117,6 +117,7 @@
     "src/control/harness/credentials.ts: reserved-path:secrets",
     "src/control/holds.ts: reserved-path:auth",
     "src/control/landing.ts: reserved-path:auth",
+    "src/control/login-flows.test.ts: reserved-path:auth",
     "src/control/login-flows.ts: reserved-path:auth",
     "src/control/login.ts: reserved-path:auth",
     "src/control/logins.test.ts: reserved-path:auth",

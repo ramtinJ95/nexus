@@ -111,7 +111,12 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
       throw new Refusal("unavailable", `the ChatGPT sign-in could not start: ${(err as Error).message}`);
     });
     if (approve === null) throw new Refusal("unavailable", "the ChatGPT sign-in ended before it gave a URL");
-    data.state = new URL(approve).searchParams.get("state") ?? "";
+    try {
+      data.state = new URL(approve).searchParams.get("state") ?? "";
+    } catch {
+      await end(data);
+      throw new Refusal("unavailable", "the ChatGPT sign-in could not start: it gave no URL to approve");
+    }
     return { url: approve, endsAt: new Date(entry.endsAt).toISOString() };
   }
 
