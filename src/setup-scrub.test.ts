@@ -94,6 +94,23 @@ test("a number under a secret's name is replaced or refused, and a name of an en
   assert.equal(unreadable.kind, "refused", "after a header it cannot read, nothing is exempt");
 });
 
+test("an inline table is opened and closed only by braces outside strings and comments, and a CRLF file reads its headers", () => {
+  const toml = (content: string, secrets: readonly string[] = []) => scrubSetup([{ path: ".codex/config.toml", content }], new Set(secrets));
+  const braced = toml('[mcp_servers.demo]\nhttp_headers = { Authorization = "Bearer ${MCP_TOKEN}", X-Api-Key = "Bearer ${OTHER_TOKEN}" }\n');
+  assert.deepEqual(braced.kind === "scrubbed" ? braced.replaced : braced, [], "a } in a reference closes no table");
+  assert.equal(toml('note = "env_http_headers = {", api_key = "REAL_SECRET_VAL"\n').kind, "refused", "a { in a string opens no table");
+  assert.equal(toml("note = 'env_http_headers = {', api_key = \"REAL_SECRET_VAL\"\n").kind, "refused", "nor one in a literal string");
+  assert.equal(toml('# env_http_headers = { api_key = "REAL_SECRET_VAL" }\n').kind, "refused", "nor one in a comment, whose pairs are read too");
+  assert.equal(toml('[a.env_http_headers]\n# old = { api_key = "REAL_SECRET_VAL" }\n').kind, "refused", "a { in a comment leaves the table its pairs are in uncertain");
+  assert.equal(toml('[a.env_http_headers]\nx = """a"""", y = { api_key = "REAL_SECRET_VAL" }\n').kind, "refused", "a multi-line string ends with all its closing quotes");
+  assert.equal(toml('[a.env_http_headers]\nx = { y = """foo\nbar""", z = { api_key = "REAL_SECRET_VAL" } }\n').kind, "refused", "a line that starts inside a string is in no certain table");
+  assert.equal(toml('[a.env_http_headers]\nx = { y = """foo\nbar""", z = { api_key = "REAL_SECRET_VAL", note = """xyz""" } }\n').kind, "refused", "a multi-line string's closing quotes open no string");
+  const continued = toml('[a.http_headers]\nnote = """\n[not.a.header]\n"""\nAuthorization = "Bearer ${MCP_TOKEN}"\n');
+  assert.deepEqual(continued.kind === "scrubbed" ? continued.replaced : continued, [], "a line in a multi-line string is no header");
+  const crlf = toml('[mcp_servers.docs.env_http_headers]\r\n"X-Api-Key" = "MCP_TOKEN"\r\n[mcp_servers.docs.http_headers] # literal\r\nAuthorization = "Bearer ${MCP_TOKEN}"\r\n');
+  assert.deepEqual(crlf.kind === "scrubbed" ? crlf.replaced : crlf, [], "a header ends before its CR");
+});
+
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
   for (const [key, value] of [["MCP_TOKEN", "${MCP_TOKEN}"], ["MCP_TOKEN", "$MCP_TOKEN"], ["tokenFile", "~/.config/token"], ["authTokenUrl", "https://auth.example.com/token"], ["maxTokens", "4096"], ["author", "alice-and-bob-2026"], ["model", "claude-sonnet-5-5"]] as const) {
     assert.equal(isSecret(key, value), false, `${key}=${value}`);
@@ -144,13 +161,28 @@ test("a settings.json that is not a JSON object is refused before upload, and th
     { path: ".claude/rules/../../.ssh/id_ed25519", content: "x" },
     { path: ".codex/AGENTS.md", content: "x".repeat((1 << 20) + 1) },
     { path: ".claude/CLAUDE.md", content: github },
+    { path: ".claude/settings.json", content: `{"note": "\\u0067${github.slice(1)}"}` },
+    { path: ".claude/settings.json", content: `{"note": "\\u0067${github.slice(1)}", "note": "safe"}` },
+    { path: ".gemini/antigravity-cli/cache/onboarding.json", content: `{"\\u0067${github.slice(1)}": 1` },
   ]), [
     "~/.claude/settings.json holds hooks, which a pylon never takes: the scripts its hooks run are not synced, and a hook that fails can stop every tool call",
     ".claude/.credentials.json is not on the list nexus setup sync reads",
     ".claude/rules/../../.ssh/id_ed25519 is not on the list nexus setup sync reads",
     "~/.codex/AGENTS.md is 1048577 bytes, over the 1048576-byte limit of a file a pylon is given",
     "~/.claude/CLAUDE.md holds what looks like a token",
+    "~/.claude/settings.json holds what looks like a token",
+    "~/.claude/settings.json holds what looks like a token",
+    "~/.gemini/antigravity-cli/cache/onboarding.json holds what looks like a token",
   ]);
+});
+
+test("a JSON file's strings are read at upload in time proportional to its length, however many are left open", () => {
+  const cpu = process.cpuUsage();
+  const faults = uploadFaults([{ path: ".gemini/antigravity-cli/cache/onboarding.json", content: `"${'\\"'.repeat(128_000)}` }]);
+  const used = process.cpuUsage(cpu);
+  const cpuMs = (used.user + used.system) / 1000;
+  assert.ok(cpuMs < 2_000, `256 KiB of escaped quotes took ${cpuMs.toFixed(1)} ms of CPU time`);
+  assert.deepEqual(faults, []);
 });
 
 test("a JSON file of another harness's config folder is walked by key as Claude Code's settings are, with none of its keys left out", () => {
