@@ -24,8 +24,8 @@ import { tempDir } from "../test-support/kit.ts";
  * file `file` holds, none while undefined, and runs a service from its launch until its stop, unless `exits` holds,
  * as for a service whose cwd is missing. Every port listens while `listening` holds, every new port asked for is the
  * next from 41000, and every other command succeeds. Its relay applies each map as it is written, unless `relay.held`
- * holds, until `relay.apply()`, cannot listen on the relay ports `relay.unbindable` names, and counts each read of its
- * status in `relay.reads`. `guest.reads` counts the reads of the services file, whose stamp changes with its content,
+ * holds, until `relay.apply()`, fails the write of a map while `relay.refuses` holds, cannot listen on the relay
+ * ports `relay.unbindable` names, and counts each read of its status in `relay.reads`. `guest.reads` counts the reads of the services file, whose stamp changes with its content,
  * and `checks` each check of a service's process.
  */
 function fakeVm() {
@@ -35,6 +35,7 @@ function fakeVm() {
 	const events: string[] = [];
 	const relay = {
 		held: false,
+		refuses: false,
 		unbindable: new Map<number, string>(),
 		map: { generation: 0, relays: {} as Record<string, number> },
 		status: undefined as string | undefined,
@@ -73,7 +74,8 @@ function fakeVm() {
 			}
 			let exitCode = 0;
 			const relayMap = /relays\.json\.new' && mv /.test(command) ? /printf '%s' '([^']*)'/.exec(command) : null;
-			if (relayMap) {
+			if (relayMap && relay.refuses) exitCode = 1;
+			else if (relayMap) {
 				relay.map = JSON.parse(relayMap[1]!);
 				relayMaps.push(relay.map.relays);
 				events.push(`map ${JSON.stringify(relay.map.relays)}`);
@@ -134,6 +136,22 @@ test("every route points at a relay port of Nexus's own, which the relay map car
 	assert.deepEqual(fake.relayMaps.at(-1), { 700: 3002, 701: 3001 }, "the lowest free relay port, since its route waits for the relay to confirm it");
 	assert.deepEqual(fake.targets.at(-1), { "/port-3001/": 701, "/port-3002/": 700 });
 	await assert.rejects(services.attach(700), { message: /^Port 700 is Nexus's own/ }, "a relay port is never previewed itself");
+});
+
+test("a relay map whose write fails is written again by the next change, so a map back at the last one written confirms at once", async (t) => {
+	const dir = await tempDir("nexus-services-", t);
+	const fake = fakeVm();
+	const services = new GuestServices(vmGuest(fake.vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
+	t.after(() => services.close());
+	await services.attach(3000);
+	fake.relay.refuses = true;
+	await assert.rejects(services.attach(3001));
+	fake.relay.refuses = false;
+	const began = Date.now();
+	await services.detach(3001);
+	assert.ok(Date.now() - began < 1000, "the detach did not wait on the relay for a map it never got");
+	await services.attach(3002);
+	assert.deepEqual(fake.targets.at(-1), { "/port-3000/": 700, "/port-3002/": 701 }, "the relay confirms the next map, so its route is set");
 });
 
 test("a route is set only once the relay confirms its relay port carries to its port, and a dropped route goes before the relay hears its relay port is free", async (t) => {
