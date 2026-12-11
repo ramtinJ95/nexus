@@ -18,6 +18,7 @@ import type { Owed } from "./owed-review.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { landsOnItsOwn } from "./project.ts";
 import { reviewerRequest } from "./prompts.ts";
+import { isOpenStatus } from "./reconcile.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import {
@@ -195,7 +196,12 @@ export function reviewStarts({
     refuseIfRunning(builder.id);
     // And again for the person's start, since another start may have left a review waiting on them while this one read GitHub.
     if (!request.auto && request.replace !== true) refuseIfReplaces(builder.id, { repo, number });
+    // And the builder, which an archive or a delete may have closed meanwhile, as may its project's setting an automatic start.
+    const status = registry.threads.thread(builder.id)?.status;
+    if (!isOpenStatus(status)) throw new Refusal("conflict", `thread ${builder.id} is ${status ?? "gone"}`);
     if (request.auto) {
+      const latest = registry.projects.project(builder.project);
+      if (latest?.autoReview == null || latest.removed !== undefined) throw new Refusal("conflict", `project ${builder.project} no longer starts reviews on its own`);
       if (registry.reviews.prReviewed(repo, number)) throw new Refusal("conflict", `pull request #${number} got a review while this start read GitHub`);
       const current = registry.reviews.review(builder.id);
       if (current !== null && !settled(current)) throw new Refusal("conflict", `review ${current.id} of ${builder.id} is ${current.phase.kind}, so pull request #${number} waits for it`);
