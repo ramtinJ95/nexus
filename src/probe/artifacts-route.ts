@@ -20,6 +20,8 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
   // For each drop request in flight, what a put or a copy from a peer asked this node to hold since the request arrived.
   // The control plane may have given up on such a request, as to a timeout, and put a bundle of it again for a start.
   const heldSince = new Set<Set<PortableArtifactId>>();
+  // How many puts and copies from a peer hold each artifact now. A drop request that arrives meanwhile holds it from the start.
+  const holding = new Map<PortableArtifactId, number>();
 
   async function sizeOf(id: PortableArtifactId): Promise<number | null> {
     const known = artifactBytes.get(id);
@@ -65,7 +67,7 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
      * control plane may give up on it in either wait. `end` runs once the request is answered or fails.
      */
     arrived() {
-      const held = new Set<PortableArtifactId>();
+      const held = new Set<PortableArtifactId>(holding.keys());
       heldSince.add(held);
       return {
         /**
@@ -88,13 +90,21 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
       };
     },
     /**
-     * A bundle put or a copy from a peer asks the node to hold `id`, whether it holds it already or not. No drop request
-     * in flight deletes it after this. A delete of it already running ends first, so the caller then reads the node again
-     * and imports it if it went, rather than answer for a copy that is about to go.
+     * A bundle put or a copy from a peer holds `id` while `work` runs, whether the node holds it already or not. No drop
+     * request in flight now, or arriving before `work` settles, deletes it. A delete of it already running ends before
+     * `work` starts, so `work` reads the node again and imports it if it went, rather than answer for a copy about to go.
      */
-    async hold(id: PortableArtifactId): Promise<void> {
+    async hold<T>(id: PortableArtifactId, work: () => Promise<T>): Promise<T> {
       for (const held of heldSince) held.add(id);
-      await deleting.get(id);
+      holding.set(id, (holding.get(id) ?? 0) + 1);
+      try {
+        await deleting.get(id);
+        return await work();
+      } finally {
+        const left = holding.get(id)! - 1;
+        if (left === 0) holding.delete(id);
+        else holding.set(id, left);
+      }
     },
   };
 }
