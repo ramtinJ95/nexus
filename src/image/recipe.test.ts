@@ -205,28 +205,22 @@ async function runInstall(t: import("node:test").TestContext, script: string, do
   await writeFile(join(root, "download"), download);
   await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> ${log}\ncp ${join(root, "download")} "$2"\n`, { mode: 0o755 });
   await writeFile(join(root, "install.sh"), script);
-  const run = (argv: string[], env: Record<string, string> = {}) => {
-    const { status } = spawnSync("sh", argv, { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, ...env } });
+  const run = (argv: string[]) => {
+    const { status } = spawnSync("sh", argv, { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin` } });
     return { status, log: readFile(log, "utf8").catch(() => "").then((text) => text.trim().split("\n").filter((l) => l !== "")) };
   };
-  return { run, script: join(root, "install.sh"), log };
+  return { run, script: join(root, "install.sh") };
 }
 
-test("the install step installs the Claude Code and pi that trunk's hand-written step did, at the pins, and Codex stays its own step", async (t) => {
+test("the install step installs Claude Code and pi in one npm command at the recipe's pins, and Codex keeps its own step", async (t) => {
   const recipe = await loadImageRecipe();
   const install = await runInstall(t, recipe.files.find((f) => f.path === harnessInstallFile)!.content, "", ["sha256sum"]);
-  // The step the Dockerfile held before the definitions, with the build args buildImage passed it.
-  const trunk = install.run(
-    ["-c", 'npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}"'],
-    { CLAUDE_CODE_VERSION: recipe.pins.claudeCode, PI_VERSION: recipe.pins.pi },
-  );
-  assert.equal(trunk.status, 0);
-  const [trunkInstall] = await trunk.log;
-  await writeFile(install.log, "");
   const step = install.run([install.script]);
   assert.equal(step.status, 0);
-  assert.deepEqual((await step.log).filter((line) => line.startsWith("npm ")), [trunkInstall]);
-  assert.equal(trunkInstall, `npm install --global @anthropic-ai/claude-code@${recipe.pins.claudeCode} @earendil-works/pi-coding-agent@${recipe.pins.pi}`);
+  assert.deepEqual(
+    (await step.log).filter((line) => line.startsWith("npm ")),
+    [`npm install --global @anthropic-ai/claude-code@${recipe.pins.claudeCode} @earendil-works/pi-coding-agent@${recipe.pins.pi}`],
+  );
   assert.deepEqual(harnesses.codex.install, { kind: "recipe", name: "codex" });
   assert.match(recipe.files.find((f) => f.path === "Dockerfile")!.content, /^ARG CODEX_VERSION$/m, "Codex keeps its hand-written step");
 });

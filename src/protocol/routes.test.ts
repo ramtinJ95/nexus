@@ -7,7 +7,7 @@ import { fetchArtifact } from "./artifacts.ts";
 import { probeRoutes, routeRole } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
 
-const routeAuthBefore = {
+const roleOfPrefix = {
   "/v1/jobs": "control-plane", "/v1/observe": "control-plane", "/v1/pylons": "control-plane", "/v1/manifests": "control-plane", "/v1/secrets": "control-plane",
   "/v1/peers": "control-plane", "/v1/node-health": "control-plane", "/v1/cleanup": "control-plane", "/v1/deployer": "control-plane", "/v1/artifacts": "peer-probe",
   "/v1/bundles": "control-plane",
@@ -16,8 +16,8 @@ const routeAuthBefore = {
 const routes = Object.values(probeRoutes);
 const matches = (template: string, path: string) => new RegExp(`^${template.replace(/\{\w+\}/g, "[^/]+")}$`).test(path);
 
-test("a path takes the role routeAuth gave its prefix, and a path under no prefix takes none", () => {
-  for (const [prefix, role] of Object.entries(routeAuthBefore)) {
+test("a path takes the role its prefix requires, a path below it takes the same, and a path under no prefix takes none", () => {
+  for (const [prefix, role] of Object.entries(roleOfPrefix)) {
     assert.equal(routeRole(prefix), role, prefix);
     assert.equal(routeRole(`${prefix}/anything/below`), role, `below ${prefix}`);
   }
