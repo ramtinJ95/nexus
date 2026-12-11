@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-23: on the stack started with people, sized so two pylons fit, alice
+# The live box of the multiplayer plan's mp-23: on the stack started with people, sized so two pylons fit, alice
 # runs two and starts a third, and then bob starts one. Both starts are held with the reason `nexus show` gives, bob's
 # naming the memory short and alice's two pylons as what holds it, and bob's boots first once alice archives one of hers,
 # while her third waits on for memory. It boots once bob archives his. Exits 0 only if every step did what it should.

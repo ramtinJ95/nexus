@@ -1,6 +1,6 @@
 /**
  * Pi's Agent Client Protocol server: it speaks ACP on stdio to the pylon's bridge (nexus-acp-bridge.mjs), and runs
- * `pi --mode rpc` for the one session it opens. Spike S0 (interrogate/handoff/acp-adapters/README.md) found that the
+ * `pi --mode rpc` for the one session it opens. Spike S0 (interrogate/handoff/acp-adapters/README.md at f68a8d34) found that the
  * third-party adapters drop a failed model call's error and send Pi's banner as a reply, so Nexus owns this one.
  *
  * - The ACP session ID is Pi's own, which line 1 of its session file holds and its file name ends in, so `session/load`

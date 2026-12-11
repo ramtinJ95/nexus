@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The refusal half of docs/multiplayer-plan.md's mp-16 live box: on the stack started with people, alice's `nexus start`
+# The refusal half of the multiplayer plan's mp-16 live box: on the stack started with people, alice's `nexus start`
 # with no agent named, with --message, and with --plan are each refused with a 403 whose code is pylon-agents-only and
 # whose message names Claude Code as the agent to run, her start with --claude starts a thread with no harness
 # conversation, and the dashboard's start dialog offers Claude Code alone. The other half, a turn on her own Claude

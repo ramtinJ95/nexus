@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-08: on the stack started with people, alice pipes a made-up token into
+# The live box of the multiplayer plan's mp-08: on the stack started with people, alice pipes a made-up token into
 # `nexus login claude`. `nexus logins` shows Claude set for alice and not for bob, the store file is mode 0600 and owned
 # by the control plane's user, the node's identity is refused, and no output or log of the run holds the token.
 # Exits 0 only if every step did what it should.

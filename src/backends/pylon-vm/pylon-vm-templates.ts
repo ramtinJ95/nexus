@@ -51,7 +51,7 @@ export async function buildTemplate(stateRoot: string, sandbox: Sandbox, store: 
       await destroy();
       return;
     }
-    const found = await settled(async () => (await builds(sandbox)).find((b) => b.name === name) ?? null, ["starting", "unavailable"], signal);
+    const found = await settled(async () => (await builds(sandbox)).find((b) => b.name === name) ?? null, ["starting", "unavailable", "stopping"], signal);
     if (found?.status.state === "prepared") {
       // A hard link: the prepared disk is never written again, and the destroy below only unlinks its name in the build.
       await store.publish(name, async (into) => { await linkOrCopy(instanceFiles(dir).disk, join(into, diskFile)); return { ...prepare.manifest, builtAt: new Date().toISOString() }; }, signal);

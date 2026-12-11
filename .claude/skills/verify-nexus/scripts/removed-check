@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live box of docs/multiplayer-plan.md's mp-30. On the stack started with people, alice and bob each sign in with
+# The live box of the multiplayer plan's mp-30. On the stack started with people, alice and bob each sign in with
 # made-up tokens and start a thread, and the probe holds bob's values for his pylon. Then the stack does what
 # deploy/install.sh --remove-person bob does: bob's stored logins go and the control plane starts again on people
 # without him, while the probe and the pylons run on. It passes when, within 60 seconds of that restart, bob's pylon is
