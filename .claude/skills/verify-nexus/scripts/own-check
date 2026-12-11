@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live scenario of docs/multiplayer-plan.md's mp-11, on the stack's Docker backend and not on a VM node, so it leaves
+# The live scenario of the multiplayer plan's mp-11, on the stack's Docker backend and not on a VM node, so it leaves
 # the box open: a Docker pylon gets no allowlist and no secrets, so no request from it shows a host reached or refused.
 # On the stack started with people, alice and bob sign in to Claude and GitHub with made-up tokens, alice adds a host and
 # a secret for her own pylons with a made-up value, and each starts a thread on spoon. The PYLON.md each pylon booted

@@ -330,6 +330,47 @@ test("close waits for the pass in flight", async (t) => {
   assert.deepEqual(f.calls, ["find:acme/repo:feature", "poll"], "the pass finished before close resolved");
 });
 
+test("a thread archived while the watch tells of its new pull request keeps its watch as it was, and hears of the PR again once unarchived", async (t) => {
+  const f = fixture(); t.after(() => f.registry.close());
+  const heard: string[] = [];
+  const watcher = prWatcher({ ...f.options, linked: async (thread, pr) => {
+    heard.push(`${thread.id}#${pr.number}`);
+    if (heard.length === 1) f.registry.threads.setThreadStatus(thread.id, "archived");
+  } });
+  await watcher.poll();
+  assert.equal(f.registry.prWatches.prWatch(f.id), null, "nothing is saved for the archived thread");
+  f.registry.threads.setThreadStatus(f.id, "active"); await watcher.poll();
+  assert.deepEqual(heard, ["th-1#1", "th-1#1"]);
+  assert.equal(f.registry.prWatches.prWatch(f.id)?.links[0]?.pr.url, f.snapshot.pr.url);
+});
+
+test("a deleted thread purged while the watch reads its pull request leaves no watch behind", async (t) => {
+  const f = fixture(); t.after(() => f.registry.close()); await f.watcher.poll();
+  f.registry.threads.setThreadStatus(f.id, "deleted");
+  const h = held(f);
+  const polled = h.watcher.poll();
+  await h.searched;
+  f.registry.threads.purgeThread(f.id);
+  h.release();
+  await polled;
+  assert.equal(f.registry.threads.thread(f.id), undefined);
+  assert.equal(f.registry.prWatches.prWatch(f.id), null);
+});
+
+test("a deleted thread purged while the watch's read of its pull request fails leaves no watch behind", async (t) => {
+  const f = fixture(); t.after(() => f.registry.close()); await f.watcher.poll();
+  f.registry.threads.setThreadStatus(f.id, "deleted");
+  const searched = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const watcher = prWatcher({ ...f.options, github: { ...f.github, async find() { searched.resolve(); await released.promise; throw new Error("GitHub is down"); } } });
+  const polled = watcher.poll();
+  await searched.promise;
+  f.registry.threads.purgeThread(f.id);
+  released.resolve();
+  await polled;
+  assert.equal(f.registry.prWatches.prWatch(f.id), null);
+});
+
 test("GitHub reads use per-resource ETags, paginate, and include the owner's reviews", async () => {
   const seen: { path: string; etag: string | null }[] = [];
   const fake: typeof fetch = async (input, init) => {
@@ -423,6 +464,21 @@ test("a failed read of a queued thread's predecessor is the predecessor's error,
   await f.watcher.poll();
   assert.equal(f.registry.prWatches.prWatch(f.id)?.error, null, "the cap stops the watch's own pass, so the read for the queued thread clears it");
   assert.deepEqual(events().slice(3), ["pull-request.error-cleared"]);
+});
+
+test("a retry that delivers the capped wake's message clears the error its failed delivery left", async (t) => {
+  const f = fixture(); t.after(() => f.registry.close()); await f.watcher.poll();
+  const events = () => f.registry.threads.events("0", { kinds: ["pull-request.error", "pull-request.error-cleared"] }).map((e) => e.kind);
+  for (let i = 0; i < commentCap; i++) {
+    f.reject(i === commentCap - 1);
+    f.snapshot.comments.push({ id: `comment:${i}`, text: "reply" }); await f.watcher.poll();
+  }
+  assert.ok(f.registry.prWatches.prWatch(f.id)?.error);
+  f.reject(false); await f.watcher.poll(); await f.watcher.poll();
+  assert.match(f.messages.at(-1)![1], /watching stopped/);
+  assert.equal(f.registry.prWatches.prWatch(f.id)?.pending, null);
+  assert.equal(f.registry.prWatches.prWatch(f.id)?.error, null);
+  assert.deepEqual(events(), ["pull-request.error", "pull-request.error-cleared"]);
 });
 
 test("legacy statuses use the latest context and missing detail URLs still link to GitHub", async () => {

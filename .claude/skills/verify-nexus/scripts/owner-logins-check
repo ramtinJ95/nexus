@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live scenario of docs/multiplayer-plan.md's mp-09, on the stack's Docker backend and not on a VM node, so it leaves
+# The live scenario of the multiplayer plan's mp-09, on the stack's Docker backend and not on a VM node, so it leaves
 # the box open: Docker pylons get no secrets, so no recording host can see a token. On the stack started with people,
 # bob's start before he signs in is refused naming his Claude login. alice and bob each sign in to Claude and GitHub with
 # made-up tokens and start a thread on spoon. The probe's log shows each pylon holding its own owner's values, by the

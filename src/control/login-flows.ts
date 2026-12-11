@@ -111,7 +111,12 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
       throw new Refusal("unavailable", `the ChatGPT sign-in could not start: ${(err as Error).message}`);
     });
     if (approve === null) throw new Refusal("unavailable", "the ChatGPT sign-in ended before it gave a URL");
-    data.state = new URL(approve).searchParams.get("state") ?? "";
+    try {
+      data.state = new URL(approve).searchParams.get("state") ?? "";
+    } catch {
+      await end(data);
+      throw new Refusal("unavailable", "the ChatGPT sign-in could not start: it gave no URL to approve");
+    }
     return { url: approve, endsAt: new Date(entry.endsAt).toISOString() };
   }
 
@@ -169,8 +174,8 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
 export interface GithubLogins {
   start(person: Person): Promise<GithubSignIn>;
   poll(person: Person): Promise<{ status: "pending"; intervalSeconds: number } | { status: "complete" }>;
-  /** The person's GitHub login changed outside a sign-in (such as at logout), so their pylons are handed what is left. */
-  changed(person: Person): void;
+  /** Ends the person's pending sign-in before removing their GitHub login, so no poll stores one after, then hands their pylons what is left. */
+  logout(person: Person): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -179,7 +184,7 @@ interface PendingGithub { deviceCode: string; expiresAtMs: number; intervalSecon
 const noGithubSignIn = () => new Refusal("conflict", "you have no GitHub sign-in pending. Run nexus login github again");
 
 export function githubLogins(options: {
-  logins: Pick<LoginStore, "setGithubApp">;
+  logins: Pick<LoginStore, "setGithubApp" | "remove">;
   flow: Pick<GitHubDeviceFlow, "start" | "poll">;
   githubIdentity: (token: string) => Promise<GitIdentity>;
   changed(person: Person): void;
@@ -189,6 +194,8 @@ export function githubLogins(options: {
   const pending = new Map<Person, PendingGithub>();
   const generation = new Map<Person, number>();
   let closed = false;
+  /** Credentials being stored, which close waits for so none is stored or announced after it. */
+  const storing = new Set<Promise<void>>();
   const bump = (person: Person) => {
     const next = (generation.get(person) ?? 0) + 1;
     generation.set(person, next);
@@ -253,23 +260,30 @@ export function githubLogins(options: {
         }
         if (pending.get(person) !== p) throw noGithubSignIn();
         pending.delete(person);
-        await logins.setGithubApp(person, answer.credential, identity);
-        changed(person);
+        const stored = logins.setGithubApp(person, answer.credential, identity).then(() => changed(person));
+        storing.add(stored);
+        try {
+          await stored;
+        } finally {
+          storing.delete(stored);
+        }
         return { status: "complete" };
       } finally {
         p.polling = false;
       }
     },
 
-    changed(person) {
+    async logout(person) {
       bump(person);
       pending.delete(person);
+      await logins.remove(person, "github");
       changed(person);
     },
 
     async close() {
       closed = true;
       pending.clear();
+      await Promise.allSettled(storing);
     },
   };
 }

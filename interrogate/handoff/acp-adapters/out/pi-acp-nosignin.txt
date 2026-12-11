@@ -1,2 +1,0 @@
-nosignin: processes left behind: []
-exit 0

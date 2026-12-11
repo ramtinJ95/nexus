@@ -1,9 +1,0 @@
-{"ms":3,"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}}
-{"ms":27,"dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"nexus-pi-acp","title":"Pi through Nexus"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":false,"audio":false,"embeddedContext":false},"sessionCapabilities":{"list":{}}},"authMethods":[]}}}
-{"ms":27,"dir":"note","msg":{"what":"initialize","ms":24,"authMethods":[]}}
-{"ms":28,"dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/s0/work/nexus-pi-acp-nosignin","mcpServers":[]}}}
-{"ms":367,"dir":"in","msg":{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required: pi has no model it can call, so it is not signed in to any provider"}}}
-{"ms":368,"dir":"note","msg":{"what":"session/new without a sign-in","error":{"code":-32000,"message":"Authentication required: pi has no model it can call, so it is not signed in to any provider"},"keys":[],"hasModels":false,"models":0}}
-{"ms":387,"dir":"exit","msg":{"code":0,"signal":null}}
-{"ms":1889,"dir":"note","msg":{"what":"closed","label":"nosignin","exit":{"code":0,"signal":null}}}
-{"ms":1889,"dir":"note","msg":{"what":"left-behind","label":"nosignin","processes":[]}}

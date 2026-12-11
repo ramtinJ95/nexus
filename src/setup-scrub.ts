@@ -97,20 +97,27 @@ const isBlank = (c: string | undefined) => c === " " || c === "\t";
  * position of a pair's key must not be before the one asked for last. `line` counts from 1. `parent` is the table the
  * pair is in, by its last key: the inline table it opens on its line, or else the table of the last header above it.
  * It is undefined when that is not certain, a line above that starts with `[` and is no header the pattern reads, or a
- * `{` on its line that opens no inline table it reads, so no exemption carries over from a table before.
+ * `{` on its line that opens no inline table it reads, so no exemption carries over from a table before. A brace in a
+ * string is text, and a multi-line string's lines are read as its own. A `{` in a comment, a line that starts inside a
+ * string, and a pair read as inside a string are uncertain. A line's CR before its LF is not part of its text.
  */
 function tomlCursor(content: string): (at: number) => { line: number; parent: string | undefined } {
   let line = 1;
   let lineStart = 0;
-  let lineEnd = content.indexOf("\n");
   /** The table of the last line above that starts with `[`, undefined when there is none or it is no header the pattern reads. */
   let header: string | undefined;
-  /** How far into the current line `opened` and `inline` have read. */
+  /** How far the cursor has read. */
   let read = 0;
-  /** Whether the line so far holds a `{`. */
+  /** Whether the line so far holds a `{`, or starts inside a string. */
   let opened = false;
   /** The key of the first `key = {` on the line since its last `}`, which is the inline table a pair after it is in. */
   let inline: string | undefined;
+  /** Whether the line so far holds a `#` outside a string. */
+  let commented = false;
+  /** The delimiter of the string the cursor is in: `"`, `'`, `"""` or `'''`. */
+  let string: string | undefined;
+  /** Whether the line starts inside a multi-line string. */
+  let continued = false;
 
   /** The key of the `key = {` whose `{` is at `brace`, if the text before it on its line is one. */
   function opener(brace: number): string | undefined {
@@ -124,27 +131,51 @@ function tomlCursor(content: string): (at: number) => { line: number; parent: st
     return i < end ? content.slice(i, end) : undefined;
   }
 
-  return (at) => {
-    while (lineEnd !== -1 && lineEnd < at) {
-      const text = content.slice(lineStart, lineEnd);
-      if (/^[ \t]*\[/.test(text)) {
-        const keys = tomlHeader.exec(text)?.[1];
-        header = keys === undefined ? undefined : tomlLeafKey(keys);
-      }
-      line++;
-      lineStart = read = lineEnd + 1;
-      lineEnd = content.indexOf("\n", lineStart);
-      opened = false;
-      inline = undefined;
+  /** Ends the line whose LF is at `read`. A one-line string ends with it. */
+  function endLine() {
+    const text = content.slice(lineStart, content[read - 1] === "\r" ? read - 1 : read);
+    if (!continued && /^[ \t]*\[/.test(text)) {
+      const keys = tomlHeader.exec(text)?.[1];
+      header = keys === undefined ? undefined : tomlLeafKey(keys);
     }
+    if (string?.length === 1) string = undefined;
+    continued = string !== undefined;
+    line++;
+    lineStart = read + 1;
+    opened = continued;
+    commented = false;
+    inline = undefined;
+  }
+
+  return (at) => {
     for (; read < at; read++) {
-      if (content[read] === "}") inline = undefined;
-      else if (content[read] === "{") {
+      const c = content[read]!;
+      if (c === "\n") endLine();
+      else if (string !== undefined) {
+        if (c === "\\" && string[0] === '"' && content[read + 1] !== "\n") read++;
+        else if (content.startsWith(string, read)) {
+          // TOML lets up to two quotes before a multi-line string's closing delimiter belong to its content.
+          let end = read + string.length;
+          while (string.length === 3 && end < read + 5 && content[end] === string[0]) end++;
+          read = end - 1;
+          string = undefined;
+        }
+      } else if (commented) {
+        if (c === "{") {
+          opened = true;
+          inline = undefined;
+        }
+      } else if (c === "#") commented = true;
+      else if (c === '"' || c === "'") {
+        string = content.startsWith(c.repeat(3), read) ? c.repeat(3) : c;
+        read += string.length - 1;
+      } else if (c === "}") inline = undefined;
+      else if (c === "{") {
         opened = true;
         inline ??= opener(read);
       }
     }
-    return { line, parent: inline ?? (opened ? undefined : header) };
+    return { line, parent: string === undefined ? inline ?? (opened ? undefined : header) : undefined };
   };
 }
 
@@ -305,7 +336,7 @@ export function bundleSecrets(files: readonly SetupUpload[], secrets: ReadonlySe
 /**
  * What the control plane refuses of an upload, which `nexus setup sync` would not have sent, naming each file: a path
  * off the list, a file over the overlay's limit, a settings.json that is not a JSON object or holds a key setupLeftOut
- * names, and a token's shape anywhere.
+ * names, and a token's shape anywhere, in a JSON file's text or in any of its strings with their escapes undone.
  */
 export function uploadFaults(files: readonly SetupUpload[]): string[] {
   const faults: string[] = [];
@@ -322,9 +353,26 @@ export function uploadFaults(files: readonly SetupUpload[]): string[] {
       if (!parsed.ok) faults.push(`~/${path} is not a JSON object`);
       else for (const key of Object.keys(parsed.value)) if (Object.hasOwn(setupLeftOut, key)) faults.push(`~/${path} holds ${key}, which a pylon never takes: ${setupLeftOut[key]}`);
     }
-    if (content.split("\n").some((line) => tokenShape.test(line))) faults.push(`~/${path} holds what looks like a token`);
+    if (content.split("\n").some((line) => tokenShape.test(line)) || (path.endsWith(".json") && jsonStrings(content).some((text) => tokenShape.test(text)))) faults.push(`~/${path} holds what looks like a token`);
   }
   return faults;
+}
+
+const jsonString = /"(?:[^"\\\n]|\\.)*(?:"|\\?$)/gm;
+
+/**
+ * Every string literal of a JSON file, key or value, with its escapes undone, read from the text rather than parsed,
+ * so a value a later duplicate key hides from JSON.parse is read too. A literal left open ends at its line's end, so each
+ * character is read once. A literal that does not decode is read as written.
+ */
+function jsonStrings(content: string): string[] {
+  return [...content.matchAll(jsonString)].map(([written]) => {
+    try {
+      return JSON.parse(written) as string;
+    } catch {
+      return written;
+    }
+  });
 }
 
 /** What refuses a first-prompt prefix, or null when it is valid. */

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the Docker stack can show of docs/multiplayer-plan.md's mp-10: on the stack started with people, alice, an admin,
+# What the Docker stack can show of the multiplayer plan's mp-10: on the stack started with people, alice, an admin,
 # is refused `nexus project add` with an SSH URL in both of git's spellings, with a reason that names HTTPS, and no
 # project is made. Her add of the same repository over HTTPS succeeds and reads back as added. The push from a VM pylon
 # that the plan's live box names needs a VM node and a scratch repository, which this stack has neither of.

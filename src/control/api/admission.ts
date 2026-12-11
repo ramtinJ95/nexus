@@ -12,6 +12,21 @@ import { Refusal } from "../refusal.ts";
 import { admit, type Access, type Policy, type Role } from "./access.ts";
 
 /**
+ * The hostname a Host header names, or undefined when the header is missing, does not parse, or parses to a host other
+ * than the one it spells. A URL normalizes userinfo, a path, tabs and percent escapes away, so anything it changes but
+ * case is refused.
+ */
+function hostnameOf(host: string | undefined): string | undefined {
+  if (host === undefined) return undefined;
+  try {
+    const url = new URL(`http://${host}`);
+    return url.host === host.toLowerCase() ? url.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Where a request a browser sent comes from, when that is not one of the API's own pages: another site, another
  * origin of this one, or the Origin it names. whois names the machine, so a page of another app, or a preview, which
  * is the API's hostname on another port, could otherwise wake a pylon or hold a stream from the person's browser with
@@ -72,13 +87,7 @@ export function apiAdmission(options: AdmissionOptions) {
    * API under its own name.
    */
   function checkHost(req: IncomingMessage) {
-    const host = req.headers.host;
-    let hostname: string | undefined;
-    try {
-      hostname = typeof host === "string" ? new URL(`http://${host}`).hostname : undefined;
-    } catch {
-      hostname = undefined;
-    }
+    const hostname = hostnameOf(req.headers.host);
     if (hostname === undefined || !hostnames.has(hostname)) {
       throw new Refusal("forbidden", `the API does not answer to host ${req.headers.host}`);
     }

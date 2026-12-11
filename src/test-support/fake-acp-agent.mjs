@@ -1,6 +1,6 @@
 /**
  * A stand-in for `agy acp`, the Antigravity CLI's Agent Client Protocol server, that replays what spike W0 recorded
- * from agy 1.5.25 in a pylon. acp-fixtures/ holds those logs, copied unchanged from interrogate/acp-worker/out/. It
+ * from agy 1.5.25 in a pylon. acp-fixtures/ holds those logs, copied unchanged from interrogate/acp-worker/out/ at f68a8d34. It
  * keeps each behaviour of agy's that a bridge has to handle:
  *
  * - A prompt whose text a log recorded replays that turn: each update and permission request at its recorded time,
