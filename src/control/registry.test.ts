@@ -1045,23 +1045,26 @@ test("distinct reports at the same stamp all apply, with or without IDs", () => 
   } finally { registry.close(); }
 });
 
-test("a turn that starts at a dialog's stamp runs, while one at its turn's end stays ended", (t) => {
+test("a turn that starts at a dialog's stamp runs and counts the person's prompt, while one at its turn's end stays ended", (t) => {
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
-  const report = (kind: import("../protocol/observations.ts").PylonEvent["kind"], at: number) => registry.threads.reportSession(node, {
-    sequence: ++sequence, time: now, pylon: pylonId, event: { kind, session: "c1", at },
+  const promptSha256 = createHash("sha256").update("Go on").digest("hex");
+  const report = (kind: import("../protocol/observations.ts").PylonEvent["kind"], at: number, prompt = false) => registry.threads.reportSession(node, {
+    sequence: ++sequence, time: now, pylon: pylonId, event: { kind, session: "c1", at, ...prompt && { promptSha256 } },
   });
   report("session.turn-started", now);
-  now++;
+  now += 1000;
   report("session.waiting", now);
-  report("session.turn-started", now);
+  report("session.turn-started", now, true);
   assert.equal(registry.threads.thread(threadId)!.sessionWaiting, undefined);
   assert.equal(registry.threads.thread(threadId)!.sessionTurnRunning, true, "the person answered the dialog and the turn runs on");
-  now++;
+  assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, now, "the prompt is the person's activity");
+  now += 1000;
   report("session.turn-ended", now);
-  report("session.turn-started", now);
+  report("session.turn-started", now, true);
   assert.equal(registry.threads.thread(threadId)!.sessionTurnRunning, undefined, "a start at the end's stamp may be the ended turn's own");
+  assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, now - 1000, "and counts no prompt");
 });
 
 test("a newer heartbeat resumes waiting with a fresh lease, while older or equal stamps do not", async (t) => {
