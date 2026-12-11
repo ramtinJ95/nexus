@@ -202,8 +202,11 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
     return owner === undefined || owner === personAs(caller) ? null : owner;
   }
 
-  /** Whether the caller owns thread `id`, as a solo install's one person owns every thread. A read by anyone else wakes nothing. */
-  const owns = (id: string, caller: Caller): boolean => ownerOtherThan(id, caller) === null;
+  /**
+   * Whether the caller owns thread `id`, as a solo install's one person owns every thread. On a shared install a thread
+   * with no row and no queue record is nobody's. A read by anyone else wakes nothing.
+   */
+  const owns = (id: string, caller: Caller): boolean => !people.shared || threadOwner(id) === personAs(caller);
 
   function actsOn(id: string, caller: Caller, policy: OwnerPolicy) {
     const owner = ownerOtherThan(id, caller);
