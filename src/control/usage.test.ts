@@ -595,3 +595,31 @@ test("a time reads to the minute in UTC", () => {
   assert.equal(utc(Date.parse("2026-10-27T09:05:59.999Z")), "2026-10-27 09:05 UTC");
   assert.equal(utc(0), "1970-01-01 00:00 UTC");
 });
+
+test("close waits for a whole read in flight, so nothing is recorded after it", async (t) => {
+  const registry = openOnline(t);
+  const thread = addThread(registry);
+  const { logs } = pylonHome();
+  const probe = localProbe();
+  const local = probe.stream;
+  const streaming = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  probe.stream = async (pylon, argv) => {
+    streaming.resolve();
+    await gate.promise;
+    return local(pylon, argv);
+  };
+  const counter = usageCounter({ registry, probes: new Map([[node, probe]]), harness: noHarness, logs, sweepMs: 3_600_000 });
+  const whole = counter.readWhole(thread.id);
+  await streaming.promise;
+  let closed = false;
+  const closing = counter.close().then(() => { closed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, false, "close waits for the whole read");
+  gate.resolve();
+  await closing;
+  const atClose = totals(registry);
+  assert.deepEqual(atClose, sum(claudeFixture, piFixture), "the read in flight finished before close resolved");
+  await whole;
+  assert.deepEqual(totals(registry), atClose);
+});

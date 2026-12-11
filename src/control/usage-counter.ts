@@ -68,7 +68,7 @@ export function usageCounter(options: {
   let closed = false;
   const reads = new Map<string, SingleFlight>();
   const failures = logOnce(log);
-  const held = new Set<string>();
+  const held = new Map<string, Promise<unknown>>();
 
   /** Runs `read` once at a time per key, and logs a failure once until the key reads again. */
   function once(key: string, read: () => Promise<void>): Promise<void> {
@@ -133,11 +133,10 @@ export function usageCounter(options: {
     await sealAgentLogs((argv) => probe.stream(t!.pylonId, argv), logs);
   }
 
-  async function readWhole(id: ThreadId, signal?: AbortSignal, seal?: () => void) {
+  function readWhole(id: ThreadId, signal?: AbortSignal, seal?: () => void) {
     const key = `${id}/pylon`;
-    if (held.has(key)) throw new Error(`${id}'s pylon is already being read whole`);
-    held.add(key);
-    try {
+    if (held.has(key)) return Promise.reject(new Error(`${id}'s pylon is already being read whole`));
+    const whole = (async () => {
       await reads.get(key)?.settled();
       if (seal !== undefined) await sealing(id, seal);
       let cursors = new Map<string, FileCursor>(imported(id));
@@ -153,9 +152,9 @@ export function usageCounter(options: {
         cursors = new Map([...cursors, ...read.offsets]);
       }
       throw new Error(`its transcripts were not read to their end in ${maxWholeReads} reads`);
-    } finally {
-      held.delete(key);
-    }
+    })().finally(() => { held.delete(key); });
+    held.set(key, whole);
+    return whole;
   }
 
   async function sweep() {
@@ -185,7 +184,7 @@ export function usageCounter(options: {
     async close() {
       closed = true;
       stopFollowing();
-      await Promise.all([...reads.values()].map((r) => r.settled()));
+      await Promise.allSettled([...held.values(), ...[...reads.values()].map((r) => r.settled())]);
     },
   };
 }
