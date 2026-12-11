@@ -50,6 +50,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:", harnesse
   const gate = turnGate(() => draining);
   const start = threadStarter({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, policy: soloPolicy, setups });
   let held: Promise<void> | null = null;
+  let sending: Promise<void> | null = null;
   const starts: ThreadId[] = [];
   const sent: [ThreadId, string, string][] = [];
   const queue = () => threadQueue({
@@ -61,6 +62,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:", harnesse
     },
     async send(id, text, requestId) {
       sent.push([id, text, requestId]);
+      await sending;
       return fake.harness.send(id, text, requestId, "followUp");
     },
   });
@@ -91,6 +93,12 @@ function fixture(t: import("node:test").TestContext, path = ":memory:", harnesse
       const gate = Promise.withResolvers<void>();
       held = gate.promise;
       return () => { held = null; gate.resolve(); };
+    },
+    /** Holds every send until the returned function is called. */
+    holdSends() {
+      const gate = Promise.withResolvers<void>();
+      sending = gate.promise;
+      return () => { sending = null; gate.resolve(); };
     },
   };
 }
@@ -292,6 +300,22 @@ test("archiving a queued thread while its start is in flight leaves no thread ro
   assert.equal(f.registry.threads.thread(record.id)?.id, record.id, "the conversation made by the start that lost is reused");
 });
 
+test("a cancelled thread cannot be queued again while the start from before its cancel is in flight, so that start never commits", async (t) => {
+  const f = fixture(t);
+  const q = f.queue();
+  const record = await q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
+  const release = f.holdStarts();
+  const started = q.startNow(record.id, laptop);
+  await new Promise((resolve) => setImmediate(resolve));
+  q.setStatus(record.id, "archived");
+  assert.throws(() => q.setStatus(record.id, "queued"), (err: { kind?: string; message: string }) => err.kind === "conflict" && /still in flight/.test(err.message));
+  release();
+  await assert.rejects(started, /no longer queued/);
+  assert.equal(f.registry.threads.thread(record.id), undefined);
+  q.setStatus(record.id, "queued");
+  assert.equal(f.registry.queue.queuedThread(record.id)!.status, "queued", "once the start settled, it queues again");
+});
+
 test("a start refused while a deploy drains stays queued with why, and the next pass starts it", async (t) => {
   const f = fixture(t);
   const q = f.queue();
@@ -378,6 +402,21 @@ test("a Nexus agent thread's first message is sent once under its queued request
   f.registry.queue.saveQueued({ ...f.registry.queue.queuedThread(record.id)!, firstMessage: "pending" });
   await f.queue().poll();
   assert.deepEqual(f.sent[1], [record.id, "Fix the checkout.\nThen push.", `queued:${record.id}`], "a send the crash may have cut off goes again under the same ID");
+  assert.equal(f.registry.queue.queuedThread(record.id)!.firstMessage, "sent");
+});
+
+test("a start-queued and a pass while its first message is in flight send it once", async (t) => {
+  const f = fixture(t);
+  const q = f.queue();
+  const record = await q.add(f.request(), "Fix the checkout.", [f.thread("th-a")], { caller: laptop, owner: operator });
+  const release = f.holdSends();
+  const started = q.startNow(record.id, laptop);
+  while (f.sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const pass = q.poll();
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await Promise.all([started, pass]);
+  assert.equal(f.sent.length, 1);
   assert.equal(f.registry.queue.queuedThread(record.id)!.firstMessage, "sent");
 });
 

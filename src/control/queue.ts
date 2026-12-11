@@ -129,6 +129,17 @@ export function threadQueue(options: {
 }): ThreadQueue {
   const { registry, startThread, send, gate, log = () => {}, policy, models, setups, nexusAgentOff } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
+  const delivering = new Map<ThreadId, Promise<void>>();
+
+  /** The run for `id` in `flights`, or `run` started now, so callers at once share one. */
+  function shared<T>(flights: Map<ThreadId, Promise<T>>, id: ThreadId, run: () => Promise<T>): Promise<T> {
+    let pending = flights.get(id);
+    if (pending === undefined) {
+      pending = run().finally(() => flights.delete(id));
+      flights.set(id, pending);
+    }
+    return pending;
+  }
 
   function queued(id: ThreadId): QueuedRecord {
     const record = registry.queue.queuedThread(id);
@@ -137,8 +148,11 @@ export function threadQueue(options: {
     return record;
   }
 
-  /** An archived or deleted thread gets its first message once it is unarchived, or never. */
-  async function deliver(id: ThreadId) {
+  /**
+   * An archived or deleted thread gets its first message once it is unarchived, or never. A send in flight is shared, so
+   * a start's and a pass's send it once.
+   */
+  const deliver = (id: ThreadId): Promise<void> => shared(delivering, id, async () => {
     const record = registry.queue.queuedThread(id);
     if (record?.status !== "started" || record.firstMessage !== "pending" || record.message === null) return;
     const t = registry.threads.thread(id);
@@ -147,7 +161,7 @@ export function threadQueue(options: {
       await registry.threads.sendWithStandingRules(id, m.id, m.text, (text) => send(id, text, m.id));
       return "delivered";
     }, () => registry.queue.saveQueued({ ...registry.queue.queuedThread(id)!, firstMessage: "sent" }));
-  }
+  });
 
   async function attempt(id: ThreadId): Promise<Thread> {
     const record = registry.queue.queuedThread(id);
@@ -169,14 +183,7 @@ export function threadQueue(options: {
   }
 
   /** A start in flight is shared, so two passes and a start-queued start the thread once. */
-  function start(id: ThreadId): Promise<Thread> {
-    let pending = starting.get(id);
-    if (pending === undefined) {
-      pending = attempt(id).finally(() => starting.delete(id));
-      starting.set(id, pending);
-    }
-    return pending;
-  }
+  const start = (id: ThreadId): Promise<Thread> => shared(starting, id, () => attempt(id));
 
   async function pass() {
     // A gate pylon that waits for room gets it before a builder that would take it, since a review held waiting for
@@ -230,6 +237,8 @@ export function threadQueue(options: {
       const record = queued(id);
       const allowed = status === "archived" ? record.status === "queued" : status === "queued" ? record.status === "archived" : record.status !== "deleted";
       if (!allowed) throw new Refusal("conflict", status === "queued" ? `thread ${id} is ${statusName(record.status)}, not cancelled` : `thread ${id} is ${statusName(record.status)}`);
+      // A start from before the cancel would commit once the record is queued again, so it settles first.
+      if (status === "queued" && starting.has(id)) throw new Refusal("conflict", `thread ${id}'s start from before its cancel is still in flight; queue it again once it settles`);
       const next = { ...record, status };
       registry.queue.saveQueued(next);
       return next;
