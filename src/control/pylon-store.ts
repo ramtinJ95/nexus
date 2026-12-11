@@ -300,11 +300,18 @@ export function pylonStore(
     openPylonsOn: (on: NodeName): StoredPylon[] =>
       sql("SELECT p.* FROM pylons p JOIN threads t ON t.id = p.thread WHERE t.status IN ('active', 'idle') AND p.node = ? ORDER BY p.id").all(on).map(pylonRow),
     pylonIdsToTick,
-    /** Takes a whole PylonRecord, so the tick can save what it holds. The desired phase is dropped. */
-    savePylon(saved: Omit<PylonRecord, "desired">) {
+    /**
+     * Takes a whole PylonRecord, so the tick can save what it holds. The desired phase is dropped. Given `read`, the copy
+     * the caller's changes start from, it writes only over that: a move, retry or cleared attempts since make it throw.
+     */
+    savePylon(saved: Omit<PylonRecord, "desired">, read?: Pick<StoredPylon, "node" | "attempts" | "failed" | "retrying">) {
       transaction(() => {
         const previous = pylon(saved.pylonId);
         if (previous === undefined) throw new Error(`no pylon ${saved.pylonId} to save`);
+        if (read !== undefined && (previous.node !== read.node || previous.failed !== read.failed || previous.retrying !== read.retrying
+          || JSON.stringify(previous.attempts) !== JSON.stringify(read.attempts))) {
+          throw new Error(`pylon ${saved.pylonId} changed while its tick waited on the probe, so the next pass plans it again`);
+        }
         sql(`UPDATE pylons SET thread = $thread, node = $node, boot = $boot, first_boot = $firstBoot, live = $live,
           live_hash = $liveHash, pauses = $pauses, submitted = $submitted, attempts = $attempts, failed = $failed, retrying = $retrying WHERE id = $id`).run(pylonParams(saved));
         // Set once, by the save of the first spawn that succeeded, and never undone by a later save of an older copy.
