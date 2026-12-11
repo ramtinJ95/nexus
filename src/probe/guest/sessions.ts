@@ -186,15 +186,16 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   const before = await read();
   if (before !== null) return { refused: before };
   const { args } = await launch;
-  const refused = await read();
-  if (refused !== null) return { refused };
   const line = `exec ${launchArgv(agent, args).map(shellQuote).join(" ")}`;
   let lastUnavailable: unknown;
+  // Each try reads the terminal first, as a person may start a program in the shell while Core refuses the send.
   const sent = await pollUntil(
-    async () => {
+    async (): Promise<{ refused: string } | { sent: true } | null> => {
+      const refused = await read();
+      if (refused !== null) return { refused };
       try {
         await core(guest, "terminal.send", { terminal: address, text: line }, sendTimeoutMs);
-        return true;
+        return { sent: true };
       } catch (err) {
         // Core refuses a shell it is still giving the terminal, or whose output has not settled, as `unavailable`, and types nothing.
         if (!(err instanceof CoreError && err.kind === "unavailable")) throw err;
@@ -205,6 +206,7 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
     { timeoutMs: claudeReadyMs, intervalMs: claudeReadyPollMs },
   );
   if (sent === null) throw lastUnavailable;
+  if ("refused" in sent) return sent;
   // Core answers once the line is typed, before the shell runs it, and its wait does not wait on a shell that is not
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
   const leftShell = await pollUntil(
@@ -364,14 +366,19 @@ async function liveTerminalAt(guest: Guest, address: string, gone = () => new Er
   return live;
 }
 
-/** Forgets a failed session in no terminal, by its ID, so no wake tries it again. False when the file holds no such session. */
-export async function dropFailedSession(guest: Guest, id: string): Promise<boolean> {
-  const file = await readSessionsFile(guest);
-  if (file === null) return false;
-  const failed = file.failed.filter((f) => f.inTerminal || f.record.terminal !== id);
-  if (failed.length === file.failed.length) return false;
-  await writeSessionsFile(guest, { ...file, failed });
-  return true;
+/**
+ * Forgets a failed session in no terminal, by its ID, so no wake tries it again. False when the file holds no such session.
+ * `lock` holds the file from its read to its write, so a drop or a relaunch beside it does not write back what it dropped.
+ */
+export async function dropFailedSession(guest: Guest, id: string, lock: WorkerSessionLock): Promise<boolean> {
+  return lock([sessionsFile], async () => {
+    const file = await readSessionsFile(guest);
+    if (file === null) return false;
+    const failed = file.failed.filter((f) => f.inTerminal || f.record.terminal !== id);
+    if (failed.length === file.failed.length) return false;
+    await writeSessionsFile(guest, { ...file, failed });
+    return true;
+  });
 }
 
 /**
@@ -444,15 +451,18 @@ function relaunchedFrom(file: SessionsFile): RecordedSession[] {
  * relaunch is bringing back.
  */
 export async function relaunchSessions(guest: Guest, lock: WorkerSessionLock): Promise<readonly RelaunchOutcome[]> {
-  const file = await readSessionsFile(guest);
-  if (file === null) return [];
-  const records = [...file.sessions, ...file.failed.map((f) => f.record)];
-  if (records.length === 0) return [];
-  const known = await knownBy(guest);
-  return lock(records.flatMap((r) => launcherIn(known, r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records, known));
+  // The relaunch writes back the file it read, so it holds the file throughout, as dropFailedSession does.
+  return lock([sessionsFile], async () => {
+    const file = await readSessionsFile(guest);
+    if (file === null) return [];
+    const records = [...file.sessions, ...file.failed.map((f) => f.record)];
+    if (records.length === 0) return [];
+    const known = await knownBy(guest);
+    return lock(records.flatMap((r) => launcherIn(known, r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records, known));
+  });
 }
 
-/** Runs `work` while no other work holds any of `sessions`, and holds them until it settles. */
+/** Runs `work` while no other work holds any of `sessions`, and holds them until it settles. Its keys are session IDs, and the sessions file's path for the file. */
 export type WorkerSessionLock = <T>(sessions: readonly string[], work: () => Promise<T>) => Promise<T>;
 
 async function relaunch(guest: Guest, file: SessionsFile, records: readonly SessionRecord[], known: HarnessDefinitions): Promise<readonly RelaunchOutcome[]> {

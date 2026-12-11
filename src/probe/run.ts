@@ -293,7 +293,7 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
     case "close-session":
       return { kind: "close-session", outcome: await closeSession(guest, command.terminal, command.session) };
     case "drop-failed-session":
-      return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id) };
+      return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id, deps.sessionLocks(pylonId)) };
     case "send-worker": {
       const { session, text, model, requestId, load } = command;
       return { kind: "send-worker", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }), ...(load === undefined ? {} : { load }) }) };
