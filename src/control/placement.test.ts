@@ -451,7 +451,7 @@ test("a start takes the room of a builder its review only holds up, and the node
 test("a held builder stopped for its owner's cap frees no room, so placement counts none and releasing its hold frees none", () => {
   const pylons = [{ id: "busy", memoryGiB: 16, residentGiB: 16 }, { id: "held", memoryGiB: 4, residentGiB: 4, held: true as const }];
   const capped = { id: "capped", memoryGiB: 4, residentGiB: 0, held: true as const, observed: false as const, read: false as const, capped: true as const };
-  const ceiling = (ps: FakeNode["pylons"]) => placementReport(fakeRegistry([{ name: "a", total: 22.8, committed: 20, pylons: ps }]), need()).nodes[0]!.memory!.maxMemoryGiB;
+  const ceiling = (ps: NonNullable<FakeNode["pylons"]>) => placementReport(fakeRegistry([{ name: "a", total: 22.8, committed: 20, pylons: ps }]), need()).nodes[0]!.memory!.maxMemoryGiB;
   assert.equal(ceiling([capped, ...pylons]), ceiling(pylons), "a stopped pylon adds no room");
   const started = fakeRegistry([{ name: "a", total: 22.8, committed: 20, reserved: 4, pylons: [capped, ...pylons] }]);
   assert.deepEqual(freeHeldRoom(started, "a" as NodeName), ["held"], "the running held builder pauses for the start");
