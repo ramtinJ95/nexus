@@ -67,6 +67,16 @@ test("a path that does not decode is a 400 to an allowed caller and a 403 to any
   }
 });
 
+test("a Host that holds an API name only beside userinfo, a path, a query, a fragment or whitespace is a 403", async (t) => {
+  const s = await testApi(t);
+  s.callAs(laptop);
+  const name = `127.0.0.1:${s.port}`;
+  for (const host of [`evil@${name}`, `${name}/evil`, `${name}\\evil`, `${name}?x`, `${name}#y`, `127%2e0.0.1:${s.port}`, `127.0.0.\t1:${s.port}`]) {
+    assert.deepEqual(await s.call("GET", "/v1/projects", undefined, { host }), { status: 403, body: { error: `the API does not answer to host ${host}`, code: null, retryable: false } }, host);
+  }
+  assert.equal((await s.call("GET", "/v1/projects", undefined, { host: name })).status, 200, "the name alone is answered");
+});
+
 test("any tailnet node may ask who it is and what it may do, under the API's names only", async (t) => {
   const s = await testApi(t, { deployment });
   const asks: [string, string][] = [[laptop, "a deployer"], [phone, "a person"], ["nFIREBAT", "the control node, though listed as a deployer"], ["nSTRANGER", "a stranger"]];
