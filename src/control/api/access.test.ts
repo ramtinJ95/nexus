@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { aliceLogin as alice, attachPathOf, attachTo, bobLogin as bob, callerOfAnswer as answer, deployment, laptop, node, sharedApi, sharedProject, testApi, seedApi } from "../../test-support/api-kit.ts";
 import { tailnet } from "../../test-support/people.ts";
-import { addThread, observeNode } from "../../test-support/registry-kit.ts";
-import { operator } from "../people.ts";
+import { addThread, observeNode, seedRegistry, testRegistry } from "../../test-support/registry-kit.ts";
+import { operator, peopleOf } from "../people.ts";
+import { installPolicy } from "../install-policy.ts";
+import { apiAccess, type Caller } from "./access.ts";
 import type { Person, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 
 /** The control plane's own node, rj-firebat, registered in the registry, as whois would name it were it owned by alice. */
@@ -136,6 +138,16 @@ test("on a shared install a question about a thread is its owner's to answer", a
   s.as(answer(tailnet.alice));
   const answered = await s.call("POST", "/v1/questions/qn-go/answer", { option: "Yes" });
   assert.equal(answered.status, 200, JSON.stringify(answered.body));
+});
+
+test("on a shared install a thread with no row and no queue record is nobody's, so no one answers its question as its owner", (t) => {
+  const registry = seedRegistry(testRegistry(t));
+  const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
+  const access = apiAccess(registry, () => {}, { allowed: new Set(), people, policy: installPolicy(people) });
+  const as = (user: string): Caller => ({ identity: { user, tags: [] }, roles: new Set(["tailnet", "allowed", "person"]) });
+  const bobs = addThread(registry, { thread: { owner: bob as Person } }).id;
+  assert.deepEqual([access.owns(bobs, as(bob)), access.owns(bobs, as(alice))], [true, false]);
+  assert.deepEqual([access.owns("t-missing-1", as(bob)), access.owns("t-missing-1", as(alice))], [false, false]);
 });
 
 test("on a shared install each person has their own seen mark, and a teammate's leaves the owner's reply unread", async (t) => {
