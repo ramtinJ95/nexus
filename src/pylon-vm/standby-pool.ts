@@ -202,6 +202,7 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		if (closed || maxSlots <= 0) return;
 		const ks = keyString(key);
 		if (ready.some((s) => s.keyStr === ks) || [...warming].some((w) => w.keyStr === ks)) return;
+		if (warming.size >= maxSlots) return;
 		if (!hasCapacityToWarm()) return;
 		if (!existsSync(diskPath) || !existsSync(imageAssets)) return;
 
@@ -213,17 +214,17 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 
 		const entry: WarmingSlot = { keyStr: ks, key, abort, done: Promise.resolve() };
 		const done = (async () => {
-			await ensureSwept();
-			if (closed || abort.signal.aborted) return;
-			while (ready.length + warming.size > maxSlots && ready.length > 0) {
-				await evictSlot(ready[0]!);
-			}
-			if (closed || abort.signal.aborted) return;
-			await privateDirectory(standbyRoot);
-			await privateDirectory(scratchDir);
-			await mkdir(dir, { mode: 0o700 });
-			const baseDisk = join(scratchDir, "base.qcow2");
 			try {
+				await ensureSwept();
+				if (closed || abort.signal.aborted) return;
+				while (ready.length + warming.size > maxSlots && ready.length > 0) {
+					await evictSlot(ready[0]!);
+				}
+				if (closed || abort.signal.aborted) return;
+				await privateDirectory(standbyRoot);
+				await privateDirectory(scratchDir);
+				await mkdir(dir, { mode: 0o700 });
+				const baseDisk = join(scratchDir, "base.qcow2");
 				await saveJson(instanceFiles(dir).record, {
 					version: 1,
 					name,
