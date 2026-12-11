@@ -589,16 +589,21 @@ export class SandboxRuntime {
 		this.state = "starting";
 		this.bootedAt = new Date().toISOString();
 		this.written = undefined;
-		await this.persistStatus();
-		const placeholders = mutable.swap(newSpec, newRecord.name);
-		const [, markerBytes] = await Promise.all([
-			writeFiles(vm, [
-				secretsProfileFile(placeholders),
-				...newSpec.files,
-			], this.stopping.signal),
-			readGuestFile(vm, setupMarker, this.stopping.signal),
-		]);
-		await this.specialize(vm, vmGuest(vm), true, false, markerBytes);
+		try {
+			await this.persistStatus();
+			const placeholders = mutable.swap(newSpec, newRecord.name);
+			const [, markerBytes] = await Promise.all([
+				writeFiles(vm, [
+					secretsProfileFile(placeholders),
+					...newSpec.files,
+				], this.stopping.signal),
+				readGuestFile(vm, setupMarker, this.stopping.signal),
+			]);
+			await this.specialize(vm, vmGuest(vm), true, false, markerBytes);
+		} catch (error) {
+			await this.fail(error);
+			throw error;
+		}
 		return this.inspection();
 	}
 	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null): Promise<void> {
@@ -778,7 +783,7 @@ export class SandboxRuntime {
 		return left;
 	}
 	get retired(): boolean {
-		return this.state === "interrupted";
+		return this.vm === undefined && (this.state === "interrupted" || this.state === "failed");
 	}
 	async handle(action: Action): Promise<unknown> {
 		if (action.action === "inspect") return this.inspection();
@@ -791,6 +796,7 @@ export class SandboxRuntime {
 			await this.closeAccess();
 			await this.vm?.close();
 			this.vm = undefined;
+			this.state = "stopped";
 			return { name: this.record.name, state: "destroyed" };
 		}
 		if (this.state !== "running") throw new NotRunning(this.state, action.action);
@@ -899,6 +905,7 @@ export class SandboxRuntime {
 		} finally {
 			await this.closeAccess();
 			await this.vm?.close();
+			this.vm = undefined;
 		}
 	}
 	private async closeAccess(): Promise<void> {
