@@ -27,7 +27,7 @@ export function pendingOAuthSlot<T>(now: () => number = Date.now) {
     /** The installed entry, whether pending, expired, or taken, or null when empty. */
     peek: (): PendingOAuth<T> | null => current,
     /** Whether a claimed sign-in is currently exchanging its authorization code. */
-    isExchanging: (): boolean => exchanging || current?.taken === true,
+    isExchanging: (): boolean => exchanging,
     /** The installed entry when not yet claimed and not expired, or null otherwise. */
     active(): PendingOAuth<T> | null {
       return current !== null && !current.taken && now() < current.endsAt ? current : null;
@@ -47,7 +47,7 @@ export function pendingOAuthSlot<T>(now: () => number = Date.now) {
      * immediately on claim so a later finish sees no pending sign-in.
      */
     async claim<R>(entry: PendingOAuth<T>, exchange: () => Promise<R>, { clearOnClaim = false } = {}): Promise<R> {
-      if (current !== entry || entry.taken) throw new Error("pending OAuth sign-in is no longer claimable");
+      if (current !== entry || entry.taken || now() >= entry.endsAt) throw new Error("pending OAuth sign-in is no longer claimable");
       (entry as { taken: boolean }).taken = true;
       if (clearOnClaim) current = null;
       exchanging = true;

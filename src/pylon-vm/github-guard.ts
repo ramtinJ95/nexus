@@ -303,8 +303,9 @@ function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, Selec
 			if (field.name === "__typename") continue;
 			if (!allowed.has(field.name)) return `the mutation ${field.name} is not on the allow-list`;
 			const args = argumentsOf(field.arguments, vars);
-			const input = args["input"] as Record<string, unknown> | undefined;
-			const reason = eventRefusal(allowed.get(field.name), input?.["event"] ?? args["event"], `${field.name}'s event ${String(input?.["event"] ?? args["event"])}`);
+			const input = args["input"];
+			const event = typeof input === "object" && input !== null && Object.hasOwn(input, "event") ? (input as Record<string, unknown>)["event"] : args["event"];
+			const reason = eventRefusal(allowed.get(field.name), event, `${field.name}'s event ${String(event)}`);
 			if (reason !== null) return reason;
 		}
 	}

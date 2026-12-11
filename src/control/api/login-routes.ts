@@ -129,9 +129,9 @@ export function loginRoutes(
         return view(person);
       }
       const { kind } = login;
-      await store.remove(person, kind);
+      if (kind === "github" && github !== undefined) await github.logout(person);
+      else await store.remove(person, kind);
       if (kind === "chatgpt") chatgpt?.changed(person);
-      if (kind === "github") github?.changed(person);
       return view(person);
     }),
     on(routes.startChatgpt, ownPolicy("sign in to ChatGPT"), async (_, r) => ok(await signIns(chatgpt).start(kit.requirePerson(r, "sign in to ChatGPT")))),

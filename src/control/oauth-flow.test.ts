@@ -46,3 +46,22 @@ test("pendingOAuthSlot tracks expiry, prevents double-claim, and reports exchang
   assert.equal(await claimed, "ok");
   assert.equal(slot.isExchanging(), false);
 });
+
+test("pendingOAuthSlot stops exchanging once a claim that keeps its entry settles", async () => {
+  const slot = pendingOAuthSlot<string>(() => 0);
+  const entry = slot.install("s", 10);
+  await slot.claim(entry, async () => {});
+  assert.equal(slot.isExchanging(), false);
+  assert.equal(slot.peek(), entry, "the taken entry stays until its owner clears it");
+});
+
+test("pendingOAuthSlot refuses to claim an expired entry and never runs its exchange", async () => {
+  let clock = 0;
+  const slot = pendingOAuthSlot<string>(() => clock);
+  const entry = slot.install("s", 10);
+  clock = 10;
+  let exchanged = false;
+  await assert.rejects(slot.claim(entry, async () => { exchanged = true; }), /no longer claimable/);
+  assert.equal(exchanged, false);
+  assert.equal(slot.isExchanging(), false);
+});
