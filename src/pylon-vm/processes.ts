@@ -257,11 +257,12 @@ export class GuestProcesses {
 		for (const entry of this.commands)
 			if (entry[1].final || (await this.read(`${entry[1].path}/done`)) !== null) completed.push(entry);
 		for (const [handle, command] of completed.slice(0, Math.max(0, completed.length - completedLimit))) {
-			if (!command.final) {
-				await command.cursor.catch(() => {});
-				await this.remove(command.path);
-			}
-			this.commands.delete(handle);
+			const prune = command.cursor.catch(() => {}).then(() => {
+				this.commands.delete(handle);
+				return command.final ? undefined : this.remove(command.path);
+			});
+			command.cursor = prune;
+			await prune;
 		}
 	}
 	async status(
@@ -372,6 +373,7 @@ export class GuestProcesses {
 		const kill = command.cursor
 			.catch(() => {})
 			.then(async () => {
+				if (this.commands.get(pid) !== command) throw new Error(expired);
 				if (command.final) return { pid, killRequested: false, running: false };
 				await this.vm.fs.writeFile(`${command.path}/kill`, "kill\n", { signal: this.stopping });
 				return { pid, killRequested: true };
