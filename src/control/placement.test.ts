@@ -11,6 +11,7 @@ import { runningPylon, testCapacity, testObservation } from "../test-support/kit
 import { NoRoom, Refusal } from "./refusal.ts";
 import { freeHeldRoom, placeAuto, placeNear, placementReport, weighNodes } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
+import { backoffMs } from "./reconcile.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { alice, bob, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
@@ -331,6 +332,15 @@ test("on a shared install a person's older start held for memory on another node
   observeNode(s, "rj-other", { total: 64, committed: 64 });
   assert.match(why(older) ?? "", /^rj-other has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory/);
   assert.equal(why(younger), null, "the younger start boots on rj-firebat in the place the older one could not use");
+});
+
+test("on a shared install a person's older start that backs off after a failed spawn takes no place of their cap from a younger start, until its backoff ends", async (t) => {
+  const { s, older, younger, why } = await capAcrossNodes(t);
+  const pylon = s.registry.threads.pylon(older.pylonId)!;
+  s.registry.threads.savePylon({ ...pylon, attempts: { count: 1, last: { at: s.registry.now(), code: "backend", message: "the spawn failed", job: "spawn" } } });
+  assert.equal(why(younger), null, "the younger start boots on rj-firebat while the older one cannot boot");
+  s.registry.threads.savePylon({ ...pylon, attempts: { count: 1, last: { at: s.registry.now() - backoffMs(1), code: "backend", message: "the spawn failed", job: "spawn" } } });
+  assert.match(why(younger) ?? "", new RegExp(`Its places go first to ${older.id}`), "once it may boot again, the older start goes first");
 });
 
 /** A shared install whose alice runs a builder on rj-firebat, which has no memory left, and the review starts her builder's review makes. */

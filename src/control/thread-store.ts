@@ -152,7 +152,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   function markSeen(id: ThreadId, unread: boolean, now = clock(), lastReplyAt?: number | null) {
     if (!unread && lastReplyAt === null) return;
     transaction(() => {
-      sql("UPDATE threads SET seen_at = CASE WHEN ? THEN last_reply_at - 1 ELSE max(coalesce(seen_at, 0), min(max(?, coalesce(last_reply_at, 0)), ?)) END WHERE id = ?").run(unread ? 1 : 0, now, lastReplyAt ?? Number.MAX_SAFE_INTEGER, id);
+      // Through the reply the person saw, which is never past the newest one here, as markSeenBy marks anyone else.
+      sql(`UPDATE threads SET seen_at = CASE WHEN $unread THEN last_reply_at - 1 ELSE max(coalesce(seen_at, 0),
+        CASE WHEN $through IS NULL THEN max($now, coalesce(last_reply_at, 0)) ELSE min(coalesce(last_reply_at, 0), $through) END) END WHERE id = $id`)
+        .run({ $unread: unread ? 1 : 0, $now: now, $through: lastReplyAt ?? null, $id: id });
       updateAttention(id);
     });
   }
@@ -257,7 +260,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   }
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
-    const owner = sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner as Person | undefined;
+    const row = sql("SELECT owner, status FROM threads WHERE id = ?").get(id);
+    const owner = row?.owner as Person | undefined;
+    // A delete removed what the thread ran with, so nothing opens or archives it again.
+    if (row?.status === "deleted" && status !== "deleted") throw new Refusal("conflict", `thread ${id} is deleted`);
     if (isOpenStatus(status) && owner !== undefined && policy.ownerLeft(owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
     transaction(() => {
       sql("UPDATE threads SET status = $status, deleted_at = CASE WHEN $status = 'deleted' THEN coalesce(deleted_at, $at) END WHERE id = $id").run({ $status: status, $at: clock(), $id: id });

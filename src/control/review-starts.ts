@@ -18,6 +18,7 @@ import type { Owed } from "./owed-review.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { landsOnItsOwn } from "./project.ts";
 import { reviewerRequest } from "./prompts.ts";
+import { isOpenStatus } from "./reconcile.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import {
@@ -55,6 +56,8 @@ export interface ReviewStartsDeps {
   secondRule(project: Project, repo: string, number: number): Promise<string | null>;
   secondFor(rule: string, models: Review["models"], project: Project): SecondReviewer;
   toPerson(r: Review, cause: HoldCause, ...items: (Hold | string)[]): Review;
+  /** Drops the builder's open question about its review's holds. */
+  dropHolds(builder: ThreadId): void;
   poll(): Promise<void>;
   retried: LogOnce;
   log: Log;
@@ -63,7 +66,7 @@ export interface ReviewStartsDeps {
 
 export function reviewStarts({
   registry, github, readBrief, startThread, harnessModel, lands, policy, ofReleaseRepo, refuseLanding, heldBehind,
-  secondRule, secondFor, toPerson, poll, retried, log, now,
+  secondRule, secondFor, toPerson, dropHolds, poll, retried, log, now,
 }: ReviewStartsDeps) {
   const definitions = registry.harnesses;
   /** When the loop last tried each owed review's start, by PR, so one that waits reads GitHub as often as the PR watch. */
@@ -195,12 +198,19 @@ export function reviewStarts({
     refuseIfRunning(builder.id);
     // And again for the person's start, since another start may have left a review waiting on them while this one read GitHub.
     if (!request.auto && request.replace !== true) refuseIfReplaces(builder.id, { repo, number });
+    // And the builder, which an archive or a delete may have closed meanwhile, as may its project's setting an automatic start.
+    const status = registry.threads.thread(builder.id)?.status;
+    if (!isOpenStatus(status)) throw new Refusal("conflict", `thread ${builder.id} is ${status ?? "gone"}`);
     if (request.auto) {
+      const latest = registry.projects.project(builder.project);
+      if (latest?.autoReview == null || latest.removed !== undefined) throw new Refusal("conflict", `project ${builder.project} no longer starts reviews on its own`);
       if (registry.reviews.prReviewed(repo, number)) throw new Refusal("conflict", `pull request #${number} got a review while this start read GitHub`);
       const current = registry.reviews.review(builder.id);
       if (current !== null && !settled(current)) throw new Refusal("conflict", `review ${current.id} of ${builder.id} is ${current.phase.kind}, so pull request #${number} waits for it`);
     }
     registry.reviews.saveReview(review);
+    // The new review has asked nothing yet, so a question about holds is the one it replaced, which nothing lands now.
+    dropHolds(builder.id);
     void poll();
     return review;
   }

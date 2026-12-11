@@ -129,7 +129,10 @@ export function sessionActivityStore(db: Db, clock: () => number, deps: SessionA
           if (at < Number(previous.at)) return;
           // The pylon's outbox sends an event again when its acknowledgement was lost, under the ID it was applied with.
           if (event.id !== undefined && at === previous.at && previousIds.includes(event.id)) return;
-          if (at === previous.at && (event.kind === "session.turn-started" || event.kind === "session.heartbeat") && previous.kind !== "session.turn-started" && previous.kind !== "session.heartbeat") return;
+          // At one stamp a heartbeat may be older than the dialog or end reported before it, and the next one comes anyway.
+          // A turn's start is a prompt, which follows a dialog the person answered, but may be the ended turn's own.
+          if (at === previous.at && event.kind === "session.heartbeat" && previous.kind !== "session.turn-started" && previous.kind !== "session.heartbeat") return;
+          if (at === previous.at && event.kind === "session.turn-started" && (previous.kind === "session.turn-ended" || previous.kind === "session.ended")) return;
         } else if (floor !== undefined && at <= floor) return;
         const current = sql("SELECT state, started_at FROM session_activity WHERE thread = ? AND session = ?").get(thread, session);
         // A heartbeat of a turn the order still has running revives the turn's row, which a gap in the node's link longer
