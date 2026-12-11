@@ -1102,6 +1102,23 @@ test("a round asks the person about the holds its head's paths decide as it star
   assert.deepEqual(openHolds(f), []);
 });
 
+test("a review that replaces one asking about its holds drops that question, even while GitHub fails the new review's first read", async (t) => {
+  const f = fixture(t);
+  f.files = dockerfile;
+  const loop = await approved(f, null);
+  assert.equal(openHolds(f).length, 1);
+  assert.equal(f.registry.threads.attention(f.builder), "decision");
+  const other = testPr({ repo: "ramtinJ95/nexus", number: 8, title: "Add the queue" });
+  f.others.set(8, { ...f.snapshot, pr: { ...other }, detail: { ...f.snapshot.detail, head: head2 } });
+  f.registry.prWatches.savePrWatch(f.builder, { links: [{ pr: f.pr, seen: [], failed: false }, { pr: other, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+  f.changes.set(head2, []);
+  f.changes.get = () => { throw new Error("GitHub is down"); };
+  await loop.start(f.builder, { pr: 8, land: null, replace: true });
+  await loop.poll();
+  assert.deepEqual(openHolds(f), [], "nothing asks to land the review that was given up");
+  assert.notEqual(f.registry.threads.attention(f.builder), "decision");
+});
+
 test("holds known only later ask again: the reviewer's reserved case replaces the open question, and a Land answer on a held review is the Land press", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;

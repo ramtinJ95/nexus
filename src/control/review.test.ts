@@ -15,6 +15,7 @@ import { landing } from "./dashboard/cards.ts";
 import { checkBeside, liveNote } from "./wording.ts";
 import { ended, humanLabel, personPhase, roundsSpent } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
+import type { Project } from "../contract/projects.ts";
 import { commentCap, prWatchMs } from "./pr-watch-model.ts";
 import { personNeeds } from "./work-model.ts";
 import { waitOf } from "./queue.ts";
@@ -359,6 +360,37 @@ test("a start that reads GitHub while another leaves a review waiting on the per
   polled.release();
   await assert.rejects(slow, /review .* of pull request #7 is approved and lands once you land it, and a review of #8 would take its place/);
   assert.equal(f.review().id, first.id);
+});
+
+test("a start that reads GitHub while its builder is archived or deleted records no review, and leaves the PR to a later one", async (t) => {
+  for (const status of ["archived", "deleted"] as const) {
+    const f = fixture(t);
+    const loop = f.loop();
+    const polled = f.holdPolls();
+    const slow = loop.start(f.builder, { land: null });
+    await polled.entered;
+    f.registry.threads.setThreadStatus(f.builder, status);
+    polled.release();
+    await assert.rejects(slow, new RegExp(`thread ${f.builder} is ${status}`));
+    assert.equal(f.registry.reviews.review(f.builder), null);
+    assert.equal(f.registry.reviews.prReviewed(f.pr.repo, f.pr.number), false);
+  }
+});
+
+test("an automatic start that reads GitHub while its project stops reviewing on its own, or is removed, records no review", async (t) => {
+  const edits = [(p: Project) => ({ ...p, autoReview: null }), (p: Project) => ({ ...p, removed: { at: 1, by: "nLAPTOP" } })];
+  for (const edit of edits) {
+    const f = fixture(t, { autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+    const loop = f.loop();
+    const polled = f.holdPolls();
+    const slow = loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
+    await polled.entered;
+    f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, edit);
+    polled.release();
+    await slow;
+    assert.equal(f.registry.reviews.review(f.builder), null);
+    assert.equal(f.registry.reviews.prReviewed(f.pr.repo, f.pr.number), false);
+  }
 });
 
 test("a PR runs one review at a time, whichever of its builders starts it, so its rounds stay within one budget", async (t) => {
