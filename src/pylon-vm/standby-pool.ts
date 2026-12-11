@@ -202,6 +202,7 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		if (closed || maxSlots <= 0) return;
 		const ks = keyString(key);
 		if (ready.some((s) => s.keyStr === ks) || [...warming].some((w) => w.keyStr === ks)) return;
+		if (warming.size >= maxSlots) return;
 		if (!hasCapacityToWarm()) return;
 		if (!existsSync(diskPath) || !existsSync(imageAssets)) return;
 

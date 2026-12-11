@@ -225,3 +225,10 @@ test("a warm aborted before it boots frees its slot, so the pool closes empty an
 	await pool.close();
 	assert.deepEqual(pool.stats(), { ready: 0, warming: 0 }, "a warm cut short by close outlives it");
 });
+
+test("concurrent warms of more templates than the pool has slots never keep more standbys than its slots", async (t) => {
+	const { pool, disk, img, key } = await fakePool(t, 10, 10);
+	for (const template of ["tpl-000000000001", "tpl-000000000002", "tpl-000000000003"]) pool.warm({ ...key, template }, disk, img);
+	await until("every warm settles", () => pool.stats().warming === 0);
+	assert.deepEqual(pool.stats(), { ready: 2, warming: 0 });
+});
