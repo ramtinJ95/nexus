@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bootSchema, type Action, type BootSpec, type SandboxRecord } from "./contracts.ts";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { fakeVm, type WritePhase } from "../test-support/fake-vm.ts";
 import { execute } from "./guest.ts";
-import { networkOptions } from "./network.ts";
+import { mutableNetworkOptions, networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import { holdsResume, hooksThenSetup, loadKvm, readIntent, rootfsOptionsFor, runHooks, runResumeSteps, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
@@ -544,6 +544,39 @@ test("a failed controller whose status cannot be saved still closes the guest te
 	await mkdir(join(dir, "status.json"));
 	await assert.rejects(runtime.fail(new Error("the guest stopped answering")));
 	assert.deepEqual(fake.closed, ["ssh", "vm"]);
+});
+
+test("a claim that fails while it specializes the standby fails the controller and closes the VM, rather than leaving it starting", async (t) => {
+	const dir = await tempDir("runtime-claim-", t);
+	const fake = fakeVm(undefined, (cmd) => cmd.startsWith("mkdir -p -m 700 "));
+	const spec = {
+		resources: { cpus: 2, memoryGiB: 4 },
+		allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null,
+	} satisfies BootSpec;
+	const standby = { name: "standby-a", createdAt: "2027-01-01T00:00:00.000Z", config: { diskGiB: 8, workspace: "/workspace" } } as SandboxRecord;
+	const runtime = new SandboxRuntime(dir, standby, spec, { vm: fake.vm, settleMs: 300, state: "standby", mutableNetwork: mutableNetworkOptions(spec, standby.name) });
+	const close = fake.vm.close.bind(fake.vm);
+	let closing: (() => void) | undefined;
+	fake.vm.close = () => new Promise<void>((accept) => (closing = accept)).then(close);
+	const claiming = runtime.claim(dir, { ...standby, name: "pylon-a" }, spec);
+	let ended = false;
+	void claiming.catch(() => {}).finally(() => (ended = true));
+	while (closing === undefined && !ended) await delay(5);
+	assert.equal(runtime.retired, false, "an action refused while the VM closes does not retire the controller yet");
+	closing?.();
+	await assert.rejects(claiming, /Guest command exited 1/);
+	assert.equal(JSON.parse(await readFile(join(dir, "status.json"), "utf8")).state, "failed");
+	assert.deepEqual(fake.closed, ["vm"]);
+	assert.equal(runtime.retired, true, "the controller retires, as one whose boot failed does");
+});
+
+test("a stop queued behind a destroy does nothing, since the VM is already gone", async (t) => {
+	const { fake, runtime } = await runningOnAFakeVm(t, /^$/, "queued");
+	await runtime.handle({ action: "destroy", name: "pylon-a", confirm: "pylon-a" } as Action);
+	await runtime.stop();
+	assert.deepEqual(fake.closed, ["vm"]);
+	assert.equal(fake.checkpoints.length, 0);
+	assert.equal(runtime.retired, false);
 });
 
 test("update-secret swaps a granted secret's new value into the running VM's requests, still only toward its own hosts", async () => {
