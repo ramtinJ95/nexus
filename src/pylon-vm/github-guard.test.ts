@@ -145,6 +145,9 @@ const unprobed: [string, Recorded[]][] = [
 	["REST add a label", [api("POST", `/repos/${repo}/issues/1/labels`, pass, { labels: ["bug"] })]],
 	["create a label", [api("POST", `/repos/${repo}/labels`, refuse(/not on the allow-list/), { name: "new" }), gql(`mutation { createLabel(input:{repositoryId:"R_1", name:"n", color:"fff"}) { clientMutationId } }`, refuse(/createLabel/))]],
 	["gh release create", [api("POST", `/repos/${repo}/releases`, refuse(/not on the allow-list/), { tag_name: "v1" }), req("POST", `https://uploads.github.com/repos/${repo}/releases/1/assets?name=a`, refuse(/only reads/), "x")]],
+	["a review whose event is null, in REST or in GraphQL's input", [api("POST", reviews, refuse(/event null/), { event: null }),
+		gql(`mutation { addPullRequestReview(input:{pullRequestId:"${pr}", event:null}) { clientMutationId } }`, refuse(/event null/)),
+		gql("mutation PullRequestReviewAdd($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { clientMutationId } }", refuse(/event null/), { input: { pullRequestId: pr, event: null } })]],
 	["update a branch from its base", [api("PUT", `/repos/${repo}/pulls/1/update-branch`, refuse(/not on the allow-list/), {}), gql(`mutation { updatePullRequestBranch(input:{pullRequestId:"${pr}"}) { clientMutationId } }`, refuse(/updatePullRequestBranch/))]],
 ];
 
