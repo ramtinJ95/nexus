@@ -7,9 +7,9 @@ import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon } from "./thread-store.ts";
 import type { Thread } from "../contract/threads.ts";
 import type { Room } from "../contract/threads.ts";
-import { runningPylon, testCapacity, testObservation } from "../test-support/kit.ts";
+import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
-import { freeHeldRoom, placeAuto, placeNear, placementReport, weighNodes } from "./placement.ts";
+import { freeHeldRoom, memoryShort, placeAuto, placeNear, placementReport, weighNodes } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import { backoffMs } from "./reconcile.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
@@ -201,6 +201,102 @@ test("a wake counts a held builder's memory until its node reports it freed, so 
   const observed = (committedMemoryGiB: number) => ({ pylons: [], capacity: { memoryGiB: 16, committedMemoryGiB } }) as unknown as Parameters<typeof wakeShort>[2];
   assert.equal(wakeShort(registry, waking, observed(16))?.why, "small has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB", "two held builders still hold their 16 GiB");
   assert.equal(wakeShort(registry, waking, observed(12)), null, "once the node reports one paused, the wake fits");
+});
+
+test("no order of starts, boots, pauses, wakes and deletes commits more memory than a node has, whichever way each start came to its node", () => {
+  const now = Date.now();
+  const sizes: Record<string, number> = { small: 16, middle: 24, large: 32 };
+  const names = Object.keys(sizes) as NodeName[];
+  // `at` is what the node holds of the pylon, and `seen` what its last report said of it.
+  interface Drawn { id: string; node: NodeName; memoryGiB: number; wants: boolean; at: "placed" | "spawning" | "up" | "stopped"; seen: "up" | "stopped" | null; made: number }
+  // On a shared install a start short of room is made and waits in its node's line, so only the planner's check holds it.
+  for (const shared of [false, true]) {
+    // A fixed seed, so a run that fails fails again.
+    let seed = 20261114;
+    const random = () => {
+      seed = seed + 0x6d2b79f5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 2 ** 32;
+    };
+    const pick = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)]!;
+    let pylons: Drawn[] = [];
+    const reported = new Map(names.map((name) => [name, 0]));
+    const line = new Set<string>();
+    const stored = (p: Drawn) => ({ pylonId: `pylon-${p.id}` as PylonId, node: p.node, failed: null, retrying: false, boot: { resources: { cpus: 2, memoryGiB: p.memoryGiB, diskGiB: 10 } } }) as unknown as StoredPylon;
+    const placed = (node: NodeName) => pylons.filter((p) => p.node === node).map((p) => ({
+      pylon: stored(p),
+      thread: { id: p.id, owner: "alice", title: p.id, status: "active", agentTurnRunning: false, createdAt: p.made, lastAgentActivityAt: p.wants ? now : 0, lastHumanActivityAt: p.wants ? now : 0 } as unknown as Thread,
+    }));
+    const record = (name: NodeName): NodeRecord => {
+      const capacity = testCapacity({ memoryGiB: sizes[name]!, committedMemoryGiB: reported.get(name)!, diskFreeGiB: 100_000 });
+      const seen = pylons.filter((p) => p.node === name && p.seen !== null).map((p) => p.seen === "up" ? runningPylon(stored(p).pylonId) : stoppedPylon(stored(p).pylonId));
+      return { name, tailnetHost: `${name}.ts.net`, tailnetNodeId: `n${name}`, state: "online", capacity, observation: testObservation(name, { capacity, artifacts: [image], pylons: seen }) } as NodeRecord;
+    };
+    const registry = {
+      now: () => now,
+      nodes: { nodes: () => names.map(record), node: record },
+      nodeMetrics: { latestHealthSample: () => null },
+      threads: {
+        pylonsWithThreadsOn: placed, pylonsWithThreadsAmong: placed, pylonsWithHeldThreadsOn: () => [], bootHold: () => undefined,
+        pylonsSpawningOn: (node: NodeName) => pylons.filter((p) => p.node === node && p.at === "spawning").map(stored),
+      },
+      placement: { reserved: () => [], heldFor: () => null, inLine: (node: NodeName) => pylons.filter((p) => p.node === node && line.has(p.id)).map((p) => stored(p).pylonId) },
+    } as unknown as Parameters<typeof placeAuto>[0] & Parameters<typeof wakeShort>[0];
+    const counts = { started: 0, refused: 0, booted: 0, held: 0 };
+
+    for (let step = 0; step < 6000; step++) {
+      const roll = random();
+      const one = (fits: (p: Drawn) => boolean) => { const of = pylons.filter(fits); return of.length === 0 ? undefined : pick(of); };
+      if (roll < 0.2) {
+        const memoryGiB = pick([2, 4, 8, 12, 40]);
+        const way = pick(["auto", "named", "near"] as const);
+        const beside = pick(names);
+        try {
+          const placement = way === "auto" ? placeAuto(registry, need(memoryGiB), shared) : way === "near" ? placeNear(registry, need(memoryGiB), beside, false, shared) : { how: "named" as const, node: beside };
+          // As startThread does: `auto` alone has weighed the memory of the node it gives.
+          const tight = placement.how === "auto" ? null : memoryShort(registry, placement.node, need(memoryGiB));
+          if (tight !== null && !(tight.frees && shared)) throw new Refusal("conflict", tight.why);
+          pylons.push({ id: `p${step}`, node: placement.node, memoryGiB, wants: true, at: "placed", seen: null, made: step });
+          counts.started++;
+          const toBoot = pylons.filter((q) => q.node === placement.node && q.wants && q.seen !== "up").reduce((gib, q) => gib + q.memoryGiB, 0);
+          if (!shared) assert.ok(reported.get(placement.node)! + toBoot <= sizes[placement.node]!, `step ${step}: a ${way} start of ${memoryGiB} GiB left ${placement.node} with ${reported.get(placement.node)} GiB committed and ${toBoot} to boot`);
+        } catch (err) {
+          if (!(err instanceof Refusal)) throw err;
+          counts.refused++;
+        }
+      } else if (roll < 0.45) {
+        // The planner's pass over a pylon that is to be up and that its node does not report up.
+        const p = one((p) => p.wants && p.seen !== "up" && (p.at === "placed" || p.at === "stopped"));
+        const short = p === undefined ? null : wakeShort(registry, stored(p), record(p.node).observation!, shared ? { cap: null } : null);
+        if (p !== undefined && short === null) { p.at = "spawning"; line.delete(p.id); counts.booted++; }
+        if (p !== undefined && short !== null) { if (short.for === "memory") line.add(p.id); counts.held++; }
+      } else if (roll < 0.65) {
+        // A node's report. A boot under way may not have reached it yet.
+        const node = pick(names);
+        for (const q of pylons.filter((q) => q.node === node)) {
+          if (q.at === "spawning" && random() < 0.5) q.at = "up";
+          q.seen = q.at === "up" ? "up" : q.at === "placed" || q.seen === null ? null : "stopped";
+        }
+        reported.set(node, pylons.filter((q) => q.node === node && q.at === "up").reduce((gib, q) => gib + q.memoryGiB, 0));
+      } else if (roll < 0.8) {
+        const p = one((p) => p.at === "up");
+        if (p !== undefined) { p.at = "stopped"; p.wants = false; }
+      } else if (roll < 0.9) {
+        const p = one((p) => !p.wants);
+        if (p !== undefined) p.wants = true;
+      } else {
+        const p = one((p) => p.at === "placed" || p.at === "stopped");
+        pylons = pylons.filter((q) => q !== p);
+        if (p !== undefined) line.delete(p.id);
+      }
+      for (const name of names) {
+        const holds = pylons.filter((q) => q.node === name && (q.at === "spawning" || q.at === "up")).reduce((gib, q) => gib + q.memoryGiB, 0);
+        assert.ok(holds <= sizes[name]!, `step ${step}: ${name} holds ${holds} of its ${sizes[name]} GiB`);
+      }
+    }
+    for (const [what, count] of Object.entries(counts)) assert.ok(count > 100, `the run ${what} ${count} times${shared ? " on a shared install" : ""}`);
+  }
 });
 
 test("a move weighs the other nodes by their free memory too", () => {
