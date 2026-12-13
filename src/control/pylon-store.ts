@@ -10,6 +10,7 @@ import { finalCodes, maxAttempts, noAttempts, type FailedAttempt, type RegistryW
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import type { NodeObservation, TerminalStatus } from "../protocol/observations.ts";
+import { withoutControlChars } from "../util/control-chars.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { PylonRecord } from "./tick.ts";
 import { clockSkewMs } from "./thread-worker.ts";
@@ -128,6 +129,13 @@ export function pylonStore(
     return (sql("SELECT thread FROM pylons WHERE id = ?").get(pylonId) as Row | undefined)?.thread as ThreadId | undefined;
   }
 
+  /**
+   * A row's title or description as every reader gets it. The API, the dashboard and the CLI's text and `--json` all
+   * read a preview from here, and `--json` prints U+007F to U+009F as they are, so a control character stops here
+   * and not in each of them. Text of nothing else is no text, as it is in an observation.
+   */
+  const previewText = (stored: unknown) => typeof stored === "string" ? withoutControlChars(stored) || null : null;
+
   /** `observation` is the pylon's node's latest, which a caller that holds it passes so it is not read again. */
   function previews(pylonId: PylonId, observation?: NodeObservation | null): Preview[] {
     const rows = sql("SELECT previews.*, nodes.tailnet_host FROM previews JOIN nodes ON nodes.name = previews.node WHERE pylon = ? ORDER BY service").all(pylonId);
@@ -143,8 +151,7 @@ export function pylonStore(
         pylon: r.pylon as PylonId, service, httpsPort: r.https_port as number,
         ready: r.ready === 1 && (fact === undefined || (fact.state === "ready" && fact.unrouted === undefined)), failed: fact === undefined ? null : previewFailed(fact),
         url: `https://${r.tailnet_host as string}:${r.https_port as number}/`,
-        title: r.title as string | null,
-        description: r.description as string | null,
+        title: previewText(r.title), description: previewText(r.description),
       };
     });
   }

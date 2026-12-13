@@ -9,6 +9,7 @@ import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
 import { operator } from "../foundation/ids.ts";
 import { workerHarness, workerNames } from "../protocol/harnesses.ts";
+import { withoutControlChars } from "../util/control-chars.ts";
 
 const roomText = (r: Room) => `${gib(r.memoryGiB)} GiB memory, ${r.cpus} CPUs and ${gib(r.diskGiB)} GiB disk left`;
 function placementText(p: Placement): string {
@@ -62,10 +63,14 @@ const tokensText = (u: UsageTotals) => u.calls === 0 ? "none counted"
   : `${tokenCount(u.total)} (${tokenColumns.filter((col) => col.field !== "total").map((col) => `${col.short} ${tokenCount(u[col.field])}`).join(", ")})`;
 
 const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
-/** Strips C0, DEL and C1 control characters before printing agent- or repo-supplied preview text to a terminal. */
-const safePreviewText = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+/**
+ * A preview's title or description for a terminal. The control plane strips their control characters as it reads the
+ * row (pylon-store.ts), and one from before it did sends the row as stored, so the last code before the terminal
+ * strips them too. A control plane from before titles sends none.
+ */
+const previewText = (text: string | null | undefined) => text == null ? "" : withoutControlChars(text);
 const previewName = (v: Pick<Preview, "service" | "title">) => {
-  const title = v.title == null ? "" : safePreviewText(v.title);
+  const title = previewText(v.title);
   return title.length === 0 ? v.service : `${title} (${v.service})`;
 };
 
@@ -105,7 +110,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...sessions.map((s) => `session: ${s.harness}${s.title === null ? "" : ` ${JSON.stringify(s.title)}`} ${s.terminal === null ? `as ${s.id}` : `in terminal ${s.terminal}`}, ${s.state === "paused" ? said.paused
       : s.state === "failed" ? `failed: ${s.message}` : s.status}`),
     ...previews.flatMap((v) => {
-      const description = v.description == null ? "" : safePreviewText(v.description);
+      const description = previewText(v.description);
       return [
         `preview: ${previewName(v)} at ${v.url}${v.failed !== null ? `, not ready: ${v.failed}` : v.ready ? "" : ", not ready"}`,
         ...description.length === 0 ? [] : [`  ${description}`],

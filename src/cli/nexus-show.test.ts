@@ -11,7 +11,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ShownThread, Thread } from "../contract/threads.ts";
-import { detailText } from "./thread-text.ts";
+import { detailText, portsText } from "./thread-text.ts";
+import type { Preview } from "../contract/pylon.ts";
 import { personPhase } from "../control/review-model.ts";
 import { reviewSaid } from "../control/wording.ts";
 import type { Question } from "../contract/reviews.ts";
@@ -245,17 +246,38 @@ test("show and ports display a preview's title with its service in brackets, its
     (await s.nexus(["ports", thread.id])).stdout,
     `Port  Service        Preview\n8003  Web App (web)  https://rj-firebat.tail.ts.net:10200/\n8080  api            https://rj-firebat.tail.ts.net:10201/\n`,
   );
+});
 
-  // Control characters stored in preview text are stripped before reaching the terminal.
+test("show and ports print no control character from a stored preview's title or description, as text or as --json, which escapes none from U+007F to U+009F", async (t) => {
+  const s = await setup(t);
+  const thread: Thread = await s.json(["start", "--project", "acme", "--title", "hostile previews"]);
+  const fact = (name: string, port: number): ServiceFact => ({ name, state: "ready", port, declared: true, wantsPreview: true });
+  observeRunning(s, thread, [fact("web", 8003), fact("api", 8080)], [8003, 8080]);
+  // Straight into the rows, as the probe and the observation's parser both refuse or strip these on the way in.
   s.registry.threads.allocatePreviews(thread.pylonId, [
-    { service: "web", title: "\x1b]52;c;YQ==\x07Web\r\n", description: "Desc\x9b31m\nspoof" },
+    { service: "web", title: "\x1b]52;c;YQ==\x07Web\x7f\r\n", description: "Desc\x9b31m\nspoof" },
+    { service: "api", title: "\x9b\x7f", description: "\x1b" },
   ], { first: 10200, last: 10299 });
-  const safeShow = (await s.nexus(["show", thread.id])).stdout;
-  assert.doesNotMatch(safeShow, /[\u001b\u0007\u000d\u009b]/);
-  assert.match(safeShow, /^preview: \]52;c;YQ==Web \(web\) at https:\/\/rj-firebat\.tail\.ts\.net:10200\/\n  Desc31mspoof$/m);
-  const safePorts = (await s.nexus(["ports", thread.id])).stdout;
-  assert.doesNotMatch(safePorts, /[\u001b\u0007\u000d\u009b]/);
-  assert.equal(safePorts.trim().split("\n").length, 3, "ports table stays one row per port");
+  for (const [service, httpsPort] of [["web", 10200], ["api", 10201]] as const) s.registry.threads.apply({ record: "preview", pylonId: thread.pylonId, service, httpsPort, ready: true });
+
+  const outputs = await Promise.all([["show", thread.id], ["ports", thread.id], ["show", thread.id, "--json"], ["ports", thread.id, "--json"]].map(async (args) => (await s.nexus(args)).stdout));
+  // A line feed ends the lines of each output, so it is the one control character they hold.
+  for (const output of outputs) assert.doesNotMatch(output, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  const [show, ports, showJson, portsJson] = outputs as [string, string, string, string];
+  assert.match(show, /^preview: \]52;c;YQ==Web \(web\) at https:\/\/rj-firebat\.tail\.ts\.net:10200\/\n  Desc31mspoof$/m);
+  assert.match(show, /^preview: api at https:\/\/rj-firebat\.tail\.ts\.net:10201\/\n(?!  )/m, "text of nothing but control characters is no title and no description");
+  assert.equal(ports, "Port  Service              Preview\n8003  ]52;c;YQ==Web (web)  https://rj-firebat.tail.ts.net:10200/\n8080  api                  https://rj-firebat.tail.ts.net:10201/\n");
+  const described = (previews: readonly { service: string; title: string | null; description: string | null }[]) => previews.map((p) => [p.service, p.title, p.description]);
+  const clean = [["api", null, null], ["web", "]52;c;YQ==Web", "Desc31mspoof"]];
+  assert.deepEqual(described(JSON.parse(showJson).previews), clean);
+  assert.deepEqual(described(JSON.parse(portsJson).map((l: { preview: object }) => l.preview)).sort(), clean);
+
+  // A control plane from before it stripped them sends the rows as stored, so the CLI's text strips them itself.
+  const stored = (p: Preview): Preview => p.service === "web" ? { ...p, title: "\x1b]52;c;YQ==\x07Web\x7f\r\n", description: "Desc\x9b31m\nspoof" } : { ...p, title: "\x9b\x7f", description: "\x1b" };
+  const older: ShownThread = JSON.parse(showJson);
+  const olderPorts = older.ports!.map((l) => ({ ...l, preview: stored(l.preview!) }));
+  assert.equal(detailText({ ...older, previews: older.previews.map(stored), ports: olderPorts }), show.trimEnd());
+  assert.equal(portsText(olderPorts, thread.id), ports.trimEnd());
 });
 
 test("files, changes and diff read the pylon's checkout, and wait for a paused pylon to run", async (t) => {
