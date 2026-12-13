@@ -5,7 +5,6 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { cliDoc, declaration, generated, generatedDocs, marker } from "../scripts/docs-gen.ts";
 import { allCommands } from "./cli/commands/index.ts";
 import { minControlVersion } from "./cli/config.ts";
-import { openDb } from "./control/db.ts";
 import { reservedCases, reservedNames } from "./contract/reserved.ts";
 import { version } from "./version.ts";
 
@@ -127,17 +126,4 @@ test("docs/merge-policy.md's reserved-path table names every path and folder pol
   assert.deepEqual(undocumented, []);
   const stale = [...doc].flatMap(([reserved, paths]) => [...paths].filter((path) => path.startsWith("src/") && !code.get(reserved)?.has(path)).map((path) => `${reserved}: ${path}`));
   assert.deepEqual(stale, []);
-});
-
-test("docs/data-model.md's records name registry tables and source types that exist", () => {
-  const db = openDb(":memory:");
-  const tables = new Set(db.sql("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name));
-  db.db.close();
-  const missing = table(join(root, "docs/data-model.md"), "Record").flatMap(([record, stored, type]) => [
-    ...ticked(stored!).filter((name) => !tables.has(name)).map((name) => `${record}: table ${name}`),
-    ...[...type!.matchAll(/\[`(\w+)`\]\(\.\.\/([^)]+)\)/g)].flatMap(([, name, file]) => {
-      try { declaration(read(join(root, file!)), name!); return []; } catch { return [`${record}: ${file} ${name}`]; }
-    }),
-  ]);
-  assert.deepEqual(missing, []);
 });

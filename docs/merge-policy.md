@@ -1,6 +1,6 @@
 # Merge policy
 
-The person approved this policy on 2026-10-26. It says when an agent may merge and deploy a pull request without the person, and which changes always go to the person. [The review loop](design.md#the-review-loop-and-landing) applies it on the control plane, and `src/control/policy.ts` holds its checks.
+The person approved this policy on 2026-10-26. It says when an agent may merge and deploy a pull request without the person, and which changes always go to the person. The review loop applies it on the control plane, and `src/control/policy.ts` holds its checks.
 
 ## An agent may merge and deploy without the person
 
@@ -82,7 +82,7 @@ Landing again is `nexus land <thread>`, or the Land button on the builder's page
 
 ## Asking the person
 
-A review asks the person about the holds they may waive as soon as Nexus knows them, rather than once it is merging. When a round starts, the control plane reads the head's change against its base and works out the holds that change decides, such as a reserved path. It asks one [question](design.md#questions-for-the-person) that names every hold a Land press at that head would waive, so the person can answer while the reviewer reads and the check runs. The question's first line names each reserved case by the name this policy gives it, such as "pylon image rebuilds" or "changes to login or auth", and a line per hold says why it holds. Its options are Land and Leave it, and only a deployer may answer it.
+A review asks the person about the holds they may waive as soon as Nexus knows them, rather than once it is merging. When a round starts, the control plane reads the head's change against its base and works out the holds that change decides, such as a reserved path. It asks one question that names every hold a Land press at that head would waive, so the person can answer while the reviewer reads and the check runs. The question's first line names each reserved case by the name this policy gives it, such as "pylon image rebuilds" or "changes to login or auth", and a line per hold says why it holds. Its options are Land and Leave it, and only a deployer may answer it.
 
 Land does what pressing Land did before questions: it waives the holds the question names, at that head and at a rebase of it that leaves the change as it is, and asks for the landing. On a review that the land route takes, the answer is that press. On a review still under way, it records the waiver and the request, and the review lands only once the reviewer approves and the checks pass, as every landing does. That request is for the head and base the question named: a later round at another head or against another base drops it, unless the round carries the approval of the same change on the same base, and the review then stops at approval for the person, as one started without `--land` does. A review started with `--land`, or by its project, keeps the request it had. Leave it waives nothing, and the review holds for the person when it tries to land.
 

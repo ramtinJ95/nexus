@@ -460,7 +460,7 @@ Run these on the **control node**, as the person, not from a pylon. Clearing a h
 
 ### Old releases go once the person agrees
 
-Each release stays under `/opt/nexus/releases` after the links move on, because a pylon's controller keeps running the release it started from. On a node with the probe role, each poll the deployer reports the node's releases to the control plane's `POST /v1/deployer/releases`: each release's name, commit and the bytes it takes, which it reads once and keeps in `/opt/nexus/deployer/release-bytes.json`, the release each link names, the release each role's last install replaced, from its journal, and the releases a process runs from, from `/proc`. The control plane answers with the ones nothing keeps, as [the design's cleanup](../docs/design.md#cleanup) describes, and it keeps the release before each role's current one for a rollback. The deployer checks each again under its lock, skips one a link or a process took up since, renames the rest to `.deleting.<name>` and removes them, and reports what each delete did. A crash midway leaves only a `.deleting.` directory, which the next delete removes. A bootstrap worker from before cleanup reports nothing, so its node's releases are never deleted.
+Each release stays under `/opt/nexus/releases` after the links move on, because a pylon's controller keeps running the release it started from. On a node with the probe role, each poll the deployer reports the node's releases to the control plane's `POST /v1/deployer/releases`: each release's name, commit and the bytes it takes, which it reads once and keeps in `/opt/nexus/deployer/release-bytes.json`, the release each link names, the release each role's last install replaced, from its journal, and the releases a process runs from, from `/proc`. The control plane answers with the ones nothing keeps, as the design's cleanup describes, and it keeps the release before each role's current one for a rollback. The deployer checks each again under its lock, skips one a link or a process took up since, renames the rest to `.deleting.<name>` and removes them, and reports what each delete did. A crash midway leaves only a `.deleting.` directory, which the next delete removes. A bootstrap worker from before cleanup reports nothing, so its node's releases are never deleted.
 
 ### The deployer upgrading itself
 
@@ -488,9 +488,9 @@ The probe runs as the system user `nexus`. These are its paths:
 | `/var/lib/nexus/deployer-wake` | The time of the control plane's last ask to start the node's deployer, which `nexus-deployer.path` watches. `deployerWakeFile` in `probe.json` moves it, and the path unit must then name the same file. |
 | `/opt/nexus/current` | The release the probe runs. |
 
-Images and templates the node no longer needs are deleted from `/var/lib/nexus/artifacts` on their own, as [the design's cleanup](../docs/design.md#cleanup) describes: the control plane sends the probe `POST /v1/cleanup`, and the probe deletes each unless a pylon, a template or a create in progress still needs it. `GET /v1/cleanup` gives the bytes each one takes.
+Images and templates the node no longer needs are deleted from `/var/lib/nexus/artifacts` on their own, as the design's cleanup describes: the control plane sends the probe `POST /v1/cleanup`, and the probe deletes each unless a pylon, a template or a create in progress still needs it. `GET /v1/cleanup` gives the bytes each one takes.
 
-The probe reports the free space of each filesystem that holds one of these paths, `/var/lib/nexus` with its Docker and Gondolin caches, `/var/lib/nexus-control` and `/opt/nexus/releases`. `nexus nodes` marks a node with a filesystem under 10% or 20 GiB free, whichever is larger, and `nexus node <name>` lists each one. No start, wake or template build goes to a node whose pylons' filesystem would keep less than max(10 GiB, 5%) free after the pylon's disk, as [the design's placement](../docs/design.md#placement) describes.
+The probe reports the free space of each filesystem that holds one of these paths, `/var/lib/nexus` with its Docker and Gondolin caches, `/var/lib/nexus-control` and `/opt/nexus/releases`. `nexus nodes` marks a node with a filesystem under 10% or 20 GiB free, whichever is larger, and `nexus node <name>` lists each one. No start, wake or template build goes to a node whose pylons' filesystem would keep less than max(10 GiB, 5%) free after the pylon's disk, as the design's placement describes.
 
 ### A shutdown or reboot pauses the pylons
 
@@ -651,7 +651,7 @@ The login prints a URL to open in your browser. The browser's last step goes to 
 
 ### pi's ChatGPT login in pylons
 
-A project with the `chatgpt` login gives the pi in each new pylon the harness's ChatGPT login, so nobody signs pi in per thread. [The design](../docs/design.md#pis-chatgpt-login-in-a-pylon) describes how. Nothing needs configuring beyond signing the harness in with ChatGPT, as above. A harness on an API key hands out nothing, and a pylon's pi then answers 401.
+A project with the `chatgpt` login gives the pi in each new pylon the harness's ChatGPT login, so nobody signs pi in per thread. The design describes how. Nothing needs configuring beyond signing the harness in with ChatGPT, as above. A harness on an API key hands out nothing, and a pylon's pi then answers 401.
 
 For each project whose pylons should have it, allow the login. `--login` replaces the list, so name every login the project keeps:
 
