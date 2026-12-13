@@ -112,7 +112,7 @@ export class GuestServices {
 			}
 		for (const [name, service] of Object.entries(adHoc === undefined ? {} : z.record(z.string(), z.unknown()).parse(adHoc))) {
 			try {
-				this.adHocConfig[name] = parse(configSchema.shape.services, { [name]: service }, "adhoc.json")[name]!;
+				this.adHocConfig[name] = parse(configSchema.shape.services, { [name]: service }, posix.basename(files.adHoc))[name]!;
 			} catch (error) {
 				console.log(`services: ad hoc service ${name} is not restored: ${(error as Error).message}`);
 			}
