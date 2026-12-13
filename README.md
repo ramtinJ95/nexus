@@ -57,8 +57,8 @@ See [A shared install](deploy/README.md#a-shared-install) and [Each person's own
 ## Documentation
 
 - [How Nexus works](https://ramtinj95.github.io/nexus/), a guided tour of its parts and of what one request does on its way through them ([source](docs/tour/README.md))
-- [Design](docs/design.md)
-- [Data model](docs/data-model.md)
+- Design
+- Data model
 - [Mac CLI and client JSON contract](docs/cli.md)
 - [Deployment](deploy/README.md)
 

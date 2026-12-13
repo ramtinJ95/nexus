@@ -59,7 +59,7 @@ test("converge removes only this pylon's other ports, never another pylon's or a
   assert.deepEqual(tailscale.entries(), { 8443: foreign, 10002: gateway.origin });
 });
 
-// What tailscale 1.102.3 printed for `serve status --json` in S6 (spikes/S6.md), after the steps it ran.
+// What tailscale 1.102.3 printed for `serve status --json` in spike S6, after the steps it ran.
 const s6Status = async (name: string) => JSON.parse(await readFile(new URL(`../../spikes/evidence/logs/s6-status-${name}-json.txt`, import.meta.url), "utf8")) as unknown;
 
 test("the fake tailscale prints what the real one printed for the commands S6 ran", async () => {
