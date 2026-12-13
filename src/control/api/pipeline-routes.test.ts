@@ -9,7 +9,8 @@ import { planningPrefix } from "../agent-protocol.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import type { Thread } from "../../contract/threads.ts";
 import type { ImageId, PylonId, TailnetNodeId } from "../../foundation/ids.ts";
-import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../../test-support/api-kit.ts";
+import type { ReviewLoop } from "../review.ts";
+import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi, attachTo, discoverContractRoutes } from "../../test-support/api-kit.ts";
 
 test("an item is added to a project the pipeline runs for, becomes a queued thread behind the items it is after, and only a person adds, approves or cancels one", async (t) => {
   const s = await testApi(t, { pipeline: true, deployment });
@@ -116,6 +117,41 @@ test("a start after other threads is queued with no row or pylon, until start-qu
   assert.deepEqual(await s.call("DELETE", `/v1/threads/${other.id}`), { status: 200, body: { ...other, status: "deleted" } });
   assert.equal((await s.call("DELETE", `/v1/threads/${other.id}`)).status, 409);
   assert.equal((await s.call("POST", "/v1/threads/th-000000000000/start")).status, 404);
+});
+
+test("every route of a thread refuses a queued one with 409 and the code queued, but those that read, start, cancel, restore or delete the queued start", async (t) => {
+  // A deployer calls, and a review loop is on, so the landing and the review routes get as far as the thread.
+  const s = await testApi(t, { queue: true, deployment, reviews: {} as ReviewLoop });
+  await seedApi(s);
+  const first = (await s.call("POST", "/v1/threads", { project: "acme", title: "First" })).body as Thread;
+  const queued = (await s.call("POST", "/v1/threads", { project: "acme", title: "Then", after: [first.id], message: "Fix the next bug." })).body as QueuedThread;
+  assert.equal(queued.status, "queued");
+  const { api, regexExports } = await discoverContractRoutes();
+  // The routes that act on the queued start itself, which the test above follows.
+  const own = [
+    "GET /v1/queued/{thread}",
+    "POST /v1/threads/{thread}/start",
+    "POST /v1/threads/{thread}/archive",
+    "POST /v1/threads/{thread}/unarchive",
+    "DELETE /v1/threads/{thread}",
+  ];
+  const routes = api.filter((r) => r.path.includes("{thread}")).map((r) => ({ ...r, label: `${r.method} ${r.path}` }));
+  assert.deepEqual(own.filter((label) => !routes.some((r) => r.label === label)), [], "each route named here is a route");
+  const answers: string[] = [];
+  for (const r of routes.filter((r) => !own.includes(r.label))) {
+    const path = r.path.replace("{thread}", queued.id).replace("{port}", "3000").replace(/\{\w+\}/g, "x");
+    const { status, body } = await s.call(r.method, path, r.method === "GET" ? undefined : {});
+    answers.push(`${r.label} ${status} ${body?.code}`);
+  }
+  // An upgrade's path is a pattern, so each is asked by hand, and a new one fails here until it is asked too.
+  assert.deepEqual([...regexExports.keys()].sort(), ["attachRoute", "execRoute", "seedRoute"]);
+  for (const upgrade of ["attach?cols=100&rows=30", "exec?line=echo+hi", "seed?transcript=1"]) {
+    const refused = await attachTo(s.port, `/v1/threads/${queued.id}/${upgrade}`);
+    assert.ok("status" in refused, `${upgrade} opened a socket to a thread with no pylon`);
+    answers.push(`WS /v1/threads/{thread}/${upgrade.split("?")[0]} ${refused.status} ${refused.body?.code}`);
+  }
+  assert.ok(answers.length > 20, `it asked ${answers.length} routes`);
+  assert.deepEqual(answers.filter((answer) => !answer.endsWith(" 409 queued")), []);
 });
 
 test("a queued start is checked as a start is before it is recorded, and needs the GitHub token", async (t) => {

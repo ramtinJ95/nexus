@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { checkoutDir, claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { request } from "node:http";
@@ -25,6 +26,7 @@ import { fakeHarness } from "./fake-harness.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
 import type { JoinedNode } from "../control/node-store.ts";
 import type { Thread } from "../contract/threads.ts";
+import type { ApiRoute } from "../contract/route.ts";
 import type { ImageRollout } from "../control/image-rollout.ts";
 import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";
@@ -475,6 +477,39 @@ export async function withClaude(t: import("node:test").TestContext) {
 }
 
 export const sent = (outcome: "sent" | "queued", resumed = false): CommandResult => ({ kind: "send-worker", outcome, terminal: "t1", resumed });
+
+export interface ContractDiscovery {
+  api: ApiRoute[];
+  routeTables: Map<string, Record<string, ApiRoute>>;
+  regexExports: Map<string, RegExp>;
+}
+
+/** Discovers every ApiRoute table and *Route RegExp exported from src/contract/*.ts. */
+export async function discoverContractRoutes(): Promise<ContractDiscovery> {
+  const files = readdirSync(new URL("../contract/", import.meta.url)).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
+  const api: ApiRoute[] = [];
+  const routeTables = new Map<string, Record<string, ApiRoute>>();
+  const regexExports = new Map<string, RegExp>();
+  for (const file of files) {
+    const mod = await import(new URL(`../contract/${file}`, import.meta.url).href) as Record<string, unknown>;
+    for (const [exp, val] of Object.entries(mod)) {
+      if (val instanceof RegExp && /Route$/.test(exp)) {
+        regexExports.set(exp, val);
+      } else if (val !== null && typeof val === "object" && !Array.isArray(val) && /Routes$/.test(exp)) {
+        const table: Record<string, ApiRoute> = {};
+        for (const [k, entry] of Object.entries(val)) {
+          if (entry !== null && typeof entry === "object" && "method" in entry && "path" in entry) {
+            table[k] = entry as ApiRoute;
+            api.push(entry as ApiRoute);
+          }
+        }
+        if (Object.keys(table).length > 0) routeTables.set(exp, table);
+      }
+    }
+  }
+  api.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+  return { api, routeTables, regexExports };
+}
 
 export async function withQueue(t: import("node:test").TestContext) {
   const s = await testApi(t, { queue: true });
