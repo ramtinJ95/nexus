@@ -19,7 +19,8 @@ import type { PreviewAssignment } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
 import { efforts } from "../protocol/roles.ts";
 import type { PylonId } from "../foundation/ids.ts";
-import { maxPreviewDescriptionLength, maxPreviewTitleLength, previewControlChars, pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
+import { maxPreviewDescriptionLength, maxPreviewTitleLength, pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
+import { controlChars } from "../util/control-chars.ts";
 import { parseJson } from "../foundation/parse.ts";
 import { callTimeoutMs, maxServiceLogLines, servicesActions } from "../guest-contract.ts";
 import { type PylonInfo, pylonInfoFile, type sessionKinds } from "../../images/pylon/nexus-contract.ts";
@@ -104,7 +105,7 @@ const boundedServiceDecl = serviceDecl.superRefine((decl, ctx) => {
     if (decl.preview.title.length > maxPreviewTitleLength) {
       ctx.addIssue({ code: "custom", path: ["preview", "title"], message: `must be at most ${maxPreviewTitleLength} characters` });
     }
-    if (previewControlChars.test(decl.preview.title)) {
+    if (controlChars.test(decl.preview.title)) {
       ctx.addIssue({ code: "custom", path: ["preview", "title"], message: noControlChars });
     }
   }
@@ -112,7 +113,7 @@ const boundedServiceDecl = serviceDecl.superRefine((decl, ctx) => {
     if (decl.preview.description.length > maxPreviewDescriptionLength) {
       ctx.addIssue({ code: "custom", path: ["preview", "description"], message: `must be at most ${maxPreviewDescriptionLength} characters` });
     }
-    if (previewControlChars.test(decl.preview.description)) {
+    if (controlChars.test(decl.preview.description)) {
       ctx.addIssue({ code: "custom", path: ["preview", "description"], message: noControlChars });
     }
   }
@@ -127,7 +128,7 @@ const requestSchema = z.discriminatedUnion("op", [
   z.strictObject({
     op: z.literal("preview"),
     port: z.int().min(1).max(65535),
-    title: previewText.min(1).max(maxPreviewTitleLength, `must be at most ${maxPreviewTitleLength} characters`).refine((s) => !previewControlChars.test(s), noControlChars).optional(),
+    title: previewText.min(1).max(maxPreviewTitleLength, `must be at most ${maxPreviewTitleLength} characters`).refine((s) => !controlChars.test(s), noControlChars).optional(),
   }),
   z.strictObject({ op: z.literal("unpreview"), port: z.int().min(1).max(65535) }),
   z.strictObject({

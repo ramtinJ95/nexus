@@ -9,6 +9,7 @@ import { followWithReconnect, pollUntil } from "./wait.ts";
 import { CliError, OutdatedControl } from "./errors.ts";
 import { call } from "./http.ts";
 import { workerEntryText, workerText } from "./conversation-text.ts";
+import type { WorkerEntry } from "../contract/worker-entry.ts";
 import { createServer as createTcpServer, type Socket } from "node:net";
 import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
@@ -176,6 +177,13 @@ test("conversation-text names non-Claude workers from their harness definition a
     kind: "worker", harness: "codex", session: null, entries: [], dropped: 0, working: false, usageLimit: null, readAt: null,
   });
   assert.equal(emptyCodex, "Codex's transcript has not been read yet. It is read while the pylon runs.");
+});
+
+test("a transcript entry of a kind a newer control plane added prints nothing, and the entries around it print as before", () => {
+  const newer = { kind: "handoff", at: 2, to: "s-2" } as unknown as WorkerEntry;
+  assert.equal(workerEntryText(newer, new Set()), "");
+  const entries: WorkerEntry[] = [{ kind: "prompt", at: 1, from: "person", text: "Check tests" }, newer, { kind: "reply", at: 3, text: "They pass" }];
+  assert.equal(workerText({ kind: "worker", harness: "codex", session: "s-1", entries, dropped: 0, working: false, usageLimit: null, readAt: 1 }), "> Check tests\n\nThey pass");
 });
 
 test("formatError attaches troubleshooting hints outside the socket layer", async (t) => {

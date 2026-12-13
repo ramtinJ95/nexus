@@ -64,6 +64,8 @@ export function workerEntryText(e: WorkerEntry, shown: Set<string>, how?: string
     }
     case "record": return `[record] ${e.type}: ${e.summary}`;
     case "result": case "queue": case "usage": return "";
+    // A newer control plane may serve a kind this CLI cannot name, which prints nothing rather than `undefined`.
+    default: e satisfies never; return "";
   }
 }
 
