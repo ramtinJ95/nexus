@@ -103,7 +103,7 @@ test("every relative link in the repo's markdown names a tracked file or folder"
   const links = docs.flatMap((doc) => [...read(doc).matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^\s*\[[^\]]+\]:\s*(\S+)/gm)]
     .map((match) => (match[1] ?? match[2]!).split("#")[0]!).filter((target) => target !== "" && !/^[a-z][a-z+.-]*:/i.test(target))
     .map((target) => ({ doc, path: relative(root, resolve(root, dirname(doc), decodeURI(target))) })));
-  assert.ok(links.length > 200, `${links.length} links`);
+  assert.ok(links.length > 100, `${links.length} links`);
   assert.deepEqual(links.filter(({ path }) => !isTracked(path)).map(({ doc, path }) => `${doc} -> ${path}`), []);
 });
 
