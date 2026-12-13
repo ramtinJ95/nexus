@@ -111,6 +111,15 @@ test("an inline table is opened and closed only by braces outside strings and co
   assert.deepEqual(crlf.kind === "scrubbed" ? crlf.replaced : crlf, [], "a header ends before its CR");
 });
 
+test("an inline table ends with its line, closed or not, so one left open exempts no secret on a later line or under a later header", () => {
+  const toml = (content: string) => scrubSetup([{ path: ".codex/config.toml", content }], new Set());
+  const refusedAt = (content: string) => { const s = toml(content); return s.kind === "refused" ? s.problems.map((p) => /line \d+, \w+/.exec(p)?.[0]) : s.kind; };
+  assert.deepEqual(refusedAt('[mcp_servers.demo]\nenv_http_headers = { api_key = "REAL_SECRET_VAL" }\n'), "scrubbed", "in the table, the value is the name of a variable");
+  assert.deepEqual(refusedAt('[mcp_servers.demo]\nenv_http_headers = {\napi_key = "REAL_SECRET_VAL"\n'), ["line 3, api_key"]);
+  assert.deepEqual(refusedAt('[mcp_servers.demo]\nenv_http_headers = {\n[mcp_servers.other]\napi_key = "REAL_SECRET_VAL"\n'), ["line 4, api_key"]);
+  assert.deepEqual(refusedAt('[mcp_servers.demo]\nargs = { verbose = true }\n[mcp_servers.demo.env_http_headers]\napi_key = "REAL_SECRET_VAL"\n'), "scrubbed", "and the table of a later header is certain again");
+});
+
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
   for (const [key, value] of [["MCP_TOKEN", "${MCP_TOKEN}"], ["MCP_TOKEN", "$MCP_TOKEN"], ["tokenFile", "~/.config/token"], ["authTokenUrl", "https://auth.example.com/token"], ["maxTokens", "4096"], ["author", "alice-and-bob-2026"], ["model", "claude-sonnet-5-5"]] as const) {
     assert.equal(isSecret(key, value), false, `${key}=${value}`);
