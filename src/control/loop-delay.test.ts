@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
-import { loopFigures, loopMinutes, loopWatch } from "./loop-delay.ts";
+import { loopFigures, loopMinuteMs, loopMinutes, loopMinutesKept, loopWatch } from "./loop-delay.ts";
+import { checkEveryMs } from "./doctor-run.ts";
 
 test("a stretch's figures are how late the loop ran past the sampling interval, and one with no sample ran nothing late", () => {
   const histogram = (count: number, p99Ns: number, maxNs: number) => ({ count, max: maxNs, percentile: (p: number) => { assert.equal(p, 99); return p99Ns; } });
@@ -9,6 +10,11 @@ test("a stretch's figures are how late the loop ran past the sampling interval, 
   assert.deepEqual(loopFigures(histogram(40, 5_820_000_000, 5_820_000_000), 60_000, 1), { overMs: 60_000, p99Ms: 5800, maxMs: 5800, busy: 1 });
   assert.deepEqual(loopFigures(histogram(10, 19_900_000, 20_100_000), 60_000, 0), { overMs: 60_000, p99Ms: 0, maxMs: 0, busy: 0 }, "a sample that came early is not late");
   assert.deepEqual(loopFigures(histogram(0, 0, 0), 12_345, 0.5), { overMs: 12_345, p99Ms: 0, maxMs: 0, busy: 0.5 });
+});
+
+test("the watch keeps the minutes between two health passes, so a pass sees every minute since the last and none twice", () => {
+  // loop-delay.ts cannot take the figure from doctor-run.ts, which imports its type.
+  assert.equal(loopMinutesKept * loopMinuteMs, checkEveryMs);
 });
 
 /** Samples every 20 ms from `from` up to `to`, with the loop at work `busy` of the time, and answers the work done. */

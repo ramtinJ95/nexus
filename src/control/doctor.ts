@@ -17,7 +17,7 @@ import { backupEveryMs, type BackupStatusRead } from "./backup-status.ts";
 import type { TokenAnswer } from "./github.ts";
 import type { TailnetDevice } from "../tailscale.ts";
 import { maxImageFetches } from "./image-store.ts";
-import type { ImageFetch } from "../contract/release.ts";
+import { deployWaitMs, type ImageFetch } from "../contract/release.ts";
 import type { LoopLate } from "./loop-delay.ts";
 import { worst } from "./doctor-model.ts";
 import type { Check, ControlCheckName, DoctorReport, NodeCheckName, NodeSummary, Verdict } from "../contract/reports.ts";
@@ -76,7 +76,7 @@ export const backupMaxAgeMs = backupEveryMs + hour;
  * landing give a rollout outside a busy drain, its build and its health check, and
  * the probes after it.
  */
-export const rolloutMs = 30 * minute;
+export const rolloutMs = deployWaitMs;
 /** The API asks tailscaled for a certificate valid a week and reloads it every 12 hours, so less than this left means renewal fails. */
 export const certificateWarnMs = 6 * day;
 export const certificateFailMs = 2 * day;
