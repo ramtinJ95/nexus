@@ -298,6 +298,7 @@ interface Asked<K extends string> {
   kind: K;
   /** Chosen by the asker, so asking again with one ID asks nothing new. */
   id: string;
+  /** What is asked, in the markdown replies use. It may be several lines. */
   text: string;
   /**
    * Two or more distinct values, one of which the answer names, or none for a Claude worker's ask, which is answered
@@ -309,7 +310,10 @@ interface Asked<K extends string> {
   askedAt: number;
   /** An ask's answer holds a choice per asked question, and `option` sums them up in one line. */
   answer: { option: string; by: TailnetNodeId; at: number; choices?: readonly Choice[] } | null;
-  /** Set once the question closed unanswered, as an archive closes an open failure question. It takes no answer after. */
+  /**
+   * Set once the question closed unanswered, as an archive closes an open failure question or a planning thread's
+   * proposal. It is kept, takes no answer after and holds no attention.
+   */
   withdrawn?: { by: "archive"; at: number };
 }
 
@@ -320,7 +324,7 @@ interface Unreserved { reserved: null }
 export interface ProposalQuestion extends Asked<"proposal">, Unreserved { thread: ThreadId; proposal: Proposal }
 /** A Claude worker's AskUserQuestion call. */
 export interface ClaudeQuestion extends Asked<"ask">, Unreserved { thread: ThreadId; ask: ClaudeAsk }
-/** The holds at the head of the thread's review that answering Land waives, as a Land press there does. */
+/** The holds at the head of the thread's review that answering Land waives, as a Land press there does. Only a deployer answers it. */
 export interface HoldsQuestion extends Asked<"holds"> {
   thread: ThreadId;
   holds: HeldQuestion;
@@ -347,13 +351,16 @@ export interface HeldQuestion { review: string; head: string; base: string | nul
  */
 export interface Proposal { block: string; index: number; key: string; title: string; brief: string; after: readonly string[] }
 
-/** One question of a Claude worker's AskUserQuestion call, as the call's input holds it. */
+/** One question of a Claude worker's AskUserQuestion call, as the call's input holds it. A `preview` is a mockup or snippet to show beside its option. */
 export interface AskedQuestion { question: string; header: string; multiSelect: boolean; options: readonly { label: string; description: string; preview?: string }[] }
 /** A Claude worker's AskUserQuestion call, which the pylon's PermissionRequest hook holds open until it is answered. */
 export interface ClaudeAsk { session: string; toolUseId: string; questions: readonly AskedQuestion[] }
 /** An ask whose dialog the pylon's hook reported waiting, and when the hook started waiting. */
 export interface WaitingAsk { ask: ClaudeAsk; at: number }
-/** The person's answer to one asked question: the options they picked, an answer of their own, and notes. */
+/**
+ * The person's answer to one asked question: the labels of the options they picked, each once, an answer of their own,
+ * and notes for Claude, each of the two trimmed and at most 4000 characters.
+ */
 export interface Choice { picked: readonly string[]; own?: string; notes?: string }
 
 /** A holds question's options. Land on it is a Land press waiving the holds it names. */

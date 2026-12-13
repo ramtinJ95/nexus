@@ -17,17 +17,49 @@ import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 
 /**
  * What a client may branch on in a refusal, beside its message, which is for a person to read, and whether the
- * refusal ends by itself, so the same request asked again later can succeed. A Claude waiting at a prompt waits for
- * a person, so `blocked` does not, and a queued thread starts only once the threads it waits on end, which can take
- * hours, so `queued` does not either. `landing-off` is a landing a shared install refuses, which it never takes, and
- * `pylon-agents-only` is a person's work it refuses, since the control plane's own agent would run it on the install's
- * one model login. `solo-install` is a route only a shared install has.
+ * refusal ends by itself, so the same request asked again later can succeed.
  */
 export type RefusalCode =
-  | "not-running" | "not-ready" | "moved" | "draining"
-  | "blocked" | "queued" | "landing-off" | "pylon-agents-only" | "no-route" | "no-branch" | "too-long"
-  | "probe-too-old" | "probe-unreachable" | "probe-forbidden" | "no-login" | "solo-install" | "no-github-app"
-  | "send-uncertain" | "question-closed" | "upgrade-required";
+  /** The request needs the pylon running before it runs. */
+  | "not-running"
+  /** A Claude worker has no session yet, or is not ready to take a message. */
+  | "not-ready"
+  /** A Claude session's terminal stopped running it before the message was typed. */
+  | "moved"
+  /** A turn the control plane refuses while a deploy drains it. */
+  | "draining"
+  /** Claude waits at a prompt in its terminal. It waits for a person, so the refusal does not end by itself. */
+  | "blocked"
+  /** A thread route asked of a thread that has not started. It starts only once the threads it waits on end, which can take hours, so the refusal does not end by itself either. */
+  | "queued"
+  /** A landing a shared install refuses, which it never takes. */
+  | "landing-off"
+  /** A person's work a shared install refuses, since the control plane's own agent would run it on the install's one model login. */
+  | "pylon-agents-only"
+  /** A path the control plane has no route for. */
+  | "no-route"
+  /** A start that names a branch the project's remote does not have. */
+  | "no-branch"
+  /** A Claude prompt that its project's standing rules push past its limit. */
+  | "too-long"
+  /** A node whose probe cannot take the request, so it needs a newer release of Nexus. */
+  | "probe-too-old"
+  /** A node whose probe does not answer. */
+  | "probe-unreachable"
+  /** A node whose probe refuses the control plane. */
+  | "probe-forbidden"
+  /** A login the request needs is missing, such as its owner's own on a shared install. */
+  | "no-login"
+  /** A route only a shared install has. */
+  | "solo-install"
+  /** A GitHub sign-in on an install with no GitHub App configured. */
+  | "no-github-app"
+  /** An earlier send under the same request ID failed partway, so the agent may have some or all of it. */
+  | "send-uncertain"
+  /** An answer to a question that was already answered, or that nothing waits on any more. */
+  | "question-closed"
+  /** The attach route asked without a WebSocket upgrade. */
+  | "upgrade-required";
 
 /** The state of the thread an earlier start with the same `requestId` made, or `"starting"` while still in flight. */
 export type RequestIdConflictStatus = "starting" | "queued" | "active" | "idle" | "archived" | "deleted" | "cancelled" | "purged";
@@ -79,9 +111,17 @@ export type DesiredPhase = "running" | "reading" | "paused" | "deleted";
 
 export interface ActivityFacts {
   status: ThreadStatus;
+  /** A turn of a session in the pylon runs, as its hooks report, such as a Claude worker's. */
   sessionTurnRunning?: boolean;
+  /**
+   * When that turn's working lease runs out without another report. A dialog that opened during a turn keeps the lease for
+   * 30 minutes from when it opened.
+   */
   sessionActiveUntil?: number;
-  /** A feature expects to message the thread's agent before this, such as a review whose reviewer is reading its pull request. */
+  /**
+   * A feature expects to message the thread's agent before this, such as a review whose reviewer is reading its pull
+   * request, or Nexus resuming a worker whose turn died. Its pylon stays up until then.
+   */
   awaitedUntil?: number;
   agentTurnRunning: boolean; // the pi-durable turn for this thread, known locally
   lastAgentActivityAt: number; // pi-durable turns, Claude hooks and other observed sessions in `working`
@@ -174,6 +214,10 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
   project: ProjectId;
   pylonId: PylonId;
   conversationId: string | null; // set once pi-durable runs the thread's agent
+  /**
+   * The tailnet node ID of the caller that started it, or `nexus-review`, `nexus-check` or `nexus-verify` for a reviewer,
+   * check thread or verify pylon the review loop started.
+   */
   startedBy: string;
   /** The person whose thread it is. A reviewer, check or verify thread is its builder's owner's. */
   owner: Person;
@@ -190,6 +234,7 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
 
 export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, WorkerStop {
   ownerLeft?: true;
+  /** A session in the pylon waits for input, such as a permission prompt. */
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
   sessionWaitingMessage?: string;
