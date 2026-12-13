@@ -4,8 +4,6 @@ Each node runs a probe, which runs the pylon VMs. One machine, `rj-firebat`, als
 
 Upgrade the control plane before the probes. `nexus deploy` does this on its own. Every snapshot carries the probe's contract, and the control plane refuses a snapshot below `minProbeContract` in `src/protocol/observations.ts`, logging `<node>: observe failed: <node> runs a probe of contract N (or of no contract), older than the M this control plane reads`. Until the probe sends a snapshot the control plane reads, the control plane sends it no command, so a session open, a session close or a message to Claude is refused as for a pylon that is not running, having reached nothing, and the CLI and the dashboard wait out the refusal where they wait for a paused pylon. The node still shows online for 30 s after its link went down, and then offline, and its pylons keep running. A release raises `minProbeContract` only after every probe runs one that sends it, so a deploy in this order never meets such a probe. Contracts 2 and 3 are the exceptions: 2 renamed a session's `herdrPane` to `terminal`, and 3 renamed the commands that send to and interrupt a worker, as [the changelog's 0.102.0](../docs/changelog.md#01020) says, so each raised both at once, and a deploy meets such a probe in the seconds between the control plane's upgrade and the probe's. A probe refuses a spawn from a control plane older than itself, while an older probe still runs projects that clone a repository for an upgraded control plane. A boot that needs a secret the control plane hands over, such as `NEXUS_CHATGPT_TOKEN`, goes only to a probe whose snapshot says it takes that secret from the control plane. A probe from before the secret would look for it in its own secret file and fail the thread for good. So in the seconds between the control plane's upgrade and the probe's, such a boot waits, and it goes ahead on the upgraded probe's first snapshot. A probe from before scratch projects cannot start one, so create scratch projects only after every probe is upgraded. A probe that reports a session its last wake failed to bring back, in no terminal, stops a control plane from before session states from storing any observation from that node until the control plane is upgraded too.
 
-CLI 0.11.0 adds `nexus changes <thread> --turn` and `nexus diff <thread> --turn`, also available as Latest turn in the dashboard. Upgrade the control plane to capture these start-of-reply snapshots; no image rebuild is needed. Existing pylons gain a snapshot on their next autonomous turn. Until then, Latest turn reports that no snapshot exists. See [the CLI contract](../docs/cli.md) for the JSON base and failures.
-
 ## Install on a new machine
 
 The installer sets Nexus up on your own machines, for a person or a team starting from nothing. An existing install, such as the home lab's, needs no migration: it keeps running, and `nexus deploy` keeps upgrading it.
@@ -293,7 +291,7 @@ Nodes in `control.json` stay as they are. At each start the control plane follow
 
 ## Deploy a merged commit
 
-From an allowed Mac or other tailnet caller with CLI 0.13.0:
+From an allowed Mac or other tailnet caller:
 
 ```sh
 nexus deploy latest --wait
@@ -352,7 +350,7 @@ Node polling goes directly to the control plane, not through a probe. This keeps
 
 The pure planner in `src/deploy/plan.ts` upgrades control before probes. A machine with both roles reads the release view once per poll, and again when control posts a report the view would show differently, a new commit or a change in health, so its probe plans from control's new report in the same poll. A probe reads the view again after preparation, and switches links only while control's report there is healthy on the desired release. If readiness is lost or cannot be read, it returns to `waiting-for-control` and retries on the next poll without restarting or quarantining the release. Before upgrading control, its worker acquires a persistent 120-second drain lease, renewing it every 20 seconds during preparation. The API blocks start, send and retry while leased. A shared harness gate also blocks PR-watch submissions, counts submissions already entering, and lets their pending messages retry later. Idle is checked against committed harness live and queue documents, including parked runs, not the asynchronously updated registry activity flag. After the build, a final idle check seals the drain before the link moves: this hold does not expire until the worker reports success or finishes rollback. This prevents recovery after a hung worker from restarting over a turn that entered after lease expiry. Idle is checked again immediately before restart. An unsealed preparation lease expires if the worker dies; the fixed worker clears a sealed hold after recovery. If neither worker can run, the person must recover the service and use the [manual drain escape hatch](#manual-drain-escape-hatch) below.
 
-`drainTimeoutMs` defaults to 300000 (maximum 600000). At the deadline a still-running or queued turn refuses the release, releases the drain and reports failure; it is **not** cut off. The harness resumes after restart, but `src/control/harness/slice.test.ts` shows that an in-flight tool is interrupted rather than replayed. That is why timeout does not force a restart.
+`drainTimeoutMs` defaults to 300000 (maximum 600000), and one poll waits for idle no longer than `drainYieldMs` in `src/deploy/worker.ts`, 60 seconds. A turn still running or queued then fails nothing: the worker reports `waiting-for-idle`, keeps the drain and waits again on its next poll; the turn is **not** cut off. The harness resumes after restart, but `src/control/harness/slice.test.ts` shows that an in-flight tool is interrupted rather than replayed. That is why a wait for idle never forces a restart.
 
 The supervisor serializes both roles and manual installers with one root-owned lock. Git lives in `/opt/nexus/deployer/repo`, not a person's checkout. Build uses `deploy/release.sh`, producing `/opt/nexus/releases/<full commit>` with the dashboard client bundled into it and the whole image recipe, `images/pylon/`, which `nexus image build` reads from the release the control plane runs. Preparing a release already ran `npm ci` on the node, so the node reaches the npm registry as before. It now also installs the dev dependencies, esbuild's platform package among them, builds the client and prunes them, and any of these failing stops the release before it is published. Then the normal role installer performs its upgrade steps in preparation mode: no config or secret replacement, no independent link switch or restart. Control uses `control-current`; probe uses `current`. An atomic transaction records the old link before switching. The worker saves the service unit too, restarts, and requires both an active unit and the local API's `/v1/health` answering with the candidate process's commit. `healthTimeoutMs` defaults to 60000 and is bounded to 1000–60000; HTTP response bodies and service commands have deadlines.
 
@@ -574,7 +572,7 @@ Add `/etc/nexus/git_ed25519.pub` to the GitHub account the pylons push as. The k
 
 ### Attach goes through the control plane
 
-`nexus attach <thread>` reaches the pylon's Herdr Core through the control plane's attach route, and the control plane runs Core's client on a pty in the pylon through the node's probe (see `docs/cli.md`). The node needs nothing for it, and nobody needs ssh access to the node. Before CLI 0.9.0, attach ran ssh to the node and a helper, `nexus-attach`, through a sudo rule for the group `nexus-attach`. Earlier installers removed the helper, the rule and the group on every run, so neither node has them. On a machine that never ran one, remove them by hand: `sudo rm -f /usr/local/bin/nexus-attach /etc/sudoers.d/nexus-attach && sudo groupdel nexus-attach`.
+`nexus attach <thread>` reaches the pylon's Herdr Core through the control plane's attach route, and the control plane runs Core's client on a pty in the pylon through the node's probe (see `docs/cli.md`). The node needs nothing for it, and nobody needs ssh access to the node. Attach once ran ssh to the node and a helper, `nexus-attach`, through a sudo rule for the group `nexus-attach`. Earlier installers removed the helper, the rule and the group on every run, so neither node has them. On a machine that never ran one, remove them by hand: `sudo rm -f /usr/local/bin/nexus-attach /etc/sudoers.d/nexus-attach && sudo groupdel nexus-attach`.
 
 Upgrade the control plane before the CLI. An older control plane has no attach route, and `nexus attach` says to upgrade it. Any probe works, old or new.
 
@@ -586,7 +584,7 @@ The control plane runs as the system user `nexus-control`, apart from the probe'
 
 | Path | What it holds |
 | --- | --- |
-| `/etc/nexus/control.json` | The config. `src/control/main.ts` parses it. |
+| `/etc/nexus/control.json` | The config. `src/control/config.ts` parses it. |
 | `/var/lib/nexus-control/registry.db` | The registry. It also keeps each node's health samples for 31 days: about 6 MB per node read once a minute, and 9 MB for one whose page was open all month. |
 | `/var/lib/nexus-control/harness.sqlite` | The harness: every thread's conversation. |
 | `/var/lib/nexus-control/harness-credentials.json` | The harness's model login and installation ID. Mode 0600. |
@@ -769,7 +767,7 @@ To use an external manifest, follow this order (required on an existing install 
 1. Stage the manifest file on the control plane's machine where `nexus-control` can read it — for example `/etc/nexus/agent-setup.json`, owned by `root:nexus-control` with mode `0640`.
 2. Deploy a release that supports `agentSetupFile` (`nexus deploy main --wait`) while `agentSetupFile` is still absent from `/etc/nexus/control.json`.
 3. Add `"agentSetupFile": "/etc/nexus/agent-setup.json"` to `/etc/nexus/control.json` and restart `nexus-control` (`sudo systemctl restart nexus-control`).
-4. Build and roll out the image from a Mac in the control plane's `deployers`, with CLI 0.22.0:
+4. Build and roll out the image from a Mac in the control plane's `deployers`:
 
 ```sh
 nexus image build --wait
@@ -824,7 +822,7 @@ Claude Code denies a model its managed settings deny without an error, and runs 
 
 ### Add a harness
 
-`harnesses` in `/etc/nexus/control.json` adds agent programs beside the built-in ones (`claude-code`, `pi`, `codex` and `shell`), each under an ID of lowercase letters, digits and hyphens that no built-in has:
+`harnesses` in `/etc/nexus/control.json` adds agent programs beside the built-in ones, the keys of `harnesses` in `src/protocol/harnesses.ts`, each under an ID of lowercase letters, digits and hyphens that no built-in has:
 
 ```json
 "harnesses": {

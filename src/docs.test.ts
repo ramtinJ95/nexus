@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { cliDoc, declaration, generated, generatedDocs, marker } from "../scripts/docs-gen.ts";
 import { allCommands } from "./cli/commands/index.ts";
 import { minControlVersion } from "./cli/config.ts";
+import { attentionOf, type Attention, type AttentionFacts } from "./control/attention.ts";
 import { reservedCases, reservedNames } from "./contract/reserved.ts";
 import { version } from "./version.ts";
 
@@ -46,9 +47,19 @@ test("the changelog has one entry per version, newest first, and the newest is s
   assert.deepEqual(unordered, []);
 });
 
-test("only the changelog says what an older control plane does, and only above the CLI's floor", () => {
-  const elsewhere = docs.filter((file) => file !== changelogFile && /A control plane older than \d/.test(read(file))).map((file) => relative(root, file));
-  assert.deepEqual(elsewhere, []);
+// Another program's version reads as one of Nexus's, so the name before it tells them apart.
+const otherPrograms = /\b(?:Herdr|Core|Gondolin)(?: \d+\.\d+\.\d+ and)? $/;
+
+test("only the changelog names a Nexus version at or below the CLI's floor, since the CLI refuses a control plane that old, and it says what an older one does only above the floor", () => {
+  const named = linking.filter((file) => file !== changelogFile).flatMap((file) => {
+    const prose = read(file).replace(/^```[\s\S]*?^```$/gm, "");
+    return [...prose.matchAll(/(?<![\w.@/-])(\d+\.\d+\.\d+)(?!\.\d|[\w/-])/g)]
+      .filter((match) => compare(match[1]!, minControlVersion) <= 0 && !otherPrograms.test(prose.slice(0, match.index)))
+      // A link to the changelog's entry sends the reader to where the version belongs.
+      .filter((match) => !/^\]\([^)]*changelog\.md#/.test(prose.slice(match.index + match[1]!.length)))
+      .map((match) => `${relative(root, file)}: ${prose.slice(Math.max(0, match.index - 40), match.index + match[1]!.length).replace(/\s+/g, " ")}`);
+  });
+  assert.deepEqual(named, []);
   const belowFloor = [...read(changelogFile).matchAll(/A control plane older than (\d+\.\d+\.\d+)/g)]
     .map((match) => match[1]!)
     .filter((v) => compare(v, minControlVersion) <= 0);
@@ -61,6 +72,24 @@ test("the docs' type blocks and holds table are the source they name, which node
 
 test("every TypeScript block in docs/cli.md names the declarations it shows, so none is a hand copy", () => {
   assert.equal([...read(cliDoc).matchAll(marker)].length, [...read(cliDoc).matchAll(/^```ts$/gm)].length);
+});
+
+test("docs/cli.md has no table with a Field or Type column, so a type's fields are shown only by a block the source writes", () => {
+  const headers = [...read(cliDoc).matchAll(/^(\|.*\|)\n\|---/gm)].map((match) => match[1]!);
+  assert.deepEqual(headers.filter((header) => /\|\s*(?:Field|Type)\s*\|/.test(header)), []);
+});
+
+test("the Attention union lists its members in the order attentionOf answers them, which docs/cli.md says is the order the first that holds wins", () => {
+  const shown = [...declaration(read(join(root, "src/contract/attention.ts")), "Attention").matchAll(/^ {2}\| (?:"([^"]+)"|null);?$/gm)].map((match) => match[1] ?? null);
+  const resume = { kind: "resume", why: "", since: 0 } as const;
+  const without: Record<NonNullable<Attention>, Partial<AttentionFacts>> = {
+    failed: { failed: false }, decision: { needs: [resume] }, died: { needs: [] }, parked: { parked: false }, limited: { limited: false },
+    "boot-held": { bootHeld: false }, reply: { lastReplyAt: null }, working: { working: false }, waiting: { waiting: false },
+  };
+  let facts: AttentionFacts = { failed: true, needs: [{ kind: "nudge", since: 0 }, resume], parked: true, limited: true, bootHeld: true, lastReplyAt: 1, seenAt: null, working: true, waiting: true };
+  const answered: Attention[] = [];
+  for (let attention = attentionOf(facts); answered.push(attention), attention !== null; attention = attentionOf(facts)) facts = { ...facts, ...without[attention] };
+  assert.deepEqual(shown, answered);
 });
 
 test("docs-gen copies a declaration whole, with its TSDoc and its last line's comment", () => {

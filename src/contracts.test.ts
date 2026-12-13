@@ -107,6 +107,53 @@ test("every relative link in the repo's markdown names a tracked file or folder"
   assert.deepEqual(links.filter(({ path }) => !isTracked(path)).map(({ doc, path }) => `${doc} -> ${path}`), []);
 });
 
+/** The pages that say how the repo is now. The changelog and the explorations are dated records, and the tour is its own package. */
+const currentDocs = tracked.filter((file) => file === "README.md" || file === "deploy/README.md" || /^docs\/(?!changelog\.md$|explorations\/|tour\/).*\.md$/.test(file));
+
+test("every repo path a current doc writes in code names a tracked file or folder", () => {
+  // A doc's .nexus/ names a project's files, so it is not a root here. A glob or a placeholder names no one path.
+  const named = currentDocs.flatMap((doc) => [...read(doc).matchAll(/`[^`\n]+`/g)]
+    .flatMap(([span]) => span.match(/(?<![\w.$/~-])(?:src|deploy|images|scripts|dev)\/[^\s`"',;:#)]*[\w/]/g) ?? [])
+    .filter((path) => !/[*<{]|\.\.\./.test(path)).map((path) => ({ doc, path })));
+  assert.ok(named.length > 100, `${named.length} paths`);
+  assert.deepEqual([...new Set(named.filter(({ path }) => !isTracked(path)).map(({ doc, path }) => `${doc} names ${path}`))], []);
+});
+
+test("every symbol a current doc places in a source file is declared there, so a type that moves takes its pointers along", () => {
+  const symbol = "`\\w+`";
+  // "`A`, `B` and `C` are in `src/file.ts`", with the file bare or as a link's text, and "[`A`](../src/file.ts)". A name
+  // has to be one whole code span beside "in" or "from" and a source file, which ordinary prose is not.
+  const placed = new RegExp(String.raw`((?:${symbol}(?:, and | and |, ))*${symbol}),? (?:(?:is|are) )?(?:defined )?(?:in|from) \[?${"`"}((?:src|deploy|images|scripts|dev)\/[\w./-]+\.[cm]?[jt]s)${"`"}`, "g");
+  const references = currentDocs.flatMap((doc) => [
+    ...[...read(doc).matchAll(placed)].flatMap(([, names, file]) => [...names!.matchAll(/`(\w+)`/g)].map(([, name]) => ({ doc, name: name!, file: file! }))),
+    ...[...read(doc).matchAll(/\[`(\w+)`\]\(([^)\s#]+\.[cm]?[jt]s)\)/g)].map(([, name, target]) => ({ doc, name: name!, file: relative(root, resolve(root, dirname(doc), target!)) })),
+  ]);
+  assert.ok(references.length > 20, `${references.length} references`);
+  // Declared at any depth, or a member of an interface, a class or an object there. `type Name,` is a line of an import.
+  const undeclared = references.filter(({ name, file }) => !trackedSet.has(file)
+    || !new RegExp(String.raw`^\s*(?:export )?(?:default )?(?:async )?(?:function\*?|class|interface|type|const|let|enum) ${name}\b(?!\s*[,}])|^\s+(?:async )?${name}\??[(:<]`, "m").test(read(file)));
+  assert.deepEqual(undeclared.map(({ doc, name, file }) => `${doc}: ${file} declares no ${name}`), []);
+});
+
+test("no current doc cites a line of a source file, since the number is wrong after the next edit above it", () => {
+  const cited = currentDocs.flatMap((doc) => [...read(doc).matchAll(/\S*\.(?:[cm]?[jt]s|sh|json):\d+|(?:\S+ )?(?<![\w-])lines? \d+/gi)].map(([text]) => `${doc}: ${text}`));
+  assert.deepEqual(cited, []);
+});
+
+test("every section of a doc that the code names is a heading there, so a message never sends an operator to a section that is gone", () => {
+  // The two ways the code names a section: file.md's "The heading", and file.md#the-anchor.
+  const named = tracked.filter((file) => /^src\/.*\.[jt]s$/.test(file) && !/\.test\.[jt]s$/.test(file))
+    .flatMap((file) => [...read(file).matchAll(/([\w./-]+\.md)(?:'s (?:"([^"\n]+)")?|#([\w-]+))/g)].map(([text, doc, heading, anchor]) => ({ file, text, doc: doc!, heading, anchor })));
+  assert.ok(named.length > 1, `${named.length} sections`);
+  const wrong = named.filter(({ doc, heading, anchor }) => {
+    if (!trackedSet.has(doc)) return true;
+    const headings = [...read(doc).matchAll(/^#{1,6}\s+(.+)$/gm)].map((match) => match[1]!.trim());
+    // GitHub's anchor for a heading, as src/docs.test.ts has it.
+    return !(anchor === undefined ? headings : headings.map((h) => h.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-"))).includes(anchor ?? heading ?? "");
+  });
+  assert.deepEqual(wrong.map(({ file, text }) => `${file} names ${text}, which is no heading. After 's, a section is its heading in double quotes`), []);
+});
+
 test("the modules other processes load as they are import nothing, so they need no node_modules or neighbours", () => {
   for (const file of ["src/control/schema.ts", "src/guest-contract.ts", "images/pylon/nexus-contract.ts", "images/pylon/agent-setup/manifest.ts"]) {
     assert.deepEqual(allSpecifiers(read(listed(file))), [], file);
