@@ -118,25 +118,33 @@ const table = (file: string, first: string) => {
 };
 const ticked = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
 
-test("docs/cli.md's command table has a row for every command, with exactly the flags it parses", () => {
+/** What the usages a doc shows, each a command's name and then its arguments and flags, get wrong of the commands and the flags each parses. */
+function misdocumented(usages: readonly string[]): string[] {
   const global = ["--json", "--url", "--socks"];
   const flags = (text: string) => [...text.matchAll(/--[a-z][a-z-]*/g)].map((match) => match[0]).filter((flag) => !global.includes(flag));
   const names = Object.keys(commands).sort((a, b) => b.length - a.length);
   const documented = new Map<string, Set<string>>();
-  for (const [cell] of table(cliDoc, "Command")) {
-    const shown = ticked(cell!)[0];
-    if (shown === undefined) continue;
+  for (const shown of usages) {
     const name = names.find((n) => shown === n || shown.startsWith(`${n} `));
-    assert.ok(name, `no command runs the row ${shown}`);
+    assert.ok(name, `no command runs ${shown}`);
     documented.set(name, new Set([...documented.get(name) ?? [], ...flags(shown)]));
   }
-  const wrong = Object.entries(commands).flatMap(([name, command]) => {
-    if (!documented.has(name)) return [`${name}: no row`];
+  return Object.entries(commands).flatMap(([name, command]) => {
+    if (!documented.has(name)) return [`${name}: not shown`];
     const parsed = new Set(Object.keys(command.options ?? {}).map((option) => `--${option}`));
     const shown = documented.get(name)!;
-    return [...[...parsed].filter((flag) => !shown.has(flag)).map((flag) => `${name}: ${flag} has no row`), ...[...shown].filter((flag) => !parsed.has(flag)).map((flag) => `${name}: ${flag} is not parsed`)];
+    return [...[...parsed].filter((flag) => !shown.has(flag)).map((flag) => `${name}: ${flag} is not shown`), ...[...shown].filter((flag) => !parsed.has(flag)).map((flag) => `${name}: ${flag} is not parsed`)];
   });
-  assert.deepEqual(wrong, []);
+}
+
+test("docs/cli.md's command table has a row for every command, with exactly the flags it parses", () => {
+  assert.deepEqual(misdocumented(table(cliDoc, "Command").flatMap(([cell]) => ticked(cell!).slice(0, 1))), []);
+});
+
+test("the nexus skill's command reference shows every command, with exactly the flags it parses, so an agent that reads it misses none", () => {
+  // Its Commands section alone: the section after it lists the pylon's own nexus, whose preview takes other flags.
+  const section = /^## Commands\n([\s\S]*?)^## /m.exec(read(join(root, ".claude/skills/nexus/references/commands.md")))![1]!;
+  assert.deepEqual(misdocumented(ticked(section).flatMap((span) => span.startsWith("nexus ") ? [span.slice("nexus ".length)] : [])), []);
 });
 
 test("docs/merge-policy.md's reserved-path table names every path and folder policy.ts reserves, and no src/ path it does not", () => {

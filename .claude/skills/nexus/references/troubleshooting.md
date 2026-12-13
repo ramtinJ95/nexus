@@ -16,11 +16,13 @@
 | `attention: limited` | `nexus show <thread>` (shows UTC reset time) | After reset, run `nexus send <thread> continue` (unless control plane enables `resumeAfterUsageLimit`). |
 | `attention: died` | `nexus show <thread>` | Builder turn deaths auto-resume unless `resume.state` is `person`; send a follow-up (`nexus send <thread> ...`) to resume. |
 | `attention: parked` | `nexus show <thread>` | Run `nexus retry <thread>` to restart parked harness tasks. |
+| `attention: boot-held` | `nexus show <thread>` (says why the planner holds the boot) and `nexus nodes` | The planner has held the pylon's boot or wake for a while, such as for memory its node is short of. Nexus boots it once the hold ends; archive the thread to stop it waiting, or free the room it waits for. |
 | `send` fails with `code: "moved"` | `nexus show <thread>` | Retry `nexus send <thread> ...`; Nexus resumes the tracked Claude session in a fresh terminal. |
 
 ## Claude Worker Specifics
 
 ### Logging Claude Code In (Without `CLAUDE_CODE_OAUTH_TOKEN` Secret Grant)
+Without a terminal: `claude setup-token` prints a token, and `nexus login claude` stores it from stdin as your own for your pylons (`nexus logins` shows it is set). Otherwise, inside the pylon:
 1. Confirm `claude` is in the project's logins (`nexus project show <id>`). Add it with `nexus project edit <id> --login claude` (include all desired logins; `--login` replaces the list; applies to new threads).
 2. Open a session if needed (`nexus session open <thread>`), then attach (`nexus attach <thread>` or webview Terminal tab).
 3. Run `/login` and choose the **device-code or paste** flow (browser callbacks stay on your Mac and cannot reach inside the pylon). The login persists on the pylon's disk across pauses.
