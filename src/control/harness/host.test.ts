@@ -80,7 +80,7 @@ test("a judgment's conversation is offered no tools, needs no pylon, and has rep
 
   await reopened.startThread({ threadId: "th-tools", pylonId: "pylon-th-tools" as PylonId });
   await reopened.send("th-tools", "hello", "m1", "followUp");
-  assert.ok((await eventually(() => seen[2] ?? null)).tools.includes("bash"), "a thread's conversation in the same harness is offered the coding tools");
+  assert.deepEqual((await eventually(() => seen[2] ?? null)).tools.toSorted(), ["bash", "edit", "read", "write"], "a thread's conversation in the same harness is offered the coding tools alone, which act in its pylon and nowhere else");
 });
 
 test("each deleted conversation aborted, by a delete or at open, is told to onAborted", async (t) => {

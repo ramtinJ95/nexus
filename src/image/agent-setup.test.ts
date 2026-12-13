@@ -7,6 +7,7 @@ import {
   agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup, type AgentSetup, type InstalledAgentSetup,
 } from "../../images/pylon/agent-setup/manifest.ts";
 import { claudeHooks, installedPackage, installMismatches, pylonProfile } from "../../images/pylon/agent-setup/install.ts";
+import { settleMs } from "../../images/pylon/nexus-outbox.ts";
 import {
   captureSummary, httpsRemote, parseAgentSetupArgs, parseLeaveOut, planAgentSetup, readPiSetup, writeCapturedSetup,
   type Capture, type MacSetup, type PluginFiles,
@@ -101,6 +102,16 @@ test("AskUserQuestion alone runs the ask hook, at its PreToolUse and at its perm
   assert.deepEqual(asks.map(([hook, , , timeout]) => [hook, timeout]), [["PreToolUse", 2], ["PermissionRequest", 86_400]]);
   for (const [, , matcher] of asks) assert.deepEqual(["AskUserQuestion", "Bash", "Write"].filter((tool) => new RegExp(`^(?:${matcher})$`).test(tool)), ["AskUserQuestion"]);
   assert.ok(claudeHooks.every(([hook, , , timeout]) => hook === "PermissionRequest" || timeout <= 2));
+});
+
+test("a turn's snapshot is killed before Claude kills the hook that takes it, and the outbox holds an event until every hook stamped before it has ended", async () => {
+  // Read from the source: the deadline is a parameter's default, and exporting it would change the image.
+  const deadline = /\bdeadlineMs = ([\d_]+)/.exec(await readFile(join(pylonRecipeDir, "nexus-turn.ts"), "utf8"))?.[1];
+  assert.ok(deadline, "nexus-turn.ts gives snapshotTurn's deadline as the default of deadlineMs");
+  const reporting = claudeHooks.filter(([, kind]) => kind !== "ask");
+  const [, , , turnStarted] = reporting.find(([, kind]) => kind === "session.turn-started")!;
+  assert.ok(Number(deadline.replaceAll("_", "")) < turnStarted * 1000, "a snapshot still capturing when Claude kills the hook could include Claude's first edits");
+  for (const [hook, , , timeout] of reporting) assert.ok(timeout * 1000 <= settleMs, `${hook} may still be writing an earlier event when the outbox sends a later one`);
 });
 
 test("a profile installed in a pylon names the openai provider for a model the Mac reaches through openai-codex, and is otherwise unchanged", () => {

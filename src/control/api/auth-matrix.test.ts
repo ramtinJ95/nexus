@@ -10,7 +10,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { transformSync } from "esbuild";
@@ -23,12 +23,11 @@ import { featureRoutes } from "./routes.ts";
 import { pathOf } from "./http-server.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
 import type { NodeName, TailnetNodeId } from "../../foundation/ids.ts";
-import { attachTo, callerOfAnswer, laptop, phone, seedApi, sharedProject, testApi, twoPeople } from "../../test-support/api-kit.ts";
+import { attachTo, callerOfAnswer, discoverContractRoutes, laptop, phone, seedApi, sharedProject, testApi, twoPeople, type ContractDiscovery } from "../../test-support/api-kit.ts";
 import { tailnet } from "../../test-support/people.ts";
 
 const update = process.env.NEXUS_AUTH_MATRIX_UPDATE === "1";
 const matrixFile = new URL("./auth-matrix.txt", import.meta.url);
-const contractDir = new URL("../../contract", import.meta.url);
 const serverFile = new URL("./server.ts", import.meta.url);
 const wsUpgradesFile = new URL("./ws-upgrades.ts", import.meta.url);
 
@@ -87,39 +86,6 @@ interface Probe {
   local?: boolean;
   /** Template path (e.g. /v1/threads/{thread}/messages) when derived from a registered route or shared variant. */
   template?: string;
-}
-
-interface ContractDiscovery {
-  api: ApiRoute[];
-  routeTables: Map<string, Record<string, ApiRoute>>;
-  regexExports: Map<string, RegExp>;
-}
-
-/** Discovers every ApiRoute table and *Route RegExp exported from src/contract/*.ts. */
-async function discoverContractRoutes(): Promise<ContractDiscovery> {
-  const files = readdirSync(contractDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
-  const api: ApiRoute[] = [];
-  const routeTables = new Map<string, Record<string, ApiRoute>>();
-  const regexExports = new Map<string, RegExp>();
-  for (const file of files) {
-    const mod = await import(new URL(`./${file}`, `${contractDir.href}/`).href) as Record<string, unknown>;
-    for (const [exp, val] of Object.entries(mod)) {
-      if (val instanceof RegExp && /Route$/.test(exp)) {
-        regexExports.set(exp, val);
-      } else if (val !== null && typeof val === "object" && !Array.isArray(val) && /Routes$/.test(exp)) {
-        const table: Record<string, ApiRoute> = {};
-        for (const [k, entry] of Object.entries(val)) {
-          if (entry !== null && typeof entry === "object" && "method" in entry && "path" in entry) {
-            table[k] = entry as ApiRoute;
-            api.push(entry as ApiRoute);
-          }
-        }
-        if (Object.keys(table).length > 0) routeTables.set(exp, table);
-      }
-    }
-  }
-  api.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-  return { api, routeTables, regexExports };
 }
 
 /** Every dashboard page route derived directly from dashboard/contract.ts `pageUrls`. */

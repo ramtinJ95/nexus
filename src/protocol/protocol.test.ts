@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
+import { dirname, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../foundation/ids.ts";
@@ -22,6 +23,7 @@ import { connectProbe } from "./client.ts";
 import { withBuiltIns } from "./harnesses.ts";
 import { harnessDefinitionsSchema } from "./agent-kinds.ts";
 import { deadPort, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
+import { allSpecifiers } from "../test-support/specifiers.ts";
 
 const node = "test-node";
 const pylonId = "pylon-th-1";
@@ -566,6 +568,26 @@ test("the probe never loads the control plane's probe client", () => {
     ];
     for (const specifier of specifiers) assert.notEqual(new URL(specifier, file).href, client, `${file.pathname} loads client.ts`);
   }
+});
+
+test("nothing a node runs imports src/control, types included, so only the control plane knows its records and decides", () => {
+  const root = resolve(import.meta.dirname, "../..");
+  const code = (file: string) => /\.(ts|mjs|js)$/.test(file) && !/\.(test|check)\.ts$/.test(file);
+  const nodeSide = ["src/probe", "src/backends", "src/pylon-vm", "src/node-base", "src/deploy", "src/image", "images"]
+    .flatMap((dir) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" }).filter(code).map((file) => join(root, dir, file)));
+  assert.ok(nodeSide.length > 80, "it reads the probe, the backends, the pylon-vm controller, the deployer and the image");
+  // Followed through every file they import, so a shared module at the top of src/ cannot carry the import for them.
+  const seen = new Set<string>();
+  const control: string[] = [];
+  const walk = (file: string, from: string) => {
+    if (relative(root, file).startsWith("src/control/")) control.push(`${relative(root, from)} imports ${relative(root, file)}`);
+    else if (!seen.has(file) && code(file)) {
+      seen.add(file);
+      for (const specifier of allSpecifiers(readFileSync(file, "utf8"))) if (specifier.startsWith(".")) walk(resolve(dirname(file), specifier), file);
+    }
+  };
+  for (const file of nodeSide) walk(file, file);
+  assert.deepEqual(control, []);
 });
 
 test("a transport's peer check names who answered as a ProbeError, and passes on whois's own error", async (t) => {
