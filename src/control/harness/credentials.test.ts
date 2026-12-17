@@ -86,7 +86,7 @@ test("a file that does not parse fails the open instead of minting a new device 
   await assert.rejects(openCredentials(path), /harness-credentials\.json/);
 });
 
-const chatGptModels = "gpt-5.6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-6-astra, gpt-6-luna, gpt-6-sol, gpt-6.1-sol";
+const chatGptModels = "gpt-5.6-luna, gpt-5.6-sol, gpt-5.6-terra, gpt-6-astra, gpt-6-luna, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.3-astra";
 
 test("a ChatGPT login offers only the models ChatGPT offers through Codex, and the error lists them", async (t) => {
   const credentials = await openCredentials(await credentialsPath(t));
@@ -96,6 +96,12 @@ test("a ChatGPT login offers only the models ChatGPT offers through Codex, and t
   await assert.rejects(nexusAgentOff(models, { provider: "openai", modelId: "gpt-5.5" }), {
     message: `harness.model gpt-5.5 is not offered to the harness's openai login. It offers ${chatGptModels}`,
   });
+});
+
+test("a ChatGPT login reaches GPT-6.3 Astra, so the Nexus agent can run on it", async (t) => {
+  const credentials = await openCredentials(await credentialsPath(t));
+  await credentials.store.modify("openai", async () => oauth("a"));
+  assert.equal(await nexusAgentOff(harnessModels(credentials), { provider: "openai", modelId: "gpt-6.3-astra" }), null);
 });
 
 test("an API key offers the API's whole catalog, but no model it lacks", async (t) => {

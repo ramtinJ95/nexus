@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { ConversationId, DocumentObserver, LiveState, TaskId } from "@earendil-works/pi-durable";
+import type { ConversationId, DocumentObserver, LiveState, TaskId, WatchCall } from "@earendil-works/pi-durable";
 import { trackActivity, type AgentFacts } from "./activity.ts";
 
 const conversationId = 7 as ConversationId;
 const taskId = 42 as TaskId;
-const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [] } };
+const busy: LiveState = { run: { taskId: 1 as TaskId, inputs: [], turns: 0 } };
+const limited: LiveState = { runFailure: { taskId, inputs: [], reason: "restart_limit" } };
 
 /** One conversation's pi.live watch, whose changes the test delivers. */
 function fakeLive(initial: LiveState) {
-  let listener: ((value: LiveState) => Promise<void>) | undefined;
+  let listener: ((call: WatchCall<LiveState>, c: typeof context) => Promise<void>) | undefined;
   const observer = {
     watchDoc: async () => ({
       value: initial,
@@ -18,7 +19,7 @@ function fakeLive(initial: LiveState) {
       stop: async () => ({}),
     }),
   } as unknown as DocumentObserver;
-  return { observer, change: (value: LiveState) => listener!(value) };
+  return { observer, change: (value: LiveState) => listener!({ kind: "value", value, ops: [], retired: false }, context) };
 }
 
 const ignore = { onChange: () => {} };
@@ -37,28 +38,23 @@ test("a present run is a running turn, and each pi.live change is activity", asy
   assert.deepEqual(activity.facts("t1"), { agentTurnRunning: false, lastAgentActivityAt: 3000 });
 });
 
-test("a parked task stops its run counting as running until it is retried", async () => {
+test("a run the restart limit ended is parked until a later run starts", async () => {
   const activity = trackActivity(ignore);
   const live = fakeLive(busy);
   await activity.track(live.observer, "t1", conversationId, false, context);
-  assert.equal(activity.facts("t1").agentTurnRunning, true);
-  activity.park(conversationId, taskId);
-  await live.change(busy);
-  assert.equal(activity.facts("t1").agentTurnRunning, false, "progress of a sibling task does not unpark the run");
+  await live.change(limited);
+  assert.equal(activity.facts("t1").agentTurnRunning, false);
   assert.deepEqual(activity.parked("t1"), [taskId]);
-  activity.retried("t1");
+  await live.change({ ...limited, ...busy });
   assert.equal(activity.facts("t1").agentTurnRunning, true);
+  assert.deepEqual(activity.parked("t1"), [], "a run started in the commit that ended the last one keeps its failure, and runs");
 });
 
-test("a run that ends drops its parked tasks", async () => {
+test("a thread is parked at track when its last run ended at the restart limit, and not for another failure", async () => {
   const activity = trackActivity(ignore);
-  const live = fakeLive(busy);
-  await activity.track(live.observer, "t1", conversationId, false, context);
-  activity.park(conversationId, taskId);
-  await live.change({});
-  await live.change(busy);
-  assert.equal(activity.facts("t1").agentTurnRunning, true);
-  assert.deepEqual(activity.parked("t1"), []);
+  await activity.track(fakeLive(limited).observer, "t1", conversationId, false, context);
+  await activity.track(fakeLive({ runFailure: { taskId, inputs: [], reason: "model_error" } }).observer, "t2", 8 as ConversationId, false, context);
+  assert.deepEqual([activity.parked("t1"), activity.parked("t2")], [[taskId], []]);
 });
 
 test("an unknown thread is an error, not an idle thread", () => {
@@ -73,15 +69,11 @@ test("each flip of a running turn is reported once, and the end of a run carries
   await activity.track(live.observer, "t1", conversationId, false, context);
   clock = 2000;
   await live.change(busy);
-  activity.park(conversationId, taskId);
-  activity.retried("t1");
   clock = 3000;
   await live.change({});
   await live.change({});
   assert.deepEqual(reports, [
     ["t1", { agentTurnRunning: true, lastAgentActivityAt: 1000 }],
-    ["t1", { agentTurnRunning: false, lastAgentActivityAt: 2000 }],
-    ["t1", { agentTurnRunning: true, lastAgentActivityAt: 2000 }],
     ["t1", { agentTurnRunning: false, lastAgentActivityAt: 3000 }],
   ]);
 });
@@ -101,19 +93,28 @@ test("an untracked thread is unknown again", async () => {
   assert.throws(() => activity.facts("t1"), /tracks no thread t1/);
 });
 
-test("only a turn ending records a reply, not streaming, parking or retrying", async () => {
+test("only a turn ending records a reply, not streaming", async () => {
   const replies: unknown[] = [];
   const tracker = trackActivity({ ...ignore, now: () => 2000, onReply: (id, at) => replies.push([id, at]) });
   const live = fakeLive({});
   await tracker.track(live.observer, "t1", conversationId, false, context);
   await live.change(busy);
   await live.change(busy);
-  tracker.park(conversationId, taskId);
-  tracker.retried("t1");
   assert.deepEqual(replies, []);
   await live.change({});
   await live.change({});
   assert.deepEqual(replies, [["t1", 2000]]);
+  await tracker.close();
+});
+
+test("a run the restart limit ended records no reply, live or at track", async () => {
+  const replies: unknown[] = [];
+  const tracker = trackActivity({ ...ignore, onReply: (id) => replies.push(id) });
+  const live = fakeLive(busy);
+  await tracker.track(live.observer, "t1", conversationId, false, context);
+  await live.change(limited);
+  await tracker.track(fakeLive(limited).observer, "t2", 8 as ConversationId, true, context);
+  assert.deepEqual(replies, []);
   await tracker.close();
 });
 
@@ -126,11 +127,10 @@ test("the parked state is reported at track and then only when it flips, not on 
   await live.change(busy);
   await live.change(busy);
   assert.deepEqual(parked, [["t1", false]]);
-  tracker.park(conversationId, taskId);
-  tracker.park(conversationId, 43 as TaskId);
-  await live.change(busy);
+  await live.change(limited);
+  await live.change(limited);
   assert.deepEqual(parked, [["t1", false], ["t1", true]]);
-  tracker.retried("t1");
+  await live.change(busy);
   await live.change(busy);
   assert.deepEqual(parked, [["t1", false], ["t1", true], ["t1", false]]);
   await tracker.close();
