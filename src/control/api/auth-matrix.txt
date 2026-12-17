@@ -31,6 +31,8 @@ DELETE /v1/logins/{kind}                          | allow    | allow    | deny:4
 PUT /v1/logins/{kind}                             | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 POST /v1/logins/antigravity/sign-in               | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 PUT /v1/logins/antigravity/sign-in                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/logins/chatgpt-codex/sign-in             | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/logins/chatgpt-codex/sign-in              | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 POST /v1/logins/chatgpt/sign-in                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 PUT /v1/logins/chatgpt/sign-in                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 POST /v1/logins/github/sign-in                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403

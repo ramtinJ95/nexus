@@ -15,14 +15,14 @@ import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
 import { setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
-import { antigravityTokenGrant, chatgptTokenGrant, tokenChecks } from "../protocol/secret-grants.ts";
+import { antigravityTokenGrant, chatgptCodexTokenGrant, chatgptTokenGrant, tokenChecks } from "../protocol/secret-grants.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
 import { ingest } from "./reconcile.ts";
 import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
 import { readProbeKey } from "../node-base/probe-key.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { chatgptToken, harnessModels, loginState, nexusAgentOff, openCredentials } from "./harness/credentials.ts";
+import { chatgptToken, codexLogin, harnessModels, loginState, nexusAgentOff, openCredentials, type CodexLogin } from "./harness/credentials.ts";
 import { senders, type Sender } from "./agent-protocol.ts";
 import { agentOff, gateTurns, judgmentsOnly } from "./harness-policy.ts";
 import { openHarnessHost, type ConversationId, type HarnessHost } from "./harness/host.ts";
@@ -56,7 +56,7 @@ import { imageIdOf } from "../protocol/images.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { tokenHandoff } from "./chatgpt-token.ts";
 import { antigravityLoginFile, antigravityLogins } from "./antigravity-login.ts";
-import { chatgptLogins, githubLogins, type ChatgptSignInFlow } from "./login-flows.ts";
+import { chatgptLogins, codexPasted, githubLogins, piCodexSignIn, type ChatgptSignInFlow } from "./login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
 import { checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
@@ -83,6 +83,10 @@ type NodeAddress = Pick<NodeRecord, "name" | "tailnetHost" | "tailnetNodeId">;
 export interface ControlPlaneOptions {
   /** Reads the token every probe is handed for the chatgpt login. Without it, probes get none. */
   chatgptToken?: () => Promise<string | undefined>;
+  /** The install's Codex login, whose token every probe is handed on a one-person install. Without it, probes get none. */
+  codex?: CodexLogin;
+  /** Stands in for OpenAI's Codex sign-in in tests. */
+  codexSignIn?: ChatgptSignInFlow;
   /** Stand-ins for OpenAI on a shared install: a person's Sign in with ChatGPT, and the refresh of their token. */
   chatgptSignIn?: ChatgptSignInFlow;
   chatgptAccess?: (store: CredentialStore) => Promise<string | undefined>;
@@ -97,7 +101,7 @@ export interface ControlPlaneOptions {
 }
 
 /** Everything but the model login, so src/checks/control/thread-on-node.ts runs this same wiring with a scripted model. */
-export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn, nexusAgentOff: off }: ControlPlaneOptions = {}): Promise<ControlPlane> {
+export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, codex, codexSignIn, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn, nexusAgentOff: off }: ControlPlaneOptions = {}): Promise<ControlPlane> {
   const claudeManaged = await readClaudeManagedSettings(config.claudeManagedSettingsFile);
   let token: string | null = null;
   let appInstallation: ReturnType<typeof installationTokenSource> | null = null;
@@ -144,6 +148,17 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
   const handoff = services.start(chatgptToken === undefined || policy.personScopedLogins ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });
+  // The install's Codex login, like its ChatGPT login, is a one-person install's. A sign-in reaches the probes at once.
+  const codexHandoff = services.start(codex === undefined || policy.personScopedLogins ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptCodexTokenGrant, probes: () => [...probeMap.values()], token: codex.token, log }) });
+  const codexSignIns = codexHandoff === null ? undefined : {
+    login: codex!,
+    signIns: services.start(chatgptLogins({
+      login: codexPasted,
+      logins: { chatgptDevice: async () => "", signedIn: (_, exchange) => codex!.store(exchange) },
+      flow: codexSignIn ?? piCodexSignIn,
+      changed: () => void codexHandoff.poll(),
+    })),
+  };
   const antigravity = policy.personScopedLogins || config.antigravityClientFile === undefined ? undefined
     : antigravityLogins({ file: antigravityLoginFile(config.harness.credentials), clientFile: config.antigravityClientFile, log });
   const antigravityHandoff = services.start(antigravity === undefined ? null : { everyMs: 60_000, ...tokenHandoff({ grant: antigravityTokenGrant, probes: () => [...probeMap.values()], token: antigravity.token, log }) });
@@ -192,6 +207,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         githubAppToken: appToken, guide,
         onSnapshot(node, observation) {
           handoff?.observed(observation);
+          codexHandoff?.observed(observation);
           antigravityHandoff?.observed(observation);
           owners?.observed(node, observation);
           if (policy.ownersCanLeave) retryFailedOfOwnersLeft(registry, node, observation, log);
@@ -322,6 +338,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       ...chatgpt === undefined ? {} : { chatgpt },
       ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
       ...antigravity === undefined ? {} : { antigravity },
+      ...codexSignIns === undefined ? {} : { codex: codexSignIns },
       ...githubIdentity === undefined ? {} : { githubIdentity },
       joins: {
         whois: localApiWhoisNode(tailscaled),
@@ -373,7 +390,7 @@ export async function startSignedIn(config: ControlPlaneConfig, options: Pick<Co
   const models = harnessModels(credentials);
   const off = await nexusAgentOff(models, config.harness.model);
   if (off !== null) console.error(`nexus control plane: ${off}`);
-  return startControlPlane(config, models, { ...options, chatgptToken: () => chatgptToken(models, credentials), ...off === null ? {} : { nexusAgentOff: off } });
+  return startControlPlane(config, models, { ...options, chatgptToken: () => chatgptToken(models, credentials), codex: codexLogin(models, credentials), ...off === null ? {} : { nexusAgentOff: off } });
 }
 
 async function main(configPath: string) {

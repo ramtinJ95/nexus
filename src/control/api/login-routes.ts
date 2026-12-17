@@ -3,8 +3,9 @@ import type { Person } from "../../foundation/ids.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { maxGrantHosts } from "../../contract/own.ts";
-import { githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
+import { codexLoginName, githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
+import type { CodexLogin } from "../harness/credentials.ts";
 import { githubIdentityRefusal, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
 import { tokenFault, type Login, type LoginStore } from "../logins.ts";
 import type { InstallPolicy } from "../install-policy.ts";
@@ -72,6 +73,15 @@ function antigravitySignIns(policy: Pick<InstallPolicy, "personScopedLogins">, a
   throw new Refusal("conflict", "this install has no Antigravity client. Set antigravityClientFile in control.json to the file deploy/README.md describes, and restart nexus-control");
 }
 
+/** The install's Codex login and its sign-in, which only a one-person install has. */
+export interface CodexSignIns { login: CodexLogin; signIns: ChatgptLogins }
+
+function codexSignIns(policy: Pick<InstallPolicy, "personScopedLogins">, codex: CodexSignIns | undefined): CodexSignIns {
+  if (policy.personScopedLogins) throw new Refusal("conflict", `this install has no ${codexLoginName} login, as it is a shared install, where pi is off. Codex there runs on each person's own nexus login chatgpt`);
+  if (codex !== undefined) return codex;
+  throw new Refusal("conflict", "this control plane holds no Codex login, as it runs without the harness's credentials");
+}
+
 function githubSignIns(github: GithubLogins | undefined): GithubLogins {
   if (github !== undefined) return github;
   throw new Refusal("conflict", "this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github", "no-github-app");
@@ -84,6 +94,7 @@ export function loginRoutes(
   chatgpt?: ChatgptLogins,
   github?: GithubLogins,
   antigravity?: AntigravityLogins,
+  codex?: CodexSignIns,
 ): readonly RouteEntry[] {
   const keys = keyLogins(kit.policy, kit.registry.harnesses);
   const heldOf = async (person: Person, grant: SecretGrant) => (await store.own(person)).secrets.find((secret) => secret.name === grant.name);
@@ -92,7 +103,8 @@ export function loginRoutes(
     const { secrets } = await store.own(person);
     return Object.fromEntries([...keys].map(([harness, grant]) => [harness, secrets.some((secret) => isKey(secret, grant))]));
   };
-  const loginsOf = async (person: Person) => ({ person, set: { ...await store.kinds(person), ...await keysSet(person) }, broken: await store.broken(person) });
+  const codexSet = async () => codex === undefined ? {} : { [codexLoginName]: await codex.login.signedIn() };
+  const loginsOf = async (person: Person) => ({ person, set: { ...await store.kinds(person), ...await keysSet(person), ...await codexSet() }, broken: await store.broken(person) });
   const view = async (person: Person) => ok(await loginsOf(person));
 
   return [
@@ -121,8 +133,14 @@ export function loginRoutes(
       return view(person);
     }),
     on(routes.remove, ownPolicy("remove a login"), async (params, r) => {
-      const login = loginNamed(params.kind, keys);
       const person = kit.requirePerson(r, "remove a login");
+      if (params.kind === codexLoginName) {
+        const { login, signIns } = codexSignIns(kit.policy, codex);
+        await login.remove();
+        signIns.changed(person);
+        return view(person);
+      }
+      const login = loginNamed(params.kind, keys);
       if ("key" in login) {
         const held = await heldOf(person, login.key);
         if (held !== undefined && isKey(held, login.key)) await store.removeSecret(person, held.name);
@@ -139,6 +157,14 @@ export function loginRoutes(
       const person = kit.requirePerson(r, "finish a ChatGPT sign-in");
       const url = singleStringField(await r.body(), "url");
       await signIns(chatgpt).finish(person, url);
+      return view(person);
+    }),
+    on(routes.startCodex, ownPolicy("sign the install in to Codex"), async (_, r) =>
+      ok(await codexSignIns(kit.policy, codex).signIns.start(kit.requirePerson(r, "sign the install in to Codex")))),
+    on(routes.finishCodex, ownPolicy("finish a Codex sign-in"), async (_, r) => {
+      const person = kit.requirePerson(r, "finish a Codex sign-in");
+      const url = singleStringField(await r.body(), "url");
+      await codexSignIns(kit.policy, codex).signIns.finish(person, url);
       return view(person);
     }),
     on(routes.startAntigravity, ownPolicy("sign in to Antigravity"), async () => ok(await antigravitySignIns(kit.policy, antigravity).start())),

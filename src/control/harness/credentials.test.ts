@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
-import { chatgptToken, harnessModels, nexusAgentOff, openCredentials } from "./credentials.ts";
+import { chatgptToken, codexLogin, harnessModels, nexusAgentOff, openCredentials } from "./credentials.ts";
+import { codexSignedOut } from "../../protocol/secret-grants.ts";
 import { tempDir } from "../../test-support/kit.ts";
 
 async function credentialsPath(t: import("node:test").TestContext): Promise<string> {
@@ -112,7 +113,7 @@ test("a harness that is not signed in turns the Nexus agent off and says how to 
   t.after(() => { if (key !== undefined) process.env.OPENAI_API_KEY = key; });
   const models = harnessModels(await openCredentials(await credentialsPath(t)));
   assert.match((await nexusAgentOff(models, { provider: "openai", modelId: "gpt-6-astra" }))!, /^The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token\. .*node src\/control\/login\.ts/);
-  await assert.rejects(nexusAgentOff(models, { provider: "openai-codex", modelId: "gpt-6-astra" }), /names provider openai-codex, but the harness has only openai/);
+  await assert.rejects(nexusAgentOff(models, { provider: "anthropic", modelId: "claude-sonnet-5-5" }), /names provider anthropic, but the harness has only openai, openai-codex/);
 });
 
 test("the token probes are handed is the ChatGPT login's access token, refreshed with ten minutes left, and never an API key", async (t) => {
@@ -138,4 +139,57 @@ test("the token probes are handed is the ChatGPT login's access token, refreshed
 
   await credentials.store.modify("openai", async () => ({ type: "api_key", key: "sk-test" }));
   assert.equal(await chatgptToken(models, credentials), undefined);
+});
+
+/** An access token as OpenAI's Codex client issues it, a JWT naming the account. Not a real one. */
+const codexJwt = (account: string, n: number) => [
+  Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
+  Buffer.from(JSON.stringify({ n, "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url"),
+  "c2ln",
+].join(".");
+
+test("the Codex login is its own provider beside the ChatGPT login: its token is handed, refreshed through the Codex client with ten minutes left, or the signed-out stand-in", async (t) => {
+  const credentials = await openCredentials(await credentialsPath(t));
+  const models = harnessModels(credentials);
+  const login = codexLogin(models, credentials);
+  assert.equal(await login.token(), codexSignedOut);
+  assert.equal(await login.signedIn(), false);
+
+  await credentials.store.modify("openai", async () => ({ type: "oauth", access: "chatgpt-access", refresh: "chatgpt-refresh", expires: Date.now() + 3_600_000 }));
+  assert.equal(await login.token(), codexSignedOut, "the ChatGPT login is not the Codex one");
+  await login.store(async () => ({ type: "oauth", access: codexJwt("acct-1", 1), refresh: "codex-refresh-1", expires: Date.now() + 11 * 60_000, accountId: "acct-1" }));
+  assert.equal(await login.signedIn(), true);
+  assert.equal(await login.token(), codexJwt("acct-1", 1));
+
+  const fetched: string[] = [];
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (input, init) => {
+    fetched.push(`${String(input)} ${String(init?.body)}`);
+    return Response.json({ access_token: codexJwt("acct-1", 2), refresh_token: "codex-refresh-2", expires_in: 3600 });
+  };
+  await credentials.store.modify("openai-codex", async (current) => ({ ...current!, expires: Date.now() + 9 * 60_000 }));
+  assert.equal(await login.token(), codexJwt("acct-1", 2));
+  assert.deepEqual(fetched, ["https://auth.openai.com/oauth/token grant_type=refresh_token&refresh_token=codex-refresh-1&client_id=app_EMoamEEZ73f0CkXaXp7hrann"]);
+  const stored = await credentials.store.read("openai-codex");
+  assert.equal(stored?.type === "oauth" ? stored.refresh : undefined, "codex-refresh-2", "the rotated refresh token is stored");
+  assert.equal(await chatgptToken(models, credentials), "chatgpt-access", "and the ChatGPT login is left as it was");
+
+  await login.remove();
+  assert.equal(await login.token(), codexSignedOut);
+  assert.equal(await login.signedIn(), false);
+  assert.deepEqual(await credentials.store.list(), [{ providerId: "openai", type: "oauth" }]);
+});
+
+test("a Codex logout during a sign-in's exchange lands after it, so the install ends signed out", async (t) => {
+  const credentials = await openCredentials(await credentialsPath(t));
+  const login = codexLogin(harnessModels(credentials), credentials);
+  const exchange = Promise.withResolvers<Credential>();
+  const signingIn = login.store(() => exchange.promise);
+  await new Promise((resolve) => setImmediate(resolve));
+  const loggingOut = login.remove();
+  exchange.resolve({ type: "oauth", access: codexJwt("acct-1", 1), refresh: "r", expires: Date.now() + 3_600_000 });
+  await Promise.all([signingIn, loggingOut]);
+  assert.equal(await login.signedIn(), false);
+  assert.equal(await login.token(), codexSignedOut);
 });

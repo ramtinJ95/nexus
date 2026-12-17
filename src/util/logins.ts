@@ -3,7 +3,7 @@
  * derive their types and lists from one table:
  * - `PersonLoginKind`: logins a person stores for their own pylons (`claude`, `github`, `chatgpt`)
  * - `TokenKind`: person logins stored as a token from stdin (`claude`, `github`)
- * - `SignInFlow`: sign-in flows runnable via `nexus login <flow>` (`claude`, `chatgpt`, `antigravity`)
+ * - `SignInFlow`: sign-in flows runnable via `nexus login <flow>` (`claude`, `chatgpt`, `chatgpt-codex`, `antigravity`)
  */
 export const loginTable = {
   claude: {
@@ -21,6 +21,12 @@ export const loginTable = {
   chatgpt: {
     label: "ChatGPT",
     person: true,
+    signInFlow: true,
+    tokenCheck: null,
+  },
+  "chatgpt-codex": {
+    label: "ChatGPT for Codex",
+    person: false,
     signInFlow: true,
     tokenCheck: null,
   },

@@ -8,7 +8,10 @@ import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, dir, ph
 import { tailnet } from "../../test-support/people.ts";
 import { githubIdentity, loginStore, NoGithubIdentity } from "../logins.ts";
 import { chatgptRedirect } from "../../contract/logins.ts";
-import { chatgptLogins, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
+import type { Credential } from "@earendil-works/pi-ai";
+import { chatgptLogins, chatgptSignInMs, codexPasted, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
+import type { CodexLogin } from "../harness/credentials.ts";
+import { codexSignedOut } from "../../protocol/secret-grants.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import type { GitHubDeviceFlow } from "../github-app.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
@@ -488,4 +491,45 @@ test("on a solo install the Antigravity routes start a sign-in, pass the pasted 
   assert.deepEqual((await s.call("PUT", "/v1/logins/antigravity/sign-in", { code: "4/0made-up" })).body, { state: "signed-in" });
   assert.deepEqual(codes, ["4/0made-up"]);
   assert.equal((await s.call("PUT", "/v1/logins/antigravity/sign-in", { code: "4/0made-up", url: "x" })).status, 400, "the body is the code alone");
+});
+
+test("on a solo install the Codex routes sign the install in from a person's laptop, list it among the logins, and sign it out", async (t) => {
+  let held: Credential | undefined;
+  const codexLogin: CodexLogin = {
+    token: async () => held?.type === "oauth" ? held.access : codexSignedOut,
+    signedIn: async () => held !== undefined,
+    store: async (exchange) => { held = await exchange(); },
+    remove: async () => { held = undefined; },
+  };
+  const flow: ChatgptSignInFlow = async (_deviceId, interaction) => {
+    interaction.notify({ type: "auth_url", url: "https://auth.openai.com/oauth/authorize?state=codex-state" });
+    const pasted = new URL(await interaction.prompt({ type: "manual_code", message: "paste" }));
+    return { type: "oauth", access: `codex-${pasted.searchParams.get("code")}`, refresh: "r", expires: Date.now() + 3_600_000 };
+  };
+  const changed: Person[] = [];
+  const signIns = chatgptLogins({ login: codexPasted, logins: { chatgptDevice: async () => "", signedIn: (_, exchange) => codexLogin.store(exchange) }, flow, changed: (person) => { changed.push(person); } });
+  t.after(() => signIns.close());
+  const s = await testApi(t, { codex: { login: codexLogin, signIns } });
+  s.callAs(phone);
+  assert.equal(((await s.call("GET", "/v1/logins")).body as { set: Record<string, boolean> }).set["chatgpt-codex"], false);
+  assert.equal(((await s.call("POST", "/v1/logins/chatgpt-codex/sign-in")).body as { url: string }).url, "https://auth.openai.com/oauth/authorize?state=codex-state");
+  const finished = await s.call("PUT", "/v1/logins/chatgpt-codex/sign-in", { url: "http://localhost:1455/auth/callback?code=made-up&state=codex-state" });
+  assert.equal((finished.body as { set: Record<string, boolean> }).set["chatgpt-codex"], true);
+  assert.equal(await codexLogin.token(), "codex-made-up");
+  assert.ok(!JSON.stringify(finished.body).includes("codex-made-up"), "no route answers the token");
+  assert.equal(changed.length, 1);
+  const removed = await s.call("DELETE", "/v1/logins/chatgpt-codex");
+  assert.equal((removed.body as { set: Record<string, boolean> }).set["chatgpt-codex"], false);
+  assert.equal(await codexLogin.token(), codexSignedOut);
+  assert.equal(changed.length, 2, "a sign-out hands the probes the stand-in at once");
+});
+
+test("a shared install refuses the Codex routes, as pi is off there, and lists no Codex login", async (t) => {
+  const s = await shared(t);
+  const refused = await s.call("POST", "/v1/logins/chatgpt-codex/sign-in");
+  assert.equal(refused.status, 409);
+  assert.match(JSON.stringify(refused.body), /shared install, where pi is off/);
+  assert.equal((await s.call("PUT", "/v1/logins/chatgpt-codex/sign-in", { url: "http://localhost:1455/auth/callback?code=c&state=s" })).status, 409);
+  assert.equal((await s.call("DELETE", "/v1/logins/chatgpt-codex")).status, 409);
+  assert.deepEqual((await s.call("GET", "/v1/logins")).body, { person: alice, set: none, broken: {} });
 });

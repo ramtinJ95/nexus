@@ -13,9 +13,11 @@ import { z } from "zod";
 import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { createModels, ModelsError, type Models, type ModelsErrorCode, type MutableModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { writeAtomic } from "../../foundation/atomic-write.ts";
+import { codexSignedOut } from "../../protocol/secret-grants.ts";
 import { keyedSerialQueue, serialQueue } from "../../util/single-flight.ts";
 
 const fileSchema = z.strictObject({
@@ -38,13 +40,17 @@ export interface HarnessCredentials {
  */
 const chatGptModelIds: ReadonlySet<string> = new Set(Object.values(OPENAI_CODEX_MODELS).map((model) => model.id));
 
-/** The models the harness may use: OpenAI, through Sign in with ChatGPT or an API key, from these credentials. */
+/**
+ * The models the harness may use: OpenAI, through Sign in with ChatGPT or an API key, from these credentials. It also
+ * holds the install's Codex login, under pi-ai's `openai-codex` provider, so the same store keeps and refreshes it.
+ */
 export function harnessModels(credentials: HarnessCredentials): MutableModels {
   const models = createModels({ credentials: credentials.store });
   models.setProvider({
     ...openaiProvider(),
     filterModels: (all, credential) => credential?.type === "oauth" ? all.filter((model) => chatGptModelIds.has(model.id)) : all,
   });
+  models.setProvider(openaiCodexProvider());
   return models;
 }
 
@@ -93,6 +99,58 @@ export async function loginState(models: Models, model: ModelRef): Promise<Login
 export async function chatgptToken(models: Models, credentials: HarnessCredentials): Promise<string | undefined> {
   if ((await credentials.store.read("openai"))?.type !== "oauth") return undefined;
   return (await models.getAuth("openai", { minOAuthValidityMs: 10 * 60_000 }))?.auth.apiKey;
+}
+
+/** pi-ai's provider of the install's Codex login, whose token chatgpt.com's Codex routes take and api.openai.com's do not. */
+export const codexProvider = "openai-codex";
+
+/**
+ * The access token of the install's Codex login, which every probe is handed for pylons' pi `openai-codex` provider and
+ * Codex tools, or `codexSignedOut` while it has none, so a pylon that needs it still starts and says it is signed out.
+ * It is refreshed with ten minutes left, as the ChatGPT login's is.
+ */
+export async function codexToken(models: Models, credentials: HarnessCredentials): Promise<string> {
+  if ((await credentials.store.read(codexProvider))?.type !== "oauth") return codexSignedOut;
+  const auth = (await models.getAuth(codexProvider, { minOAuthValidityMs: 10 * 60_000 }))?.auth.apiKey;
+  if (auth === undefined) throw new Error("the Codex login gave no access token");
+  return auth;
+}
+
+/** The install's Codex login on a one-person install, which the control plane holds beside its ChatGPT login. */
+export interface CodexLogin {
+  /** What every probe is handed under the Codex login's grant: its access token, or `codexSignedOut`. */
+  token(): Promise<string>;
+  signedIn(): Promise<boolean>;
+  /** Stores the credential a sign-in's exchange gives, in place of any before it. The exchange runs in the provider's turn, so a logout during it lands after it. */
+  store(exchange: () => Promise<Credential>): Promise<void>;
+  remove(): Promise<void>;
+}
+
+export function codexLogin(models: Models, credentials: HarnessCredentials): CodexLogin {
+  return {
+    token: () => codexToken(models, credentials),
+    signedIn: async () => (await credentials.store.read(codexProvider))?.type === "oauth",
+    store: async (exchange) => {
+      await credentials.store.modify(codexProvider, () => exchange());
+    },
+    remove: () => credentials.store.delete(codexProvider),
+  };
+}
+
+/**
+ * The Codex login, through pi-ai's `openai-codex` flow, stored in the credentials. It takes the flow's browser login,
+ * as `nexus login chatgpt` does, whose redirect the person pastes back into the `manual_code` prompt from another
+ * machine, rather than its device-code login, which OpenAI can have off for an account.
+ */
+export async function loginCodex(models: MutableModels, interaction: AuthInteraction): Promise<void> {
+  await models.login(codexProvider, "oauth", {
+    ...interaction,
+    prompt: async (prompt) => {
+      if (prompt.type !== "select") return await interaction.prompt(prompt);
+      if (!prompt.options.some((option) => option.id === "browser")) throw new Error("pi-ai's Codex login offers no browser login");
+      return "browser";
+    },
+  });
 }
 
 /**

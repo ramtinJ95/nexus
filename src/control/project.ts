@@ -1,5 +1,5 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
-import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
+import { anthropicApiHost, chatgptCodexTokenGrant, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity } from "../protocol/spawn.ts";
 import type { HarnessLogin } from "../protocol/harnesses.ts";
 import type { AutoReview, Project } from "../contract/projects.ts";
@@ -22,13 +22,13 @@ export interface OwnerReach { hosts: readonly string[]; secrets: readonly Secret
 export const noReach: OwnerReach = { hosts: [], secrets: [] };
 
 /**
- * What a new thread's pylon is granted: the project's grants, plus the ChatGPT token when the project has the chatgpt
- * login. With `owner`, on a shared install, the owner's own Claude, GitHub and ChatGPT logins and their own secrets take
+ * What a new thread's pylon is granted: the project's grants, plus the ChatGPT token and the install's Codex login's
+ * token when the project has the chatgpt login. With `owner`, on a shared install, the owner's own Claude, GitHub and ChatGPT logins and their own secrets take
  * the place of any grant a project makes of those names, so no person's edit of a project decides where another
  * person's token goes. The ChatGPT token there is the owner's own login, never the harness's, which is the install's one.
  */
 export function bootSecrets(project: Project, owner?: OwnerReach): readonly SecretGrant[] {
-  if (owner === undefined) return project.logins.includes("chatgpt") ? [...project.secrets, chatgptTokenGrant] : project.secrets;
+  if (owner === undefined) return project.logins.includes("chatgpt") ? [...project.secrets, chatgptTokenGrant, chatgptCodexTokenGrant] : project.secrets;
   const owners = [...Object.values(ownerGrants), ...owner.secrets];
   return [...project.secrets.filter((grant) => !ownerOnlyNames.includes(grant.name) && !owners.some((own) => own.name === grant.name)), ...owners];
 }
