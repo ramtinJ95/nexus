@@ -44,6 +44,8 @@ export interface Project {
    * on whose behalf a landing merges and deploys and a yolo waiver waives.
    */
   autoReview?: AutoReview | null | undefined;
+  /** The most rounds a pull request's reviews spend before an automatic start needs the person's word, up to `maxRounds`. Absent is `maxRounds`. */
+  reviewRounds?: number | undefined;
   /** Which pull requests a review gives an independent second reviewer, on its seat's Claude model. Absent or null is none, as for a project that never set it. */
   secondReview?: SecondReview | null | undefined;
   /** The project's reviewer seats, over the install's. Absent, the install's apply. */

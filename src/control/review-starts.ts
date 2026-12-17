@@ -73,6 +73,8 @@ export function reviewStarts({
   const owedTries = throttle(prWatchMs, now);
   /** Whether a project's setting lands what its reviews approve, which no setting does on a shared install. */
   const projectLands = (setting: Project["autoReview"]) => lands !== null && landsOnItsOwn(setting);
+  /** The most rounds a PR's reviews spend before one that starts on its own needs the person's word. */
+  const autoLimit = (project: Project) => Math.min(project.reviewRounds ?? maxRounds, maxRounds);
 
   /**
    * Starts each builder's owed review that is due (owed-review.ts), as its project's setting asks, or else asks GitHub
@@ -159,10 +161,12 @@ export function reviewStarts({
    */
   async function begin(builder: Thread, { repo, number }: Pick<PullRequest, "repo" | "number">, request: { rounds?: number | undefined; land: Review["land"]; auto: boolean; mergeable?: true; replace?: boolean | undefined }): Promise<Review> {
     refuseIfReviewed(builder.id, repo, number);
-    // A later review of a PR spends what the earlier ones left, unless the person grants rounds.
+    // A later review of a PR spends what the earlier ones left, unless the person grants rounds. An automatic start
+    // spends no more than the project's limit.
     const earlierRounds = registry.reviews.roundsSpentOn(repo, number);
-    const rounds = request.rounds ?? maxRounds - earlierRounds;
-    if (rounds < 1) throw new Refusal("conflict", `pull request #${number} has had ${earlierRounds} rounds over its reviews, and Nexus gives one ${maxRounds} without the person's word. Run nexus review ${builder.id} --rounds N to grant it N more`);
+    const limit = request.auto ? autoLimit(registry.projects.project(builder.project)!) : maxRounds;
+    const rounds = request.rounds ?? limit - earlierRounds;
+    if (rounds < 1) throw new Refusal("conflict", `pull request #${number} has had ${earlierRounds} rounds over its reviews, and Nexus gives one ${limit} without the person's word. Run nexus review ${builder.id} --rounds N to grant it N more`);
     const snapshot = await github.poll(repo, number);
     if (snapshot.pr.state !== "open") throw new Refusal("conflict", `pull request #${number} is ${snapshot.pr.state}`);
     if (request.mergeable && snapshot.pr.conflict !== false) throw new Refusal("conflict", `pull request #${number} ${snapshot.pr.conflict === true ? "conflicts with its base, so its review waits for the builder's rebase" : "may conflict with its base, which GitHub has not said yet"}`);
@@ -204,6 +208,7 @@ export function reviewStarts({
     if (request.auto) {
       const latest = registry.projects.project(builder.project);
       if (latest?.autoReview == null || latest.removed !== undefined) throw new Refusal("conflict", `project ${builder.project} no longer starts reviews on its own`);
+      if (autoLimit(latest) !== limit) throw new Refusal("conflict", `project ${builder.project}'s round limit changed while this start read GitHub`);
       if (registry.reviews.prReviewed(repo, number)) throw new Refusal("conflict", `pull request #${number} got a review while this start read GitHub`);
       const current = registry.reviews.review(builder.id);
       if (current !== null && !settled(current)) throw new Refusal("conflict", `review ${current.id} of ${builder.id} is ${current.phase.kind}, so pull request #${number} waits for it`);

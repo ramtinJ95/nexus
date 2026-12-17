@@ -284,6 +284,18 @@ test("a restart of a review counts the rounds the PR's earlier reviews spent, an
   assert.match(reviewSaidText(granted), /round 6 of 7/);
 });
 
+test("a review that starts on its own spends no more than its project's round limit, and the person's start still spends what the PR's 5 left", async (t) => {
+  const f = fixture(t, { autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+  f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, reviewRounds: 3 }));
+  await autoReviewing(f);
+  assert.equal(f.review().auto, true);
+  assert.equal(reviewView(f.review(), []).maxRounds, 3);
+  assert.match(reviewSaidText(f.review()), /round 1 of 3/);
+  const loop = f.loop();
+  loop.cancel(f.builder, "nLAPTOP");
+  assert.equal((await loop.start(f.builder, { land: null })).maxRounds, 4, "the cancelled review spent round 1 of the PR's 5");
+});
+
 test("the rounds of a PR's reviews count for it alone, whichever review of the builder's came between", async (t) => {
   const f = fixture(t);
   const other = testPr({ repo: "ramtinJ95/nexus", number: 8, title: "Add the queue" });
@@ -391,6 +403,26 @@ test("an automatic start that reads GitHub while its project stops reviewing on 
     assert.equal(f.registry.reviews.review(f.builder), null);
     assert.equal(f.registry.reviews.prReviewed(f.pr.repo, f.pr.number), false);
   }
+});
+
+test("an automatic start that reads GitHub while its project's round limit changes records no review, and the owed review then starts with the new limit", async (t) => {
+  const f = fixture(t, { autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+  const loop = f.loop();
+  const polled = f.holdPolls();
+  const slow = loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
+  await polled.entered;
+  f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, reviewRounds: 1 }));
+  polled.release();
+  await slow;
+  assert.equal(f.registry.reviews.review(f.builder), null);
+  await loop.poll();
+  assert.equal(f.review().auto, true);
+  assert.equal(f.review().maxRounds, 1);
+  await loop.poll();
+  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
+  await loop.poll();
+  const { phase } = f.review();
+  assert.equal(phase.kind === "needs-person" && phase.cause, "rounds", "changes asked in its one round wait for the person");
 });
 
 test("a PR runs one review at a time, whichever of its builders starts it, so its rounds stay within one budget", async (t) => {

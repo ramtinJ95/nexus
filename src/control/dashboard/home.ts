@@ -66,7 +66,7 @@ function autoReviewSwitch(c: HomeContext, p: Project): Html {
     : (mode === "land" || mode === "yolo") && c.landRefusal === "not a deployer" ? "Landing deploys, so only a deployer may turn it on"
     : null;
   return html`<button type="button" class="btn btn-xs${mode === current ? " btn-primary" : ""}"${act("auto-review")} data-project="${p.id}" data-mode="${mode}" aria-pressed="${mode === current ? "true" : "false"}"${(mode === current || why !== null) && html` disabled`}${why !== null && html` title="${why}"`}${mode === "yolo" && html` data-confirm="Turn on yolo for project ${p.id}? Nexus then answers each review's holds question with Land for you, waiving every hold the policy lets you waive, reserved paths and data-deleting migrations included, until you switch it off."`}>${label}</button>`;
-})}</span>`;
+})}${p.reviewRounds !== undefined && html`<span class="dim" title="Set with nexus project edit ${p.id} --review-rounds">at most ${p.reviewRounds} rounds a pull request</span>`}</span>`;
 }
 
 /** Threads as a table of what each pylon is asked to be and is. */

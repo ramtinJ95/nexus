@@ -8,6 +8,7 @@ import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import type { PylonResources } from "../protocol/images.ts";
 import { agentField, briefSchema, itemRules, resourcesSchema, startFields, withAgent } from "./threads-parse.ts";
 import { efforts, reservedAgentNames, type RolesLayer } from "../protocol/roles.ts";
+import { maxRounds } from "./reviews-parse.ts";
 
 /** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
 export const defaultProjectResources: Readonly<PylonResources> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
@@ -63,6 +64,7 @@ export const projectSchema = z.strictObject({
   templateInputs: z.array(repoPath).max(templateInputsLimit)
     .refine((paths) => new Set(paths).size === paths.length, "a template input is listed twice").optional(),
   roles: rolesLayerSchema.optional(),
+  reviewRounds: z.int().min(1).max(maxRounds).optional(),
 });
 const rulesText = z.string().trim().min(1).max(standingRulesLimit).refine((text) => !text.includes("\0"), "standing rules cannot hold a NUL character, which no worker prompt can");
 /** A caller gives standing rules as their text, and Nexus counts their revisions. */
