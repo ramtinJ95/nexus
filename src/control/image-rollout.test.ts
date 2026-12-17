@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { writeFile, unlink } from "node:fs/promises";
+import { readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { startImageRollout, type ImageRollout } from "./image-rollout.ts";
 import { Refusal } from "./refusal.ts";
@@ -12,7 +12,7 @@ import { backoffMs } from "./reconcile.ts";
 import { imageIdOf, type BuildPins, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
 import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
 import { smokeChecks } from "../image/build.ts";
-import { agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
+import { agentSetupManifest, formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import type { ImageId, JobId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import type { JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -617,20 +617,18 @@ test("a missing or invalid external agentSetupFile refuses a build naming the fi
   assert.equal(s.registry.images.imageOperation(), null);
   assert.equal(s.nodes.submitted.length, 0, "no build job starts for an invalid external manifest");
 
-  // Fresh install without agentSetupFile builds from the checked-in empty manifest.
-  const emptyWorker = startWith(undefined);
-  t.after(() => emptyWorker.close());
-  const emptyOp = await emptyWorker.build(laptop);
-  await emptyWorker.wake();
+  // Fresh install without agentSetupFile builds from the checked-in manifest.
+  const checkedInWorker = startWith(undefined);
+  t.after(() => checkedInWorker.close());
+  const checkedInOp = await checkedInWorker.build(laptop);
+  await checkedInWorker.wake();
   assert.equal(s.nodes.submitted.length, 1);
-  const emptyJob = s.nodes.submitted[0]!.job;
-  assert.equal(emptyJob.kind, "build-image");
-  const emptyManifest = parseAgentSetup(emptyJob.recipe.files.find((f) => f.path === agentSetupManifest)!.content);
-  assert.equal(emptyManifest.dotfiles, undefined);
-  assert.deepEqual(installedLayout(emptyManifest), { plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
-  assert.ok(smokeChecks(emptyJob.recipe as ImageRecipe & { pins: BuildPins }).some((c) => c.name === "agent setup"));
+  const checkedInJob = s.nodes.submitted[0]!.job;
+  assert.equal(checkedInJob.kind, "build-image");
+  assert.equal(checkedInJob.recipe.files.find((f) => f.path === agentSetupManifest)!.content, await readFile(join(pylonRecipeDir, agentSetupManifest), "utf8"));
+  assert.ok(smokeChecks(checkedInJob.recipe as ImageRecipe & { pins: BuildPins }).some((c) => c.name === "agent setup"));
   s.nodes.finish(testbench);
-  await emptyWorker.wake();
+  await checkedInWorker.wake();
   assert.equal(s.registry.images.imageOperation()?.state, "done");
 
   // Supplying a valid external manifest produces a new image ID and sends its bytes in the build job.
@@ -641,7 +639,7 @@ test("a missing or invalid external agentSetupFile refuses a build naming the fi
   })));
   await writeFile(external, custom);
   const customOp = await missingWorker.build(laptop);
-  assert.notEqual(customOp.image, emptyOp.image);
+  assert.notEqual(customOp.image, checkedInOp.image);
   await missingWorker.wake();
   assert.equal(s.nodes.submitted.length, 2);
   const customJob = s.nodes.submitted[1]!.job;

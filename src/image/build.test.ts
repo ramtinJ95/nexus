@@ -274,12 +274,13 @@ test("the smoke boot checks the agent setup against the layout derived from the 
         marketplaces: [{ name: "claude-mods", url: "https://github.com/example/claude-mods", commit: "a".repeat(40) }],
         plugins: [{ id: "notes-compaction@claude-mods", version }],
       },
-      pi: { packages: [], extensions: [], shepherdrProfiles: [] },
+      pi: { packages: [], extensions: [], shepherdrProfiles: [], defaults: { provider: "openai-codex", model: "gpt-6.3-astra" } },
       skills: [],
     }),
   });
   const first = smokeChecks({ ...recipe, files: [...recipe.files.filter((f) => f.path !== agentSetupManifest), populated("0.2.11")] }).find((c) => c.name === "agent setup")!;
   assert.ok(first.argv.at(-1)!.includes("notes-compaction@claude-mods 0.2.11 enabled"));
+  assert.ok(first.argv.at(-1)!.includes('"piDefaults":["defaultProvider openai","defaultModel gpt-6.3-astra"]'), "the check expects the provider a pylon reaches");
   const other = smokeChecks({ ...recipe, files: [...recipe.files.filter((f) => f.path !== agentSetupManifest), populated("0.2.12")] }).find((c) => c.name === "agent setup")!;
   assert.ok(other.argv.at(-1)!.includes("notes-compaction@claude-mods 0.2.12 enabled") && !other.argv.at(-1)!.includes("0.2.11"));
 });

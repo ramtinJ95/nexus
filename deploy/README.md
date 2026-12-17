@@ -747,20 +747,20 @@ The registry and the conversations come back as they were at the backup, so what
 
 The repository ships an empty `images/pylon/agent-setup/manifest.json` by default, so a fresh install builds a clean base image with no personal setup baked in. Each person delivers their own Claude Code plugins and skills at pylon boot with `nexus setup sync`, without rebuilding the image.
 
-Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), and pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons) — can be baked into an install's image through an external manifest file outside the repository.
+Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons), and pi's default provider, model and thinking level (whose `openai-codex` provider the image rewrites the same way) — can be baked into an install's image through an external manifest file outside the repository.
 
-To capture one on a Mac without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
+The capture reads the pi part from the pi layer of the public dotfiles repo, `common-config/common-dotfiles/pi/.pi/agent`, at the commit `--commit` names, and the Claude Code plugins and skills from `~/.claude`, or with `--keep-claude` from the current manifest. A pi package written with no version ships as the newest release npm had when that commit was made, so a rerun picks the same one. To capture a manifest without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
 
 ```sh
-node src/image/agent-setup.ts --out /path/to/agent-setup.json --dry-run
-node src/image/agent-setup.ts --out /path/to/agent-setup.json
+node src/image/agent-setup.ts --dotfiles https://github.com/<you>/dotfiles --commit <sha> --out /path/to/agent-setup.json --dry-run
+node src/image/agent-setup.ts --dotfiles https://github.com/<you>/dotfiles --commit <sha> --out /path/to/agent-setup.json
 ```
 
-The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
+The capture also takes pi-shepherdr's agent profiles from the layer's `shepherdr/profiles/`. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
 
-The capture prints what ships and what it leaves out. When something cannot ship, such as a skill not committed and pushed in the dotfiles repo or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
+The capture prints what ships and what it leaves out. When something cannot ship, such as a Claude Code skill not committed at that dotfiles commit, a pi package pinned to a version range, or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
 
-The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When the Mac runs another version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
+The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When it reads `~/.claude` on a machine that runs another Claude Code version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
 
 To use an external manifest, follow this order (required on an existing install running a release from before `agentSetupFile` existed):
 

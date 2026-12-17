@@ -1,9 +1,9 @@
 /**
- * The agent setup baked into the pylon image: this Mac's Claude Code plugins, skills, pi packages, pi extensions
- * and pi-shepherdr profiles, as pinned refs and never as file contents. src/image/agent-setup.ts captures it on the Mac
- * into manifest.json, install.ts installs it during docker build, and src/image/build.ts refuses a recipe whose
- * manifest does not parse and derives the agent smoke check from it. The module imports nothing, so the
- * image's Node runs it as it is.
+ * The agent setup baked into the pylon image: Claude Code plugins and skills, and the pi packages, extensions,
+ * pi-shepherdr profiles and defaults of the dotfiles repo's pi layer, as pinned refs and never as file contents.
+ * src/image/agent-setup.ts captures it into manifest.json, install.ts installs it during docker build, and
+ * src/image/build.ts refuses a recipe whose manifest does not parse and derives the agent smoke check from it. The
+ * module imports nothing, so the image's Node runs it as it is.
  */
 
 /** A full 40-hex git commit ID. Short IDs are refused: the build fetches exactly this object. */
@@ -15,10 +15,10 @@ export type Harness = "claude" | "pi";
 export type PluginId = `${string}@${string}`;
 
 /**
- * This Mac's agent capabilities as pinned refs. Every fetched thing is pinned: the dotfiles repo and each Claude
+ * The agent capabilities as pinned refs. Every fetched thing is pinned: the dotfiles repo and each Claude
  * marketplace by commit, each plugin and npm pi package by exact version, which the build checks after installing.
- * Arrays are in canonical order (formatAgentSetup), except pi.packages, which keeps the Mac's settings order
- * because pi loads packages in that order.
+ * Arrays are in canonical order (formatAgentSetup), except pi.packages, which keeps the settings order of the
+ * dotfiles' pi layer because pi loads packages in that order.
  */
 export interface AgentSetup {
   /** The public dotfiles repo, fetched over HTTPS at `commit` during docker build. Required when any path below names it; omitted for a clean base image. */
@@ -35,12 +35,35 @@ export interface AgentSetup {
     extensions: readonly DotfilesPath[];
     /** Copied to ~/.pi/agent/shepherdr/profiles/<name>, where pi-shepherdr reads its agent profiles. */
     shepherdrProfiles: readonly DotfilesPath[];
+    /** Merged into ~/.pi/agent/settings.json, under piSettingsKeys, with the provider as pylonProvider maps it. */
+    defaults: PiDefaults;
   };
   /** Each skill directory once. Copied to ~/.claude/skills/<name> for claude and ~/.agents/skills/<name> for pi. */
   skills: readonly { path: DotfilesPath; for: readonly Harness[] }[];
 }
 
 export type HttpsUrl = `https://${string}`;
+
+/** The model pi starts with, as the dotfiles' pi layer sets it. A key left out is pi's own default. */
+export interface PiDefaults {
+  provider?: string;
+  model?: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
+const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+type ThinkingLevel = (typeof thinkingLevels)[number];
+
+/** Each pi default's key in ~/.pi/agent/settings.json, in the manifest's order. */
+export const piSettingsKeys = { provider: "defaultProvider", model: "defaultModel", thinkingLevel: "defaultThinkingLevel" } as const satisfies Record<keyof PiDefaults, string>;
+
+/**
+ * A provider as a pylon's pi reaches it. A pylon's pi is signed in only as `openai`, with the harness's ChatGPT login,
+ * while the dotfiles may name `openai-codex`, the same models through the Codex client, which has no login in a pylon.
+ */
+export function pylonProvider(provider: string): string {
+  return provider === "openai-codex" ? "openai" : provider;
+}
 
 export type PiPackage =
   | { kind: "npm"; name: string; version: string } // pi install npm:<name>@<version>
@@ -84,7 +107,7 @@ export function parseAgentSetup(json: string): AgentSetup {
     return { id, version: matching(p.version, `${field}.version`, versionPattern) };
   });
   unique(plugins.map((p) => p.id), "claude.plugins", "plugin");
-  const pi = fields(root.pi, "pi", ["packages", "extensions", "shepherdrProfiles"]);
+  const pi = fields(root.pi, "pi", ["packages", "extensions", "shepherdrProfiles"], ["defaults"]);
   const packages = list(pi.packages, "pi.packages").map((value, i): PiPackage => {
     const field = `pi.packages[${i}]`;
     const kind = fields(value, field, ["kind"], true).kind;
@@ -101,6 +124,12 @@ export function parseAgentSetup(json: string): AgentSetup {
   unique(extensions.map(basename), "pi.extensions", "extension name");
   const shepherdrProfiles = list(pi.shepherdrProfiles, "pi.shepherdrProfiles").map((value, i) => asDotfilesPath(value, `pi.shepherdrProfiles[${i}]`));
   unique(shepherdrProfiles.map(basename), "pi.shepherdrProfiles", "profile name");
+  const rawDefaults = Object.hasOwn(pi, "defaults") ? fields(pi.defaults, "pi.defaults", [], Object.keys(piSettingsKeys)) : {};
+  const defaults: PiDefaults = {
+    ...(rawDefaults.provider === undefined ? {} : { provider: matching(rawDefaults.provider, "pi.defaults.provider", namePattern) }),
+    ...(rawDefaults.model === undefined ? {} : { model: matching(rawDefaults.model, "pi.defaults.model", modelPattern) }),
+    ...(rawDefaults.thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevel(rawDefaults.thinkingLevel, "pi.defaults.thinkingLevel") }),
+  };
   const skills = list(root.skills, "skills").map((value, i) => {
     const field = `skills[${i}]`;
     const s = fields(value, field, ["path", "for"]);
@@ -117,20 +146,21 @@ export function parseAgentSetup(json: string): AgentSetup {
   if (Object.hasOwn(root, "dotfiles")) {
     const raw = fields(root.dotfiles, "dotfiles", ["url", "commit"]);
     dotfiles = { url: asHttpsUrl(raw.url, "dotfiles.url"), commit: asCommit(raw.commit, "dotfiles.commit") };
-  } else if (needsDotfiles({ skills, pi: { packages, extensions, shepherdrProfiles } })) {
+  } else if (needsDotfiles({ skills, pi: { packages, extensions, shepherdrProfiles, defaults } })) {
     throw new Error("manifest: missing dotfiles");
   }
   return {
     ...(dotfiles === undefined ? {} : { dotfiles }),
     claude: { marketplaces, plugins },
-    pi: { packages, extensions, shepherdrProfiles },
+    pi: { packages, extensions, shepherdrProfiles, defaults },
     skills,
   };
 }
 
 /**
  * Canonical JSON with a trailing newline: keys in a fixed order, arrays sorted except pi.packages, and one entry
- * per line, so a refresh's diff reads as the entries that changed.
+ * per line, so a refresh's diff reads as the entries that changed. pi.defaults is left out when it sets nothing, as
+ * dotfiles is when nothing names it, so a clean base manifest stays as it was.
  */
 export function formatAgentSetup(setup: AgentSetup): string {
   const entries = (items: readonly unknown[], indent: string) =>
@@ -139,6 +169,8 @@ export function formatAgentSetup(setup: AgentSetup): string {
   const plugins = sorted(setup.claude.plugins, (p) => p.id).map((p) => ({ id: p.id, version: p.version }));
   const packages = setup.pi.packages.map((p) => (p.kind === "npm" ? { kind: p.kind, name: p.name, version: p.version } : { kind: p.kind, path: p.path }));
   const skills = sorted(setup.skills, (s) => s.path).map((s) => ({ path: s.path, for: harnessOrder.filter((h) => s.for.includes(h)) }));
+  const { provider, model, thinkingLevel } = setup.pi.defaults;
+  const defaults = JSON.stringify({ provider, model, thinkingLevel });
   return [
     "{",
     ...(setup.dotfiles === undefined ? [] : [`  "dotfiles": ${JSON.stringify({ url: setup.dotfiles.url, commit: setup.dotfiles.commit })},`]),
@@ -147,6 +179,7 @@ export function formatAgentSetup(setup: AgentSetup): string {
     `    "plugins": ${entries(plugins, "    ")}`,
     "  },",
     `  "pi": {`,
+    ...(defaults === "{}" ? [] : [`    "defaults": ${defaults},`]),
     `    "packages": ${entries(packages, "    ")},`,
     `    "extensions": ${entries(sorted(setup.pi.extensions, (path) => path), "    ")},`,
     `    "shepherdrProfiles": ${entries(sorted(setup.pi.shepherdrProfiles, (path) => path), "    ")}`,
@@ -171,6 +204,8 @@ export interface InstalledAgentSetup {
   piPackages: readonly string[];
   /** Directory names under ~/.pi/agent/shepherdr/profiles, sorted. */
   shepherdrProfiles: readonly string[];
+  /** `<settings key> <value>` of each pi default in ~/.pi/agent/settings.json, in piSettingsKeys order. */
+  piDefaults: readonly string[];
 }
 
 export function installedLayout(setup: AgentSetup): InstalledAgentSetup {
@@ -182,7 +217,17 @@ export function installedLayout(setup: AgentSetup): InstalledAgentSetup {
     piExtensions: sorted(setup.pi.extensions.map(basename), (name) => name),
     piPackages: setup.pi.packages.map((p) => (p.kind === "npm" ? `npm:${p.name}@${p.version}` : `packages/${basename(p.path)}`)),
     shepherdrProfiles: sorted(setup.pi.shepherdrProfiles.map(basename), (name) => name),
+    piDefaults: Object.entries(pylonDefaults(setup.pi.defaults)).map(([key, value]) => `${key} ${value}`),
   };
+}
+
+/** The ~/.pi/agent/settings.json keys a pylon's pi starts with, in piSettingsKeys order. */
+export function pylonDefaults(defaults: PiDefaults): Record<string, string> {
+  const pylon: PiDefaults = { ...defaults, ...(defaults.provider === undefined ? {} : { provider: pylonProvider(defaults.provider) }) };
+  return Object.fromEntries(Object.entries(piSettingsKeys).flatMap(([key, setting]) => {
+    const value = pylon[key as keyof PiDefaults];
+    return value === undefined ? [] : [[setting, value]];
+  }));
 }
 
 export function asCommit(value: unknown, field: string): Commit {
@@ -204,8 +249,15 @@ export function asHttpsUrl(value: unknown, field: string): HttpsUrl {
 /** A path part or name: no `.` or `..` alone, and nothing a shell or a path would read specially. */
 const namePattern = /^(?!\.{1,2}$)[A-Za-z0-9._@+-]+$/;
 const versionPattern = /^[0-9A-Za-z.+-]+$/;
-const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/** An exact npm version, which the image installs and checks as it is. */
+export const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const npmNamePattern = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const modelPattern = /^[A-Za-z0-9._:@+\/-]+$/;
+
+function thinkingLevel(value: unknown, field: string): ThinkingLevel {
+  if (!thinkingLevels.includes(value as ThinkingLevel)) throw new Error(`${field}: expected one of ${thinkingLevels.join(", ")}, got ${JSON.stringify(value)}`);
+  return value as ThinkingLevel;
+}
 
 function fields(value: unknown, field: string, keys: readonly string[], optional: readonly string[] | true = []): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${field}: expected an object`);
