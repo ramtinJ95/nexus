@@ -745,7 +745,7 @@ The registry and the conversations come back as they were at the backup, so what
 
 ## Build the pylon image
 
-The repository ships an empty `images/pylon/agent-setup/manifest.json` by default, so a fresh install builds a clean base image with no personal setup baked in. Each person delivers their own Claude Code plugins and skills at pylon boot with `nexus setup sync`, without rebuilding the image.
+The repository's `images/pylon/agent-setup/manifest.json` bakes no Claude Code plugins or skills, so each person delivers their own at pylon boot with `nexus setup sync`, without rebuilding the image. It does bake the pi packages, extensions, shepherdr profiles and default model of the operator's dotfiles at one commit, because `nexus setup sync` carries none of pi's setup. An install that wants a clean pi, or another one, builds from an external manifest as below.
 
 Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons), and pi's default provider, model and thinking level (whose `openai-codex` provider the image rewrites the same way) — can be baked into an install's image through an external manifest file outside the repository.
 

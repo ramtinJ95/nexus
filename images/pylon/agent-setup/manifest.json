@@ -1,12 +1,34 @@
 {
+  "dotfiles": {"url":"https://github.com/ramtinJ95/dotfiles","commit":"d0e62506018136463c3d0ed1289062f2492152d6"},
   "claude": {
     "marketplaces": [],
     "plugins": []
   },
   "pi": {
-    "packages": [],
-    "extensions": [],
-    "shepherdrProfiles": []
+    "defaults": {"provider":"openai-codex","model":"gpt-6.3-astra","thinkingLevel":"high"},
+    "packages": [
+      {"kind":"npm","name":"@howaboua/pi-codex-conversion","version":"5.5.0"},
+      {"kind":"npm","name":"@howaboua/pi-codex-provider","version":"0.1.4"},
+      {"kind":"npm","name":"@howaboua/pi-browser","version":"0.0.20"},
+      {"kind":"npm","name":"@howaboua/pi-ask","version":"0.0.26"},
+      {"kind":"npm","name":"@ramtinj95/pi-comment-editor","version":"2.0.1"},
+      {"kind":"local","path":"common-config/common-dotfiles/pi/.pi/agent/extensions/pi-visualize-code-changes"},
+      {"kind":"npm","name":"@ramtinj95/pi-mermaid-tui","version":"0.2.4"},
+      {"kind":"npm","name":"@ramtinj95/pi-claude-delegation","version":"0.2.0"},
+      {"kind":"npm","name":"@howaboua/pi-shepherdr","version":"1.1.4"},
+      {"kind":"npm","name":"@howaboua/pi-agent-comms","version":"0.2.2"}
+    ],
+    "extensions": [
+      "common-config/common-dotfiles/pi/.pi/agent/extensions/exa-deep-research.ts",
+      "common-config/common-dotfiles/pi/.pi/agent/extensions/exa-web-search.ts",
+      "common-config/common-dotfiles/pi/.pi/agent/extensions/pi-vim",
+      "common-config/common-dotfiles/pi/.pi/agent/extensions/silly-messages.ts"
+    ],
+    "shepherdrProfiles": [
+      "common-config/common-dotfiles/pi/.pi/agent/shepherdr/profiles/explorer",
+      "common-config/common-dotfiles/pi/.pi/agent/shepherdr/profiles/general",
+      "common-config/common-dotfiles/pi/.pi/agent/shepherdr/profiles/reviewer"
+    ]
   },
   "skills": []
 }
