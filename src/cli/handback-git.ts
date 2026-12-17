@@ -1,0 +1,271 @@
+/**
+ * The git half of `nexus handback`: the snapshot that runs in the pylon, the fetch of what it wrote over this CLI's
+ * own exec, and the landing of it in a checkout here. The pylon's script writes the worktree's index and working tree
+ * as trees, as handoff-git.ts does here, and holds them under refs a fetch takes. Each step reads what is there and
+ * does only what is left, so a run after one that died converges.
+ */
+import { execFile } from "node:child_process";
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
+import type { HandbackSnapshot } from "../contract/handback.ts";
+import type { Handoff } from "../contract/handoff.ts";
+import { shellQuote } from "../foundation/shell.ts";
+import { CliError, UsageError } from "./errors.ts";
+import { git, gitOr, treesOf, unfinished } from "./handoff-git.ts";
+
+const run = promisify(execFile);
+
+/** The exit code of the snapshot's refusals, which name what to change in the pylon. */
+const refusedSnapshot = 66;
+
+/**
+ * The snapshot, a POSIX shell script run in the pylon with the thread, the worktree `--path` names or nothing, and the
+ * pylon's checkout. It refuses what a handback cannot carry, picks the worktree the work is in, writes its trees to a
+ * repository of its own under /tmp that borrows the checkout's objects, and prints one `HandbackSnapshot` line. The
+ * commits that hold the trees have a fixed author, committer and date, so the same state gives the same commits.
+ */
+export const snapshotScript = `exec 2>&1
+set -eu
+umask 077
+thread=$1 want=$2 repo=$3
+refuse() { echo "nexus handback: $1"; exit ${refusedSnapshot}; }
+command -v jq > /dev/null || refuse "the pylon has no jq to print the snapshot with"
+scratch=/tmp/nexus-handback-$thread
+x=$scratch/x.git
+rm -rf "$scratch"
+mkdir -p "$scratch"
+cd "$repo"
+# The untracked links of the worktree at $1 that point outside it, each ended by a NUL.
+outward() {
+  (cd "$1" && git ls-files -z --others --exclude-standard | xargs -0r sh -c 'top=$(pwd -P); for p; do [ -L "$p" ] || continue; case $(realpath -m -- "$p") in "$top" | "$top"/*) ;; *) printf "%s\\0" "$p" ;; esac; done' outward)
+}
+tab=$(printf '\\t')
+git worktree list --porcelain | {
+  path=
+  while IFS= read -r line; do
+    case $line in
+      "worktree "*) path=\${line#worktree } branch="a detached HEAD" ;;
+      "branch refs/heads/"*) branch=\${line#branch refs/heads/} ;;
+      bare | prunable*) path= ;;
+      "") [ -z "$path" ] || printf '%s\\t%s\\n' "$path" "$branch"; path= ;;
+    esac
+  done
+  [ -z "$path" ] || printf '%s\\t%s\\n' "$path" "$branch"
+} > "$scratch/worktrees"
+chosen= differs=0 listed=
+while IFS=$tab read -r path branch; do
+  links=$(outward "$path" | tr -dc '\\0' | wc -c)
+  changed=$(git -C "$path" status --porcelain -z --untracked-files=all --no-renames | tr -dc '\\0' | wc -c)
+  dirty=$((changed - links))
+  unpushed=$(git -C "$path" rev-list --count HEAD --not --remotes=origin 2> /dev/null || echo 0)
+  listed="$listed
+  $path on $branch: $dirty changed, $unpushed unpushed"
+  if [ -n "$want" ]; then
+    [ "$(realpath -m -- "$path")" != "$(realpath -m -- "$want")" ] || chosen=$path
+  elif [ "$dirty" -gt 0 ] || [ "$unpushed" -gt 0 ]; then
+    chosen=$path differs=$((differs + 1))
+  fi
+done < "$scratch/worktrees"
+if [ -n "$want" ]; then
+  [ -n "$chosen" ] || refuse "--path $want is not a worktree of the pylon's checkout. Its worktrees:$listed"
+elif [ "$(wc -l < "$scratch/worktrees")" -eq 1 ]; then
+  IFS=$tab read -r chosen branch < "$scratch/worktrees"
+elif [ "$differs" -ne 1 ]; then
+  [ "$differs" -eq 0 ] && which="none differs" || which="$differs differ"
+  refuse "of the pylon's worktrees, $which from origin by changed files or unpushed commits, so which one the work is in is not plain. --path P names it. Its worktrees:$listed"
+fi
+cd "$chosen"
+git rev-parse --verify --quiet 'HEAD^{commit}' > /dev/null || refuse "$chosen has no commit yet, so it has no work to hand back"
+${unfinished.map(([file, what, abort]) => `[ ! -e "$(git rev-parse --git-path ${file})" ] || refuse "a ${what} is in progress in $chosen, and a handback carries only a settled worktree. Finish it there, or end it with ${abort}, then hand back again"`).join("\n")}
+branch=$(git symbolic-ref --quiet --short HEAD) || refuse "HEAD is detached in $chosen, and a handback lands on a branch. Name one there with git switch -c <branch>, then hand back again"
+subs=$(git status --porcelain=v2 --ignore-submodules=none --untracked-files=no | awk '($1 == "1" || $1 == "2" || $1 == "u") && $3 ~ /^S/ { n = $1 == "1" ? 9 : $1 == "2" ? 10 : 11; p = $n; for (i = n + 1; i <= NF; i++) p = p " " $i; print "  " p }')
+[ -z "$subs" ] || refuse "a handback carries no submodule's own work, and these submodules of $chosen have changes or are at another commit than HEAD names. Commit, push and record them, or reset them, then hand back again:
+$subs"
+nested=$(git ls-files --others --exclude-standard | sed -n 's|^\\(.*\\)/$|  \\1|p')
+[ -z "$nested" ] || refuse "a handback carries no repository inside the worktree, and these untracked folders of $chosen are repositories. Move them out, or ignore them, then hand back again:
+$nested"
+head=$(git rev-parse HEAD)
+git init --quiet --bare "$x"
+objects=$(cd "$(git rev-parse --git-path objects)" && pwd -P)
+printf '%s\\n' "$objects" > "$x/objects/info/alternates"
+index=$(git rev-parse --git-path index)
+# git compares by content each file changed no earlier than its index was written, so the copy keeps the index's time, to the second.
+if [ -e "$index" ]; then cp "$index" "$scratch/index" && touch -d "@$(stat -c %Y "$index")" "$scratch/index"; fi
+outward . > "$scratch/dropped"
+export GIT_INDEX_FILE="$scratch/index" GIT_OBJECT_DIRECTORY="$x/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
+itree=$(git write-tree) || refuse "git could not write the index of $chosen as a tree, as when it holds unmerged paths. Resolve them there, then hand back again"
+git add --all
+[ ! -s "$scratch/dropped" ] || GIT_LITERAL_PATHSPECS=1 git rm --cached --quiet --ignore-unmatch --pathspec-from-file="$scratch/dropped" --pathspec-file-nul
+wtree=$(git write-tree)
+export GIT_AUTHOR_NAME=Nexus GIT_AUTHOR_EMAIL=handback@nexus.invalid GIT_COMMITTER_NAME=Nexus GIT_COMMITTER_EMAIL=handback@nexus.invalid
+export GIT_AUTHOR_DATE=1970-01-01T00:00:00Z GIT_COMMITTER_DATE=1970-01-01T00:00:00Z
+icommit=$(git -c commit.gpgSign=false commit-tree "$itree" -p "$head" -m "nexus handback: the index")
+wcommit=$(git -c commit.gpgSign=false commit-tree "$wtree" -p "$head" -m "nexus handback: the working tree")
+unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+git --git-dir="$x" update-ref refs/handback/head "$head"
+git --git-dir="$x" update-ref refs/handback/index "$icommit"
+git --git-dir="$x" update-ref refs/handback/worktree "$wcommit"
+jq -cn --arg path "$chosen" --arg branch "$branch" --arg head "$head" --arg index "$itree" --arg worktree "$wtree" --arg scratch "$x" --rawfile dropped "$scratch/dropped" \\
+  '{path: $path, branch: $branch, git: {head: $head, index: $index, worktree: $worktree}, dropped: ($dropped | split("\\u0000") | map(select(. != ""))), scratch: $scratch, conversation: null}'
+`;
+
+/**
+ * The exec line that runs the snapshot, which comes on its stdin, since a line is a URL's query and the script would
+ * outgrow one. `path` is what `--path` gave, or null.
+ */
+export const snapshotLine = (thread: string, path: string | null): string =>
+  `script=$(cat) && exec sh -c "$script" nexus-handback ${shellQuote(thread)} ${shellQuote(path ?? "")} ${shellQuote(checkoutDir)}`;
+
+/** Where a handback of `thread` keeps what it fetched, and `landing` while it lands. */
+export const refsOf = (thread: string) => {
+  const root = `refs/nexus/handback/${thread}`;
+  return { root, head: `${root}/head`, index: `${root}/index`, worktree: `${root}/worktree`, landing: `${root}/landing` };
+};
+
+/** What an earlier handback of `thread` fetched here, as objects, or null when none did. */
+export async function fetchedOf(top: string, thread: string): Promise<(Handoff["git"] & { landing: string | null }) | null> {
+  const refs = refsOf(thread);
+  const at = (ref: string) => gitOr(top, ["rev-parse", "--verify", "--quiet", ref], null);
+  const [head, index, worktree, landing] = await Promise.all([at(`${refs.head}^{commit}`), at(`${refs.index}^{tree}`), at(`${refs.worktree}^{tree}`), at(refs.landing)]);
+  return head === null || index === null || worktree === null ? null : { head, index, worktree, landing };
+}
+
+/**
+ * Fetches what the snapshot wrote into `refs/nexus/handback/<thread>/`, through `sshCommand`, this CLI's own exec. The
+ * refspec is forced and the commits are the same for the same state, so a rerun's fetch moves nothing. Submodules and
+ * tags stay where they are. Fails when the refs do not hold what the snapshot printed.
+ */
+export async function fetchSnapshot(top: string, thread: string, snap: HandbackSnapshot, sshCommand: string): Promise<void> {
+  const env = { ...process.env, GIT_SSH_COMMAND: sshCommand, GIT_SSH_VARIANT: "simple" };
+  await run("git", ["fetch", "--quiet", "--no-recurse-submodules", "--no-tags", `${thread}:${snap.scratch}`, `+refs/handback/*:${refsOf(thread).root}/*`], { cwd: top, env, maxBuffer: 64 << 20 }).catch((err: Error & { stderr?: string }) => {
+    throw new CliError("failed", `git could not fetch the snapshot from the pylon of ${thread}, so nothing here changed: ${(err.stderr ?? err.message).trim()}`);
+  });
+  const got = await fetchedOf(top, thread);
+  if (got === null || got.head !== snap.git.head || got.index !== snap.git.index || got.worktree !== snap.git.worktree) {
+    throw new CliError("failed", `the refs fetched from the pylon of ${thread} do not hold the snapshot it printed, so nothing here changed. Run nexus handback again`);
+  }
+}
+
+/** A checkout's state as a handoff names it: `HEAD`'s commit, and the trees of its index and its working tree. */
+export async function stateOf(dir: string, scratch: string): Promise<Handoff["git"]> {
+  const head = await gitOr(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], null);
+  if (head === null) throw new UsageError(`${dir} has no commit yet, so a handback cannot tell what in it is new. Give --worktree DIR to land in a new worktree`);
+  return { head, ...await treesOf(dir, scratch, "handback") };
+}
+
+const sameState = (a: Handoff["git"], b: Handoff["git"] | null | undefined) => b != null && a.head === b.head && a.index === b.index && a.worktree === b.worktree;
+
+/**
+ * Refuses a checkout a handback would overwrite work in. One may be landed in when nothing in it is new: it is clean,
+ * or its state is what the thread was handed off with, or what an earlier handback of the thread landed.
+ */
+export async function refuseNewWork(dir: string, state: Handoff["git"], handedOff: Handoff["git"] | undefined, fetched: Handoff["git"] | null): Promise<void> {
+  const tree = await git(dir, ["rev-parse", `${state.head}^{tree}`]);
+  if (state.index === tree && state.worktree === tree) return;
+  if (sameState(state, handedOff) || sameState(state, fetched)) return;
+  throw new UsageError(`${dir} has changes of its own (git status lists them), and a handback overwrites only a checkout with nothing new in it: a clean one, or the one the thread was handed off from as it was then. Commit or stash them, or give --worktree DIR to land in a new worktree`);
+}
+
+/** Each worktree of the repository at `top` with the branch it has checked out, by its real path. */
+async function worktreesOf(top: string): Promise<{ path: string; branch: string | null }[]> {
+  const records = (await git(top, ["worktree", "list", "--porcelain"])).split("\n\n");
+  return await Promise.all(records.map(async (record) => {
+    const lines = record.split("\n");
+    const path = lines.find((line) => line.startsWith("worktree "))!.slice("worktree ".length);
+    const branch = lines.find((line) => line.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length) ?? null;
+    return { path: await realpath(path).catch(() => path), branch };
+  }));
+}
+
+/**
+ * Refuses a branch the landing cannot put at `head`: one checked out in a worktree other than `dir`, or one whose tip
+ * is not in `head`'s history, since moving it would drop commits.
+ */
+async function refuseBranch(top: string, dir: string, branch: string, head: string): Promise<void> {
+  const elsewhere = (await worktreesOf(top)).find((w) => w.branch === branch && w.path !== dir);
+  if (elsewhere !== undefined) throw new UsageError(`branch ${branch} is checked out in ${elsewhere.path}, so the handback cannot move it. --branch NAME lands the work on another branch`);
+  const tip = await gitOr(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], null);
+  if (tip === null || tip === head) return;
+  const ancestor = await run("git", ["merge-base", "--is-ancestor", tip, head], { cwd: top }).then(() => true, (err: { code?: unknown }) => {
+    if (err.code === 1) return false;
+    throw err;
+  });
+  if (!ancestor) throw new UsageError(`branch ${branch} here is at ${tip.slice(0, 12)}, which is not in the history of the thread's ${head.slice(0, 12)}, so moving it would drop commits. --branch NAME lands the work on another branch`);
+}
+
+/**
+ * Refuses the paths the landing's working tree adds to `dir`'s own, `from`, that are already there, as ignored files
+ * are, since the landing would overwrite them.
+ */
+async function refuseCollisions(dir: string, from: string, to: string): Promise<void> {
+  const changed = async (filter: string) => (await run("git", ["diff-tree", "-r", "-z", "--name-only", "--no-renames", `--diff-filter=${filter}`, from, to], { cwd: dir, maxBuffer: 64 << 20 })).stdout.split("\0").filter((path) => path !== "");
+  const [added, deleted] = await Promise.all([changed("A"), changed("D").then((paths) => new Set(paths))]);
+  const exists = (path: string) => lstat(join(dir, path)).then((s) => s, () => null);
+  const taken: string[] = [];
+  for (const path of added) {
+    if (await exists(path) !== null) taken.push(path);
+    else {
+      // A file in the way of a folder the landing makes is overwritten too, unless the landing deletes it.
+      const parts = path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const above = parts.slice(0, i).join("/");
+        const found = await exists(above);
+        if (found === null) break;
+        if (!found.isDirectory() && !deleted.has(above)) { taken.push(above); break; }
+      }
+    }
+  }
+  if (taken.length === 0) return;
+  const shown = [...new Set(taken)];
+  throw new UsageError(`the thread's work adds ${shown.length === 1 ? "a path" : `${shown.length} paths`} that ${dir} already has outside what git tracks, as an ignored file or folder, and landing would overwrite ${shown.length === 1 ? "it" : "them"}: ${shown.slice(0, 10).join(", ")}${shown.length > 10 ? ", ..." : ""}. Move ${shown.length === 1 ? "it" : "them"} aside, or give --worktree DIR to land in a new worktree`);
+}
+
+/** Whether `dir` exists and holds anything. */
+export const occupied = (dir: string) => readdir(dir).then((names) => names.length > 0, (err: NodeJS.ErrnoException) => {
+  if (err.code === "ENOENT") return false;
+  throw err;
+});
+
+/**
+ * Lands the fetched snapshot in `dir` on `branch`. With no landing in progress it refuses first, with nothing changed:
+ * a branch it cannot move, and paths it would overwrite, against `own`, the tree of `dir`'s working tree, or null for a
+ * worktree it makes. Then it writes the `landing` ref, makes the worktree if `dir` is empty, puts the branch at the
+ * commit, and the working tree and the index at their trees, as the pylon's seed does for a handoff, and deletes the
+ * ref last. With the ref there, a run that died is finished: the branch is left where it is if it is checked out at the
+ * commit, and the two tree moves, which converge from any point, run again.
+ */
+export async function land(top: string, dir: string, thread: string, branch: string, snap: HandbackSnapshot, own: string | null): Promise<void> {
+  const refs = refsOf(thread);
+  const { head, index, worktree } = snap.git;
+  if (await gitOr(top, ["rev-parse", "--verify", "--quiet", refs.landing], null) === null) {
+    await refuseBranch(top, dir, branch, head);
+    if (own !== null) await refuseCollisions(dir, own, worktree);
+    await git(top, ["update-ref", refs.landing, head]);
+  }
+  if (!await occupied(dir)) await git(top, ["worktree", "add", "--quiet", "--detach", dir, head]);
+  // git in a folder that is not a checkout's top works on the checkout around it, which is not the one to land in.
+  const found = await gitOr(dir, ["rev-parse", "--show-toplevel"], null);
+  if (found === null || await realpath(found) !== dir) throw new CliError("failed", `${dir} is not the top of a worktree of this repository, so the handback cannot land there. Remove it, then run nexus handback again`);
+  const at = await gitOr(dir, ["symbolic-ref", "--quiet", "HEAD"], null) === `refs/heads/${branch}` && await git(dir, ["rev-parse", "HEAD"]) === head;
+  if (!at) {
+    await refuseBranch(top, dir, branch, head);
+    await git(dir, ["checkout", "--quiet", "--force", "-B", branch, head]);
+  }
+  await git(dir, ["read-tree", "--reset", "-u", worktree]);
+  await git(dir, ["clean", "-fdq"]);
+  await git(dir, ["read-tree", index]);
+  await git(top, ["update-ref", "-d", refs.landing]);
+}
+
+/** The real path of `dir`, which may not exist yet, by its nearest folder that does. */
+export async function realDir(dir: string): Promise<string> {
+  const whole = resolve(dir);
+  return await realpath(whole).catch(async (err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT") throw err;
+    const above = resolve(whole, "..");
+    if (above === whole) throw err;
+    return join(await realDir(above), whole.slice(above.length + (above.endsWith("/") ? 0 : 1)));
+  });
+}

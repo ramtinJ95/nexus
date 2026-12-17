@@ -30,3 +30,20 @@ export type HandbackRequest = { phase: "begin" | "cancel" } | { phase: "end"; to
 export const handbackRoutes = {
   handback: route<HandbackFence, HandbackRequest>()("POST", "/v1/threads/{thread}/handback", undefined, pylonWaitMs),
 };
+
+/**
+ * What the snapshot a handback runs in the pylon prints as its last line. `path` is the pylon worktree the work is in,
+ * on `branch`. `git` is its state as a handoff's is: the commit `HEAD` is at, the tree of the index, and the tree of
+ * the working tree with its untracked files that are not ignored. `dropped` lists the untracked links that point
+ * outside the worktree, which stay behind. `scratch` is the repository in the pylon whose `refs/handback/head`,
+ * `refs/handback/index` and `refs/handback/worktree` hold them, for `git fetch` over the exec route. `conversation` is
+ * the worker's transcript, which no handback carries yet, so it is null.
+ */
+export interface HandbackSnapshot {
+  path: string;
+  branch: string;
+  git: Handoff["git"];
+  dropped: string[];
+  scratch: string;
+  conversation: null;
+}

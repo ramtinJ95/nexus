@@ -65,6 +65,8 @@ Global flags work before or after any command name. Precedence per setting is Fl
   - Not carried: ignored files (`node_modules`, `.env`, build output), anything outside the repository, stashes, other local branches, submodule working trees, the session's `tool-results` and `subagents` folders, the machine's environment.
   - Safe to run again: it finishes a handoff that stopped halfway, and says so if it was already done. `--new` starts another thread from the same state.
   - Exit 64 names what to fix first: not a git checkout, a merge/rebase/cherry-pick/revert/bisect in progress, detached `HEAD`, no project for the checkout's `origin`, no agent session or several, a harness whose conversation cannot move (use `--agent`).
+- `nexus handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--cancel]`
+  - Moves a thread's checkout back to a clean checkout here, or to the one it was handed off from, or with `--worktree DIR` to a new worktree, then archives the thread. `--keep` leaves it running. `--cancel` lifts the fence a dead run left. The conversation stays in the pylon for now.
 - `nexus start-queued <thread>` — starts a queued thread immediately.
 - `nexus send <thread> (<text...> | - | --file PATH) [--steer] [--request-id ID] [--watch [--interval MS]]`
   - Joins words with spaces; place `--` before text starting with `-`, or use `-` (stdin) / `--file PATH`.
