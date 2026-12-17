@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { command, type Command } from "../foundation/exec.ts";
 import { checkoutMerged, type InstallBoundary, NotSwitched, pointLink, releaseLink, ReleaseInstaller, type Transaction } from "./install.ts";
-import { controlReady, planDeploy, prepareTries, quarantined, registryVersion, releaseMigrations, retryAfter, schemaStep, type Attempt, type DeployStep, type ReleaseHealth, type SchemaCounts, type SchemaVersions } from "./plan.ts";
+import { controlReady, planDeploy, prepareTries, quarantined, releaseMigrations, retryAfter, schemaStep, storedVersion, type Attempt, type DeployStep, type ReleaseHealth, type SchemaCounts, type SchemaVersions } from "./plan.ts";
 import { defaultReleaseRepository, type DrainBody, type DrainReply, type ReleaseReport, type ReleaseView, type ReportBody, type Role } from "../protocol/deploy.ts";
 import { DeployHttpError, jsonRequest, urlHost } from "./http.ts";
 import { awaitHealthy } from "./health.ts";
@@ -79,20 +79,23 @@ export async function cleanReleases(prefix: string, api: Api, proc = "/proc"): P
 
 type Api = (path: string, body?: unknown) => Promise<any>;
 
-/** What a control install reads of the registry, and the backup that undoes a migration. */
+/** What a control install reads of the registry and harness.sqlite, and the backup that undoes a migration. */
 export interface RegistrySchema {
-  /** The registry's user_version and arc_schema version, or null before the control plane has made one. */
+  /** The registry's user_version and arc_schema version, and harness.sqlite's durable_schema version, or null before the control plane has made a registry. */
   version(): Promise<SchemaCounts | null>;
-  /** How many migrations of each list the release at `dir`, relative to the prefix, applies, or null for one from before schema.ts. */
+  /**
+   * How many migrations of each list the release at `dir`, relative to the prefix, applies, and the harness schema
+   * version it opens, or null for one from before schema.ts.
+   */
   known(dir: string): Promise<SchemaCounts | null>;
   /** Runs the scheduled backup's unit now and resolves the backup's name. */
   backUp(): Promise<string>;
 }
 
 export interface RegistryPaths {
-  /** control.json, whose `db` is the registry. */
+  /** control.json, whose `db` is the registry and `harness.storage` harness.sqlite. */
   config: string;
-  /** nexus-control.service's WorkingDirectory, which a relative `db` is resolved from. */
+  /** nexus-control.service's WorkingDirectory, which a relative `db` or `harness.storage` is resolved from. */
   home: string;
   prefix: string;
   /** The backup unit's status.json. */
@@ -104,29 +107,45 @@ export const backupBudgetMs = 240_000;
 /** The longest a control install waits for idle in one poll, so it yields below the supervisor's 900 s. */
 export const drainYieldMs = 60_000;
 
+/**
+ * The harness schema version of a release whose schema.ts does not state one. pi-durable came pinned at 1.4.0 before
+ * schema.ts did, and stayed there until schema.ts stated its version, so every such release opens version 2.
+ */
+const unstatedHarnessSchema = 2;
+
+const exists = (path: string) => stat(path).then(() => true, (error: NodeJS.ErrnoException) => error.code === "ENOENT" ? false : Promise.reject(error));
+
+/** Reads a database through a read-only connection, which sees what a live one holds in its WAL. */
+function readDatabase<T>(path: string, read: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return read(db); } finally { db.close(); }
+}
+const hasTable = (db: DatabaseSync, name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+
 export function nodeRegistry(paths: RegistryPaths, run: Command = command, budgetMs = backupBudgetMs): RegistrySchema {
   return {
     async version() {
-      const file = controlFields(await readJson(paths.config, null), paths.config).db;
-      if (file === undefined) throw new Error(`${paths.config} has no db`);
-      const path = resolve(paths.home, file);
-      try { await stat(path); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-      const db = new DatabaseSync(path, { readOnly: true });
-      try {
-        const main = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-        const hasArc = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'arc_schema'").get() !== undefined;
-        const arc = hasArc ? (db.prepare("SELECT version FROM arc_schema").get() as { version: number } | undefined)?.version ?? 0 : 0;
-        return { main, arc };
-      } finally { db.close(); }
+      const fields = controlFields(await readJson(paths.config, null), paths.config);
+      if (fields.db === undefined) throw new Error(`${paths.config} has no db`);
+      const path = resolve(paths.home, fields.db);
+      if (!await exists(path)) return null;
+      if (fields.harnessStorage === undefined) throw new Error(`${paths.config} has no harness.storage`);
+      const { main, arc } = readDatabase(path, (db) => ({
+        main: (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
+        arc: hasTable(db, "arc_schema") ? (db.prepare("SELECT version FROM arc_schema").get() as { version: number } | undefined)?.version ?? 0 : 0,
+      }));
+      // pi-durable makes the file and its durable_schema table as the control plane first opens it.
+      const storage = resolve(paths.home, fields.harnessStorage);
+      const harness = await exists(storage) ? readDatabase(storage, (db) => hasTable(db, "durable_schema")
+        ? (db.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get() as { version: number } | undefined)?.version ?? 0 : 0) : 0;
+      return { main, arc, harness };
     },
     async known(dir) {
       const file = join(resolve(paths.prefix, dir), "src/control/schema.ts");
-      try { await stat(file); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+      if (!await exists(file)) return null;
       // schema.ts imports nothing, so a release's own list loads without its node_modules.
-      const schema = (await import(file)) as { migrations: readonly string[]; arcMigrations?: readonly string[] };
-      return { main: schema.migrations.length, arc: schema.arcMigrations?.length ?? 0 };
+      const schema = (await import(file)) as { migrations: readonly string[]; arcMigrations?: readonly string[]; harnessSchema?: number };
+      return { main: schema.migrations.length, arc: schema.arcMigrations?.length ?? 0, harness: schema.harnessSchema ?? unstatedHarnessSchema };
     },
     async backUp() {
       const started = Date.now();
@@ -146,7 +165,7 @@ const nodeBoundary = { prefix, etc, units: unitDir, run: command, checkout: chec
 type NodeBoundary = Omit<typeof nodeBoundary, "registry"> & { registry?: RegistrySchema; worker?: string | undefined; now?: () => number };
 
 const restoreSteps = `deploy/README.md's "A failed deploy past a registry migration"`;
-const applies = ({ release }: SchemaVersions) => release === null ? "has no src/control/schema.ts to say which migrations it applies" : `applies ${releaseMigrations(release)}`;
+const applies = (versions: SchemaVersions) => versions.release === null ? "has no src/control/schema.ts to say which migrations it applies" : `applies ${releaseMigrations(versions)}`;
 
 function controlHealth(view: ReleaseView): ReleaseHealth {
   const control = view.nodes.find((r) => r.role === "control");
@@ -248,7 +267,7 @@ function controlSteps({ api, run, prefix, service, config, registry, desired, re
       const versions = await schemaAt(target);
       const step = schemaStep(versions);
       if (step === "refuses") {
-        throw new SchemaRefused(`release ${desired()} ${applies(versions)}, but the registry is at ${registryVersion(versions.registry!)}, so its control plane would refuse to start. Deploy a newer commit, or restore a backup from before the migration as ${restoreSteps} says`);
+        throw new SchemaRefused(`release ${desired()} ${applies(versions)}, but ${storedVersion(versions)}, so its control plane would refuse to start. Deploy a newer commit, or restore a backup from before the migration as ${restoreSteps} says`);
       }
       return step === "migrates" ? registry.backUp() : null;
     },
@@ -269,7 +288,7 @@ function controlSteps({ api, run, prefix, service, config, registry, desired, re
       if (schemaStep(versions) !== "refuses") return null;
       const failed = await startAgain();
       const backup = transaction.backup === undefined ? "a backup from before it" : `backup ${transaction.backup}, taken just before it,`;
-      return `the registry is at ${registryVersion(versions.registry!)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}`;
+      return `${storedVersion(versions)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}`;
     },
     async activate() {
       const view = await api("release") as ReleaseView;

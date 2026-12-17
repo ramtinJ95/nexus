@@ -11,6 +11,7 @@ export interface ControlFields {
   db: string | undefined;
   callers: readonly string[] | undefined;
   harnessCredentials: string | undefined;
+  harnessStorage: string | undefined;
   githubTokenFile: string | undefined;
   githubAppId: string | undefined;
 }
@@ -51,6 +52,7 @@ export function controlFields(config: unknown, file: string): ControlFields {
     db: text(config, file, "db"),
     callers: field(config, file, "callers", "strings") as string[] | undefined,
     harnessCredentials: text(config, file, "harness.credentials"),
+    harnessStorage: text(config, file, "harness.storage"),
     githubTokenFile: text(config, file, "github.tokenFile"),
     githubAppId: stringOrNumber(config, file, "github.appId"),
   };
