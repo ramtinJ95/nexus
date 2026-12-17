@@ -510,3 +510,38 @@ test("a thread archived by hand while its landing was unfinished is not called h
   assert.equal(await git("status", "--porcelain"), status, "the checkout is as the dead run left it");
   assert.notEqual(await git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "", "the landing ref stays");
 });
+
+test("a rerun after a crash finishes over ignored files whose folder the landing emptied and over any file name, and refuses a file put where an ignored folder was", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo, git } = h.ends.laptop;
+  // The laptop's own commit holds logs/.gitkeep, which the thread's commit lacks, so the landing leaves logs/ with only what git ignores.
+  await mkdir(join(repo, "logs"));
+  await writeFile(join(repo, "logs", ".gitkeep"), "");
+  await git("add", "logs/.gitkeep");
+  await git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "keep logs");
+  await writeFile(join(repo, "logs", "debug.log"), "the laptop's log\n");
+  await writeFile(join(repo, ".git", "info", "exclude"), "cache/\n");
+  await mkdir(join(repo, "cache"));
+  await writeFile(join(repo, "cache", "x"), "the laptop's cache\n");
+  await writeFile(join(h.ends.pylon.repo, "__proto__"), "a name like any other\n");
+
+  const killed = await h.handback([], { after: "^checkout --quiet --force -B" });
+  assert.equal(killed.code, null, killed.stderr);
+  await rm(join(repo, "cache"), { recursive: true });
+  await writeFile(join(repo, "cache"), "a file where the folder was\n");
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`a file appeared or changed in ${repo} since a handback began landing there, and finishing it would overwrite or delete it: cache\\.`));
+  await rm(join(repo, "cache"));
+  await mkdir(join(repo, "cache"));
+  await writeFile(join(repo, "cache", "x"), "the laptop's cache\n");
+
+  const again = await h.handback([], { after: "^read-tree [0-9a-f]{40}$" });
+  assert.equal(again.code, null, again.stderr);
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(repo), await factsOf(h.ends.pylon.repo));
+  assert.equal(await readFile(join(repo, "__proto__"), "utf8"), "a name like any other\n");
+  assert.equal(await readFile(join(repo, "logs", "debug.log"), "utf8"), "the laptop's log\n");
+  assert.equal(await readFile(join(repo, "cache", "x"), "utf8"), "the laptop's cache\n");
+});

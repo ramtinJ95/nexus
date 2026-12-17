@@ -257,8 +257,8 @@ async function refuseIgnored(top: string, dir: string, ignored: readonly string[
  * The objects the files `paths` in `dir` hold, as git would store them, by path. They are written under `scratch`, not
  * into the repository, as they may be what it ignores.
  */
-export async function objectsIn(dir: string, paths: readonly string[], scratch: string): Promise<Record<string, string>> {
-  const objects: Record<string, string> = {};
+export async function objectsIn(dir: string, paths: readonly string[], scratch: string): Promise<Map<string, string>> {
+  const objects = new Map<string, string>();
   if (paths.length === 0) return objects;
   const at = await mkdtemp(join(scratch, "objects-"));
   await mkdir(join(at, "objects"));
@@ -268,17 +268,20 @@ export async function objectsIn(dir: string, paths: readonly string[], scratch: 
   await run("git", ["add", "--force", `--pathspec-from-file=${join(at, "paths")}`, "--pathspec-file-nul"], { cwd: dir, env, maxBuffer: 64 << 20 });
   for (const entry of (await run("git", ["ls-files", "-s", "-z"], { cwd: dir, env, maxBuffer: 256 << 20 })).stdout.split("\0")) {
     const tab = entry.indexOf("\t");
-    if (tab > 0) objects[entry.slice(tab + 1)] = entry.slice(0, tab).split(" ")[1]!;
+    if (tab > 0) objects.set(entry.slice(tab + 1), entry.slice(0, tab).split(" ")[1]!);
   }
   return objects;
 }
 
-/** Whether `path`, compared as `key` does, is one of `kept`, the paths a landing's folder ignored, or under one. */
+/**
+ * Whether the file `path`, compared as `key` does, is under a path a landing's folder ignored, which its clean keeps:
+ * a file it names, or anything in a folder it names, though not a file where that folder was.
+ */
 const keptBy = (kept: readonly string[], key: (path: string) => string) => {
-  const entries = kept.map((entry) => key(entry.replace(/\/$/, "")));
+  const entries = kept.map(key);
   return (path: string) => {
-    const at = key(path.replace(/\/$/, ""));
-    return entries.some((entry) => at === entry || at.startsWith(`${entry}/`));
+    const at = key(path);
+    return entries.some((entry) => entry.endsWith("/") ? at.startsWith(entry) : at === entry || at.startsWith(`${entry}/`));
   };
 };
 
@@ -286,16 +289,18 @@ const keptBy = (kept: readonly string[], key: (path: string) => string) => {
  * Refuses to finish a landing over files that appeared or changed in its folder since it began, as after a crash and a
  * cancel, which its tree moves and its clean would overwrite or delete: any file not tracked there, ignored or not and
  * not under a path it ignored then, that holds neither what `trees` put at its path nor what it held when the landing
- * began. A folder git ignores whole is not looked into, so one that appeared is refused as it is.
+ * began.
  */
 async function refuseAppeared(top: string, landing: Landing, trees: readonly string[], scratch: string): Promise<void> {
   const { key, files } = await writtenBy(top, trees);
   const before = new Map(Object.entries(landing.untracked).map(([path, object]) => [key(path), object]));
   const kept = keptBy(landing.ignored, key);
-  const unknown = [...await untrackedIn(landing.dir), ...await ignoredIn(landing.dir)].filter((path) => !kept(path));
-  const objects = await objectsIn(landing.dir, unknown.filter((path) => !path.endsWith("/")), scratch);
+  // Each file, as git lists a folder it ignores whole only as it is at the time, which a landing changes.
+  const ignoredNow = (await run("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: landing.dir, maxBuffer: 256 << 20 })).stdout.split("\0");
+  const unknown = [...await untrackedIn(landing.dir), ...ignoredNow].filter((path) => path !== "" && !kept(path));
+  const objects = await objectsIn(landing.dir, unknown, scratch);
   const appeared = unknown.filter((path) => {
-    const object = objects[path];
+    const object = objects.get(path);
     return object === undefined || !(files.get(key(path))?.has(object) || before.get(key(path)) === object);
   });
   if (appeared.length === 0) return;

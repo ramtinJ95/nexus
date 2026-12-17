@@ -187,7 +187,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
             else {
               if (fresh && await occupied(dir)) throw new UsageError(`${dir} was empty when the handback began, and something was put in it while the work moved. Name a new folder`);
-              await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? {} : await objectsIn(dir, await untrackedIn(dir), scratch), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+              await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? {} : Object.fromEntries(await objectsIn(dir, await untrackedIn(dir), scratch)), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
             }
           }
         } catch (err) {
