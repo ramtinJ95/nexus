@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup, type AgentSetup, type Commit, type InstalledAgentSetup,
 } from "../../images/pylon/agent-setup/manifest.ts";
@@ -366,17 +366,30 @@ test("Claude Code skills from another dotfiles commit than the pi part are refus
   assert.equal(setup.dotfiles?.commit, commit("a"));
 });
 
-test("--keep-claude ships the current manifest's plugins and Claude Code skills as they are, its pi skills not at all, and refuses skills pinned at another commit", () => {
+test("--keep-claude ships the current manifest's plugins and skills as they are, carries skills pinned at another commit of the repo to the pi part's commit, naming those that changed, and refuses one not there", () => {
   const current = parseAgentSetup(json(small));
   const kept: SetupSource = { ...thisSource(), claude: { kind: "kept", file: "current.json", setup: current } };
-  const { setup } = captured(plan(kept, []));
+  const { setup, skillsMoved } = captured(plan(kept, []));
   assert.deepEqual(setup.claude, current.claude);
-  assert.deepEqual(setup.skills, [{ path: "claude/skills/show-me", for: ["claude"] }]);
+  const byPath = (skills: AgentSetup["skills"]) => [...skills].sort((x, y) => (x.path < y.path ? -1 : 1));
+  assert.deepEqual(byPath(setup.skills), byPath(current.skills), "every skill ships for the harnesses it names, pi's too");
+  assert.equal(skillsMoved, undefined);
   assert.deepEqual(setup.pi, captured(plan(thisSource())).setup.pi, "the pi part is the layer's, not the current manifest's");
-  const moved = { ...current, dotfiles: { ...current.dotfiles!, commit: commit("e") as Commit } };
-  assert.deepEqual(problemsOf(plan({ ...kept, claude: { kind: "kept", file: "current.json", setup: moved } }, [])), [
-    "claude skills: they come from https://github.com/me/dotfiles at eeeeeee (current.json) and the pi part from https://github.com/me/dotfiles at aaaaaaa, but the manifest pins one dotfiles commit. Capture at the same commit, or leave the skills out",
+
+  const older = commit("e") as Commit;
+  const moved: SetupSource = { ...kept, claude: { kind: "kept", file: "current.json", setup: { ...current, dotfiles: { ...current.dotfiles!, commit: older } } } };
+  const [first] = current.skills.map((skill) => skill.path);
+  const trees = (now: (path: string) => string | null) => new Map(current.skills.map(({ path }) => [path, { kept: `tree-${path}`, now: now(path) }]));
+  const carried = captured(plan(withPi(moved, { keptSkills: { commit: older, trees: trees((path) => (path === first ? "tree-changed" : `tree-${path}`)) } }), []));
+  assert.deepEqual(byPath(carried.setup.skills), byPath(current.skills));
+  assert.deepEqual(carried.setup.dotfiles, { url: current.dotfiles!.url, commit: thisSource().dotfiles.commit }, "one commit, the pi part's");
+  assert.deepEqual(carried.skillsMoved, { from: older, changed: [basename(first!)] });
+  assert.deepEqual(problemsOf(plan(withPi(moved, { keptSkills: { commit: older, trees: trees((path) => (path === first ? null : path)) } }), [])), [
+    `skill ${basename(first!)}: ${first} is no skill, a directory with a SKILL.md, in https://github.com/me/dotfiles at aaaaaaa, where the pi part comes from. Leave it out, or capture at eeeeeee`,
   ]);
+  assert.deepEqual(problemsOf(plan(moved, [])), [
+    "claude skills: they come from https://github.com/me/dotfiles at eeeeeee (current.json) and the pi part from https://github.com/me/dotfiles at aaaaaaa, but the manifest pins one dotfiles commit. Capture at the same commit, or leave the skills out",
+  ], "without the trees of both commits, nothing is carried");
 });
 
 test("uncommitted Claude Code skills are refused together, and --leave-out lets the rest ship", () => {
@@ -987,4 +1000,32 @@ test("a package npm's registry does not list is a problem only when it is not le
   assert.deepEqual(problemsOf(planLayer(pi, repo.commit)), ["pi package npm:@me/private: npm's registry did not list the releases of @me/private (npm has no @me/private)"]);
   const { setup } = captured(planLayer(pi, repo.commit, [parseLeaveOut("pi-package:npm:@me/private")]));
   assert.deepEqual(setup.pi.packages, [{ kind: "npm", name: "@me/pi-ask", version: "0.0.16" }]);
+});
+
+test("the pi reader gives each kept skill's tree at the kept commit and at the captured one, null where it is gone or lost its SKILL.md", async (t) => {
+  const repo = await dotfilesRepo(t, {
+    "settings.json": JSON.stringify({ packages: [] }),
+    "skills/same/SKILL.md": "same\n",
+    "skills/edited/SKILL.md": "before\n",
+    "skills/gone/SKILL.md": "gone\n",
+    "skills/hollowed/SKILL.md": "hollowed\n",
+    "skills/hollowed/scripts/run.sh": "true\n",
+  });
+  const dir = repo.url.slice("file://".length);
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_DATE: committedAt, GIT_COMMITTER_DATE: committedAt } }).trim();
+  await writeFile(join(dir, piLayer, "skills/edited/SKILL.md"), "after\n");
+  git("rm", "-q", "-r", `${piLayer}/skills/gone`);
+  git("rm", "-q", `${piLayer}/skills/hollowed/SKILL.md`);
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qam", "later");
+  const later = git("rev-parse", "HEAD") as Commit;
+  const paths = ["same", "edited", "gone", "hollowed"].map((name) => `${piLayer}/skills/${name}`);
+  const pi = await readPiSource(repo.url, later, registry({}), { commit: repo.commit, paths });
+  assert.equal(pi.keptSkills?.commit, repo.commit);
+  const trees = pi.keptSkills!.trees;
+  assert.equal(trees.get(paths[0]!)!.now, trees.get(paths[0]!)!.kept);
+  assert.notEqual(trees.get(paths[1]!)!.now, trees.get(paths[1]!)!.kept);
+  assert.match(trees.get(paths[1]!)!.now!, /^[0-9a-f]{40}$/);
+  assert.deepEqual([trees.get(paths[2]!)!.now === null, trees.get(paths[2]!)!.kept !== null], [true, true]);
+  assert.deepEqual([trees.get(paths[3]!)!.now === null, trees.get(paths[3]!)!.kept !== null], [true, true], "a directory left without its SKILL.md is no skill");
+  assert.equal((await readPiSource(repo.url, later, registry({}))).keptSkills, undefined);
 });

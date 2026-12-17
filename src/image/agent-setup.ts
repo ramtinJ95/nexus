@@ -86,6 +86,11 @@ export interface PiSource {
   shepherdrProfiles: readonly { name: string; path: string; files: ReadonlyMap<string, string>; links: ReadonlyMap<string, string>; inRepo: boolean }[];
   /** settings.json's value under each of piSettingsKeys, as written. */
   defaults: Partial<Record<keyof PiDefaults, unknown>>;
+  /**
+   * When the kept manifest's skills are pinned to another commit of the repo: that commit, and each skill's path to its
+   * git tree there (`kept`) and at this commit (`now`), null where it is no directory with a SKILL.md.
+   */
+  keptSkills?: { commit: Commit; trees: ReadonlyMap<string, { kept: string | null; now: string | null }> };
 }
 
 /** Where the Claude part comes from: ~/.claude, or with --keep-claude the current manifest's Claude part. */
@@ -115,7 +120,11 @@ export interface SetupSource {
 }
 
 export type Capture =
-  | { kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; byDate: readonly string[]; notes: readonly string[] }
+  | {
+    kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; byDate: readonly string[]; notes: readonly string[];
+    /** Kept skills carried from the kept manifest's commit to the pi part's, and those whose files differ between the two. */
+    skillsMoved?: { from: Commit; changed: readonly string[] };
+  }
   | { kind: "refused"; problems: readonly string[] };
 
 /**
@@ -173,7 +182,7 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
       marketplaces.set(name, setup.claude.marketplaces.find((m) => m.name === name)!);
     }
     for (const skill of setup.skills) {
-      if (skill.for.includes("claude") && !leftOut("skill", basename(skill.path))) skills.push({ path: skill.path, for: ["claude"] });
+      if (!leftOut("skill", basename(skill.path))) skills.push(skill);
     }
     if (setup.dotfiles !== undefined) skillsFrom = { where: file, ...setup.dotfiles };
   } else {
@@ -221,7 +230,16 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
     }
     skillsFrom = { where: root, url: claude.dotfiles.url, commit: claude.dotfiles.commit };
   }
-  if (skills.length > 0 && skillsFrom !== undefined && (skillsFrom.url !== dotfiles.url || skillsFrom.commit !== dotfiles.commit)) {
+  let skillsMoved: { from: Commit; changed: string[] } | undefined;
+  if (skills.length > 0 && skillsFrom !== undefined && skillsFrom.url === dotfiles.url && skillsFrom.commit === pi.keptSkills?.commit) {
+    // Kept skills move to the pi part's commit, as the manifest pins one. Each must be there; a changed one is named.
+    skillsMoved = { from: skillsFrom.commit, changed: [] };
+    for (const skill of skills) {
+      const tree = pi.keptSkills.trees.get(skill.path);
+      if (tree?.now == null) problems.push(`skill ${basename(skill.path)}: ${skill.path} is no skill, a directory with a SKILL.md, in ${dotfiles.url} at ${short}, where the pi part comes from. Leave it out, or capture at ${skillsFrom.commit.slice(0, 7)}`);
+      else if (tree.now !== tree.kept) skillsMoved.changed.push(basename(skill.path));
+    }
+  } else if (skills.length > 0 && skillsFrom !== undefined && (skillsFrom.url !== dotfiles.url || skillsFrom.commit !== dotfiles.commit)) {
     problems.push(`claude skills: they come from ${skillsFrom.url} at ${skillsFrom.commit.slice(0, 7)} (${skillsFrom.where}) and the pi part from ${dotfiles.url} at ${short}, but the manifest pins one dotfiles commit. Capture at the same commit, or leave the skills out`);
   }
 
@@ -297,6 +315,7 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
     leftOut: [...rules.filter((rule) => matched.has(rule)), ...loadNothing],
     byDate,
     notes: rules.filter((rule) => !matched.has(rule)).map((rule) => `leave-out ${rule.kind}:${rule.name} matches nothing to capture`),
+    ...(skillsMoved === undefined ? {} : { skillsMoved }),
   };
 }
 
@@ -574,7 +593,7 @@ async function directoryLoads(dir: string): Promise<boolean> {
  * the pi layer there, and asks `releases` about each npm package an entry names with no version. Removes the scratch
  * repository. Throws when the fetch or a read fails.
  */
-export async function readPiSource(url: string, commit: Commit, releases = npmReleases): Promise<PiSource> {
+export async function readPiSource(url: string, commit: Commit, releases = npmReleases, keptSkills?: { commit: Commit; paths: readonly string[] }): Promise<PiSource> {
   const dir = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
   try {
     await git(dir, "init", "-q");
@@ -634,10 +653,24 @@ export async function readPiSource(url: string, commit: Commit, releases = npmRe
       extensions,
       shepherdrProfiles,
       defaults: Object.fromEntries(Object.entries(piSettingsKeys).flatMap(([key, setting]) => (settings[setting] === undefined ? [] : [[key, settings[setting]]]))),
+      ...(keptSkills === undefined ? {} : { keptSkills: { commit: keptSkills.commit, trees: await skillTrees(dir, url, commit, keptSkills) } }),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Each of `kept.paths` to its git tree at `kept.commit`, which this fetches beside `commit`, and at `commit`: null where
+ * it is no skill there, a directory with a SKILL.md file, which the image's install check asks of each.
+ */
+async function skillTrees(dir: string, url: string, commit: Commit, kept: { commit: Commit; paths: readonly string[] }) {
+  await git(dir, "fetch", "-q", "--depth", "1", url, kept.commit);
+  const tree = async (at: Commit, path: string) => {
+    const hasSkill = /^\d+ blob [0-9a-f]+\t/.test(await git(dir, "ls-tree", at, "--", `${path}/SKILL.md`));
+    return hasSkill ? /^\d+ tree ([0-9a-f]+)\t/.exec(await git(dir, "ls-tree", at, "--", path))?.[1] ?? null : null;
+  };
+  return new Map(await Promise.all(kept.paths.map(async (path) => [path, { kept: await tree(kept.commit, path), now: await tree(commit, path) }] as const)));
 }
 
 /** Each version npm's registry lists for `name`, to when it was published. */
@@ -679,7 +712,12 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
   ];
   const rows: [string, readonly string[]][] = [
     ["claude", [claude.kind === "kept" ? `kept from ${claude.file}` : "read from ~/.claude", ...setup.claude.plugins.map((p) => `${p.id} ${p.version}`)]],
-    ["skills", [`${setup.skills.length} for Claude Code`]],
+    ["skills", [
+      `${setup.skills.filter((s) => s.for.includes("claude")).length} for Claude Code, ${setup.skills.filter((s) => s.for.includes("pi")).length} for pi`,
+      ...(capture.skillsMoved === undefined ? [] : [
+        `moved from ${capture.skillsMoved.from.slice(0, 7)} to ${source.dotfiles.commit.slice(0, 7)}: ${capture.skillsMoved.changed.length === 0 ? "none changed" : `changed ${capture.skillsMoved.changed.join(", ")}`}`,
+      ]),
+    ]],
     ["pi", [`${at}: ${setup.pi.packages.length} packages, ${setup.pi.extensions.length} extensions, ${setup.pi.shepherdrProfiles.length} shepherdr profiles`]],
     ["defaults", [defaults.length === 0 ? "none" : defaults.join(", ")]],
     ["npm", capture.byDate.length === 0 ? [] : [`the newest release by ${pi.committedAt}, when the commit was made:`, ...capture.byDate]],
@@ -789,10 +827,15 @@ if (import.meta.main) {
     process.exit(64);
   }
   const recipe = await loadImageRecipe();
+  const claude = args.keepClaude ? await readKeptClaude(recipe, args.out) : await readClaudeHome(homedir());
+  const kept = claude.kind === "kept" ? claude.setup : undefined;
+  const carried = kept?.dotfiles !== undefined && kept.dotfiles.url === args.dotfiles && kept.dotfiles.commit !== args.commit && kept.skills.length > 0
+    ? { commit: kept.dotfiles.commit, paths: kept.skills.map((skill) => skill.path) }
+    : undefined;
   const source: SetupSource = {
     dotfiles: { url: args.dotfiles, commit: args.commit },
-    pi: await readPiSource(args.dotfiles, args.commit),
-    claude: args.keepClaude ? await readKeptClaude(recipe, args.out) : await readClaudeHome(homedir()),
+    pi: await readPiSource(args.dotfiles, args.commit, undefined, carried),
+    claude,
   };
   const capture = planAgentSetup(source, rules);
   if (capture.kind === "refused") {
