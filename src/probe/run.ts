@@ -222,7 +222,7 @@ export interface CommandPolicy<K extends CommandKind> {
 
 export const commandPolicies: { readonly [K in CommandKind]: CommandPolicy<K> } = {
   "exec": { lock: null, remembered: false, publishes: false },
-  "open-session": { lock: (c) => c.prompt === undefined ? undefined : c.resume, remembered: false, publishes: true },
+  "open-session": { lock: (c) => c.resume, remembered: false, publishes: true },
   "close-session": { lock: null, remembered: false, publishes: true },
   "drop-failed-session": { lock: null, remembered: false, publishes: false },
   "send-worker": { lock: (c) => c.session, remembered: true, publishes: (r) => r.resumed },
