@@ -314,12 +314,16 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
         return changed;
       });
     },
-    /** Lifts the fence of a worker handing back, which is started again. Answers false, changing nothing, for any other. */
-    liftFence(thread: ThreadId): boolean {
+    /**
+     * Lifts the fence of a worker handing back, which is started again, and appends `notice` to its conversation. Answers
+     * false, changing nothing, for any other.
+     */
+    liftFence(thread: ThreadId, notice?: Extract<WorkerEntry, { kind: "notice" }>): boolean {
       return transaction(() => {
-        const lifted = sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back'").run(thread).changes === 1;
-        if (lifted) fenceChanged(thread);
-        return lifted;
+        if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back'").run(thread).changes !== 1) return false;
+        if (notice !== undefined) sql("INSERT INTO worker_entries (thread, seq, entry) SELECT ?, coalesce(max(seq) + 1, 0), ? FROM worker_entries WHERE thread = ?").run(thread, JSON.stringify(notice), thread);
+        fenceChanged(thread);
+        return true;
       });
     },
     /** Lifts every fence that ended by `now`, as liftFence does, and answers their threads. */

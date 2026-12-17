@@ -28,6 +28,7 @@ import { isDraining, type TurnGate } from "../drain.ts";
 import type { Features } from "../features.ts";
 import { joinNode, joinRequestSchema } from "../join.ts";
 import type { Log } from "../log-once.ts";
+import { workerHandback } from "../handback.ts";
 import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
 import type { LoginStore } from "../logins.ts";
 import type { JoinedNode } from "../node-store.ts";
@@ -186,7 +187,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   }
 
   const draining = () => isDraining(registry.releases.drain(), registry.now());
-  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, workers, agents, viewsOf, agentOf, deleteThread, draining, gate };
+  const handback = workerHandback({ registry, probes, wake, log });
+  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, workers, agents, viewsOf, agentOf, deleteThread, draining, gate, handback };
 
   function joinRoute(j: NonNullable<ApiAuthOptions["joins"]>): RouteEntry {
     return on(systemRoutes.join, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {

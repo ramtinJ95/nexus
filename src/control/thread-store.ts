@@ -259,6 +259,15 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     appendEvent("attention.changed", id, { attention });
   }
 
+  /** Ends the handback of the thread's worker: lifts the fence with `notice` and archives the thread. Answers false, changing nothing, for a worker not handing back. */
+  function handBack(id: ThreadId, notice: NonNullable<Parameters<typeof workerStore.liftFence>[1]>): boolean {
+    return transaction(() => {
+      if (!workerStore.liftFence(id, notice)) return false;
+      setThreadStatus(id, "archived");
+      return true;
+    });
+  }
+
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
     const row = sql("SELECT owner, status FROM threads WHERE id = ?").get(id);
     const owner = row?.owner as Person | undefined;
@@ -569,6 +578,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => { recordReply(at, id); appendEvent("thread.turn-ended", id, {}, at); updateAttention(id); });
     },
     setThreadStatus,
+    handBack,
     /** Sets who may own an open thread, from the install policy, before any pass reads or reopens a thread. */
     admitOwners(next: Pick<InstallPolicy, "ownerLeft">) { policy = next; },
     /**
