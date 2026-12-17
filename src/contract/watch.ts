@@ -11,7 +11,7 @@ export interface ThreadStateEvent {
   type: "state";
   thread: string;
   status: Thread["status"];
-  /** Parked when a task hit the restart limit and holds the run until `nexus retry`. */
+  /** Parked when a task hit the restart limit, which ended the run, until `nexus retry` continues it or a new message starts another. */
   run: "idle" | "working" | "parked";
   parkedTasks: number;
   /** Messages waiting for the current run to finish. */

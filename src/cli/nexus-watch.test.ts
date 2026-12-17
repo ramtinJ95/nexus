@@ -828,7 +828,7 @@ test("watch --until-idle ends on what the thread's detail says, though the conve
   await until("the watch asked for the stream", async () => s.fake.calls.some(([call, id]) => call === "watch" && id === thread.id));
   s.fake.park(thread.id, 1);
   const res = await watch;
-  assert.deepEqual([res.code, res.stdout], [10, `-- 1 parked tasks hold the run, which \`nexus retry ${thread.id}\` retries\n`]);
+  assert.deepEqual([res.code, res.stdout], [10, `-- the restart limit ended the run, which \`nexus retry ${thread.id}\` continues\n`]);
 });
 
 test("conversation names the worker from WorkerConversation.harness without calling thread show, and defaults to Claude when omitted", async () => {

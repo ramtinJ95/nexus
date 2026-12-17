@@ -23,12 +23,12 @@ export type Run =
   | { kind: "idle"; paused: boolean; repliedAt: number | null }
   | { kind: "working"; since: number | null; tools: number; worker: ShownWorker | null }
   | { kind: "waiting"; why: string; inTerminal: boolean }
-  | { kind: "parked"; tasks: number; busy: boolean };
+  | { kind: "parked" };
 export function runOf(d: ThreadDetail, view: AgentView | null, worker: ShownWorker | null, items: readonly Item[], now: number): Run {
   const isWorker = view?.kind === "worker";
   const busy = isWorker ? view.view.working : (view?.view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
   const parked = d.agent?.parkedTasks ?? 0;
-  if (parked > 0) return { kind: "parked", tasks: parked, busy };
+  if (parked > 0) return { kind: "parked" };
   const open = d.questions.filter(isOpen);
   // Attention ranks a reply above a wait, so the session's own state says whether a dialog waits in the terminal.
   const terminal = d.thread.sessionWaiting === true;
@@ -64,7 +64,7 @@ export function stateBar(t: Thread, run: Run, now: number): Html {
       case "idle": return [html`Idle`, html`${run.repliedAt !== null && html`replied ${ago(run.repliedAt, now)}`}${run.paused && html`${run.repliedAt !== null && " · "}the pylon is paused, and a message wakes it`}`, html``];
       case "working": return [html`${run.worker !== null ? `${run.worker.short} is working` : "Working"}`, html`${run.since !== null && html`<span aria-hidden="true">${since(run.since, now)} · </span>`}${run.tools} ${run.tools === 1 ? "tool" : "tools"} this turn`, run.worker !== null ? interrupt(run.worker) : abort];
       case "waiting": return [html`Waiting for you`, html`${run.why}`, open && run.inTerminal && terminal];
-      case "parked": return [html`Stuck`, html`${parkedText(run.tasks)}. ${t.status === "archived" ? "Unarchive the thread to retry them." : "Retry runs them again."}`, html`${t.status !== "archived" && html`<button type="button" class="btn btn-xs" id="retry"${act("retry")} data-thread="${t.id}">Retry</button>`}${run.busy && abort}`];
+      case "parked": return [html`Stuck`, html`${parkedText}. ${t.status === "archived" ? "Unarchive the thread to continue it." : "Retry continues it."}`, html`${t.status !== "archived" && html`<button type="button" class="btn btn-xs" id="retry"${act("retry")} data-thread="${t.id}">Retry</button>`}`];
     }
   })();
   return html`<div class="state-bar state-${run.kind}" id="agent-state" data-state="${run.kind}" role="status">${run.kind === "working" ? html`<span class="spin" aria-hidden="true"></span>` : dot(runTone[run.kind])}<span class="state-label">${label}</span><span class="state-detail">${detail}</span>${end}${attach}</div>`;

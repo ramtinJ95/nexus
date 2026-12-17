@@ -1770,28 +1770,27 @@ test("each thread state offers only the actions and prompt box that apply", asyn
   assert.ok(running.prompt && running.running);
   assert.equal(running.chip, "agent working");
 
-  // The harness reports a parked run as no running turn, so its pylon may sleep. It can still be aborted.
   s.fake.park(fix.id, 2);
   s.registry.threads.recordActivity(fix.id, { agent: Date.now(), agentTurnRunning: false });
   const parked = await state();
-  assert.deepEqual(parked.actions, ["abort", "archive", "delete", "retry"]);
+  assert.deepEqual(parked.actions, ["archive", "delete", "retry"]);
   assert.ok(parked.prompt && !parked.running, "a parked run is not shown as working");
-  assert.match(parked.dock, /^Stuck 2 tasks hit the restart limit and hold the run\. Retry runs them again\. Retry Abort nexus attach /);
+  assert.match(parked.dock, /^Stuck A task hit the restart limit, which ended the run\. Retry continues it\. Retry nexus attach /);
 
   await s.call("POST", `/v1/threads/${fix.id}/archive`);
   const archived = await state();
-  assert.deepEqual(archived.actions, ["abort", "delete", "unarchive"], "an archived thread can still abort, but not retry");
+  assert.deepEqual(archived.actions, ["delete", "unarchive"], "an archived parked thread has no run to abort and cannot retry");
   assert.match((await s.call("GET", `/threads/${fix.id}`)).text, /<button type="button" class="tab tab-term" hidden role="tab"/, "its terminal tab waits, hidden, for an unarchive");
   assert.ok(!archived.prompt && !archived.visit);
   assert.equal(archived.chip, "parked");
-  assert.match(archived.dock, /^Stuck 2 tasks /);
-  assert.match(archived.dock, /Unarchive the thread to retry/);
-  assert.match(archived.dock, /Abort/);
+  assert.match(archived.dock, /^Stuck A task hit the restart limit/);
+  assert.match(archived.dock, /Unarchive the thread to continue it/);
+  assert.doesNotMatch(archived.dock, /Abort/);
   assert.match(archived.dock, /archived thread takes no messages/);
   assert.ok(!archived.dock.includes("nexus attach"), "nor attach, since its pylon stays paused");
 
   await s.call("POST", `/v1/threads/${fix.id}/unarchive`);
-  assert.deepEqual((await state()).actions, ["abort", "archive", "delete", "retry"]);
+  assert.deepEqual((await state()).actions, ["archive", "delete", "retry"]);
 
   await s.call("DELETE", `/v1/threads/${fix.id}`);
   s.fake.calls.length = 0;
@@ -1960,7 +1959,7 @@ test("a failed pylon's thread offers no prompt box, but says why and offers a re
   const html = (await s.call("GET", `/threads/${fix.id}`)).text;
   assert.ok(!html.includes('<form id="prompt"'), "a failed pylon cannot serve a message");
   const failedDock = conversationOf(html).dock;
-  assert.match(failedDock, /^Stuck 1 task /);
+  assert.match(failedDock, /^Stuck A task hit the restart limit/);
   assert.ok(failedDock.includes(`nexus attach ${fix.id}`), "keeps attach command for diagnostics");
   assert.match(failedDock, /takes no messages/);
   assert.ok(failedDock.includes(reason.replace("\n", " ")), "shows the pylon failure reason");
@@ -2232,8 +2231,6 @@ test("Archive asks first only when it loses something, and names the open questi
   assert.equal(await confirmOf(), 'Archive "Fix checkout"? Its open question "The pylon failed on rj-firebat." is withdrawn. Its agent is in a turn, and its pylon goes to sleep at once.');
   s.registry.questions.answerQuestion(s.registry.questions.question("judgment:7")!, { option: "Leave it failed", by: laptop, at: Date.now() });
   assert.equal(await confirmOf(), 'Archive "Fix checkout"? Its agent is in a turn, and its pylon goes to sleep at once.', "an answered question is not lost");
-  s.fake.park(fix.id, 2);
-  assert.equal(await confirmOf(), 'Archive "Fix checkout"? Its agent is in a turn, and its pylon goes to sleep at once.', "parked tasks beside a turn still running");
   s.registry.questions.askQuestion({ kind: "proposal", id: "plan:1", thread: fix.id, text: "The planning thread proposes a pipeline item: Cache\n\nBuild it.", options: ["accept", "reject"], reserved: null, answerer: "person", askedAt: Date.now(), proposal: { block: "b", index: 0, key: "cache", title: "Cache", brief: "Build it.", after: [] } });
   assert.equal(await confirmOf(), 'Archive "Fix checkout"? Its open question "The planning thread proposes a pipeline item: Cache" is withdrawn. Its agent is in a turn, and its pylon goes to sleep at once.', "an archive withdraws a planning thread's open proposal");
 });

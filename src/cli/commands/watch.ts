@@ -43,7 +43,7 @@ function liveOf(id: string, view: View | null): RunLiveEvent {
 }
 
 function stateText(s: ThreadStateEvent): string {
-  const run = s.run === "working" ? ", agent working" : s.run === "parked" ? `, ${s.parkedTasks} parked tasks hold the run` : "";
+  const run = s.run === "working" ? ", agent working" : s.run === "parked" ? ", the restart limit ended the run" : "";
   const ports = (s.ports ?? []).map((l: ListeningPort) => l.preview?.ready === true ? `${l.port} at ${l.preview.url}` : String(l.port));
   return `-- ${s.status}, pylon ${s.pylon}${s.failed === null ? "" : ` (${s.failed.split("\n")[0]})`}${run}${s.queued === 0 ? "" : `, ${s.queued} queued`}${ports.length === 0 ? "" : `, listening on ${ports.join(", ")}`}`;
 }
@@ -68,7 +68,7 @@ function stopped(d: ThreadDetail, since: Since): Ending | null {
   if (asked) return { outcome: "waiting", text: `It asks you a question, which \`nexus show ${d.thread.id}\` shows` };
   if (d.worker !== undefined && d.thread.sessionWaiting === true) return { outcome: "waiting", text: `${workerName(d)} waits for your input in its terminal${d.thread.sessionWaitingMessage === undefined ? "" : `: ${d.thread.sessionWaitingMessage}`}` };
   const parked = d.agent?.parkedTasks ?? 0;
-  if (parked > 0) return { outcome: "parked", text: `${parked} parked tasks hold the run, which \`nexus retry ${d.thread.id}\` retries` };
+  if (parked > 0) return { outcome: "parked", text: `the restart limit ended the run, which \`nexus retry ${d.thread.id}\` continues` };
   return null;
 }
 
