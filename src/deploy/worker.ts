@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { command, type Command } from "../foundation/exec.ts";
 import { checkoutMerged, type InstallBoundary, NotSwitched, pointLink, releaseLink, ReleaseInstaller, type Transaction } from "./install.ts";
-import { controlReady, planDeploy, prepareTries, quarantined, releaseMigrations, retryAfter, schemaStep, storedVersion, type Attempt, type DeployStep, type ReleaseHealth, type SchemaCounts, type SchemaVersions } from "./plan.ts";
+import { controlReady, planDeploy, prepareTries, quarantined, refused, releaseMigrations, retryAfter, schemaStep, storedVersion, type Attempt, type DeployStep, type ReleaseHealth, type SchemaCounts, type SchemaVersions } from "./plan.ts";
 import { defaultReleaseRepository, type DrainBody, type DrainReply, type ReleaseReport, type ReleaseView, type ReportBody, type Role } from "../protocol/deploy.ts";
 import { DeployHttpError, jsonRequest, urlHost } from "./http.ts";
 import { awaitHealthy } from "./health.ts";
@@ -90,6 +90,11 @@ export interface RegistrySchema {
   known(dir: string): Promise<SchemaCounts | null>;
   /** Runs the scheduled backup's unit now and resolves the backup's name. */
   backUp(): Promise<string>;
+  /**
+   * Puts harness.sqlite back as the backup `backup` holds it, with the backup code of the release at `dir`, relative to
+   * the prefix, on a stopped control plane.
+   */
+  restoreHarness(backup: string, dir: string): Promise<void>;
 }
 
 export interface RegistryPaths {
@@ -156,6 +161,10 @@ export function nodeRegistry(paths: RegistryPaths, run: Command = command, budge
         if (status?.succeeded === true && status.newest !== null && Date.parse(status.ranAt) >= started) return status.newest.name;
       }
       throw new Error("no backup that began after the drain sealed succeeded; see journalctl -u nexus-backup");
+    },
+    async restoreHarness(backup, dir) {
+      // backup.ts needs the release's node_modules, which the worker runs without, so that release's node runs it.
+      await run(process.execPath, [join(resolve(paths.prefix, dir), "src/control/backup.ts"), "restore", backup, "harness.sqlite"], paths.prefix, budgetMs);
     },
   };
 }
@@ -286,9 +295,19 @@ function controlSteps({ api, run, prefix, service, config, registry, desired, re
         throw new Error(`${String(error)}${failed}`);
       }
       if (schemaStep(versions) !== "refuses") return null;
+      // The backup was taken once the drain sealed, so putting harness.sqlite back loses only what control did since.
+      // The registry's own migrations stay, so a registry the previous release cannot open keeps the target.
+      let putBack = "";
+      if (!refused(versions).registry && transaction.backup !== undefined) {
+        try {
+          await registry.restoreHarness(transaction.backup, transaction.previous);
+          console.error(`control: put harness.sqlite back from backup ${transaction.backup}, which ${transaction.previous} can open, so control rolls back to it`);
+          return null;
+        } catch (error) { putBack = `. Putting harness.sqlite back from backup ${transaction.backup} failed: ${String(error)}`; }
+      }
       const failed = await startAgain();
       const backup = transaction.backup === undefined ? "a backup from before it" : `backup ${transaction.backup}, taken just before it,`;
-      return `${storedVersion(versions)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}`;
+      return `${storedVersion(versions)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start${putBack}. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}`;
     },
     async activate() {
       const view = await api("release") as ReleaseView;
