@@ -14,7 +14,10 @@
       {"kind":"npm","name":"@ramtinj95/pi-comment-editor","version":"2.0.1"},
       {"kind":"local","path":"common-config/common-dotfiles/pi/.pi/agent/extensions/pi-visualize-code-changes"},
       {"kind":"npm","name":"@ramtinj95/pi-mermaid-tui","version":"0.2.4"},
+      {"kind":"npm","name":"@howaboua/pi-gpt-switcher","version":"0.1.10"},
       {"kind":"npm","name":"@ramtinj95/pi-claude-delegation","version":"0.2.0"},
+      {"kind":"npm","name":"@howaboua/pi-codex-web-run","version":"0.0.15"},
+      {"kind":"npm","name":"@howaboua/pi-codex-imagegen","version":"0.0.21"},
       {"kind":"npm","name":"@howaboua/pi-shepherdr","version":"1.1.4"},
       {"kind":"npm","name":"@howaboua/pi-agent-comms","version":"0.2.2"}
     ],

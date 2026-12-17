@@ -35,7 +35,7 @@ export interface AgentSetup {
     extensions: readonly DotfilesPath[];
     /** Copied to ~/.pi/agent/shepherdr/profiles/<name>, where pi-shepherdr reads its agent profiles. */
     shepherdrProfiles: readonly DotfilesPath[];
-    /** Merged into ~/.pi/agent/settings.json, under piSettingsKeys, with the provider as pylonProvider maps it. */
+    /** Merged into ~/.pi/agent/settings.json, under piSettingsKeys. A pylon's boot signs pi in as `openai` and `openai-codex`. */
     defaults: PiDefaults;
   };
   /** Each skill directory once. Copied to ~/.claude/skills/<name> for claude and ~/.agents/skills/<name> for pi. */
@@ -56,14 +56,6 @@ type ThinkingLevel = (typeof thinkingLevels)[number];
 
 /** Each pi default's key in ~/.pi/agent/settings.json, in the manifest's order. */
 export const piSettingsKeys = { provider: "defaultProvider", model: "defaultModel", thinkingLevel: "defaultThinkingLevel" } as const satisfies Record<keyof PiDefaults, string>;
-
-/**
- * A provider as a pylon's pi reaches it. A pylon's pi is signed in only as `openai`, with the harness's ChatGPT login,
- * while the dotfiles may name `openai-codex`, the same models through the Codex client, which has no login in a pylon.
- */
-export function pylonProvider(provider: string): string {
-  return provider === "openai-codex" ? "openai" : provider;
-}
 
 export type PiPackage =
   | { kind: "npm"; name: string; version: string } // pi install npm:<name>@<version>
@@ -223,9 +215,8 @@ export function installedLayout(setup: AgentSetup): InstalledAgentSetup {
 
 /** The ~/.pi/agent/settings.json keys a pylon's pi starts with, in piSettingsKeys order. */
 export function pylonDefaults(defaults: PiDefaults): Record<string, string> {
-  const pylon: PiDefaults = { ...defaults, ...(defaults.provider === undefined ? {} : { provider: pylonProvider(defaults.provider) }) };
   return Object.fromEntries(Object.entries(piSettingsKeys).flatMap(([key, setting]) => {
-    const value = pylon[key as keyof PiDefaults];
+    const value = defaults[key as keyof PiDefaults];
     return value === undefined ? [] : [[setting, value]];
   }));
 }

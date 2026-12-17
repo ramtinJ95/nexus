@@ -660,11 +660,11 @@ For each project whose pylons should have it, allow the login. `--login` replace
 nexus project edit <project> --login claude --login chatgpt
 ```
 
-That grants `NEXUS_CHATGPT_TOKEN` for `api.openai.com` and adds `auth.openai.com`, `chatgpt.com` and `api.openai.com` to the allowlist. Threads started after the edit get it. An existing thread keeps the grants it booted with, even across an archive and an unarchive. A project may not grant `NEXUS_CHATGPT_TOKEN` itself, and a node's `secrets.env` may not set it.
+That grants `NEXUS_CHATGPT_TOKEN` for `api.openai.com` and `chatgpt.com` and adds `auth.openai.com`, `chatgpt.com` and `api.openai.com` to the allowlist. Threads started after the edit get it. An existing thread keeps the grants it booted with, even across an archive and an unarchive. A project may not grant `NEXUS_CHATGPT_TOKEN` itself, and a node's `secrets.env` may not set it.
 
 A thread with the login boots only on a probe that holds `NEXUS_CHATGPT_TOKEN` from the control plane. A probe that just started gets it within a second or so of its first snapshot, and the start is accepted meanwhile. On a probe from before the login, its pylon waits until that probe is upgraded.
 
-In the pylon, pi's `openai` provider is signed in, so a model reference names `openai/<model>`, such as `openai/gpt-6-astra`. `openai-codex` is not signed in. Each boot rewrites the `openai` entry of `~/.pi/agent/auth.json`, so a `/login` to OpenAI inside a pylon lasts only until the next wake.
+In the pylon, pi's `openai` and `openai-codex` providers are both signed in, so a model reference names `openai/<model>` or `openai-codex/<model>`, such as `openai-codex/gpt-6.3-astra`. The guest holds a placeholder shaped as a ChatGPT JWT, whose account claim is a second placeholder. The node swaps both for the real token and account on `api.openai.com` and `chatgpt.com`. On `chatgpt.com` it lets the login reach only `/backend-api/codex/` and the three usage and credit routes under `/backend-api/wham/` that the Codex tools call, and refuses it elsewhere with a 403 from `nexus-chatgpt-guard`. A thread started before this release keeps a grant for `api.openai.com` alone, so its `openai-codex` requests are blocked until it is started again. Each boot rewrites both entries of `~/.pi/agent/auth.json`, so a `/login` to OpenAI inside a pylon lasts only until the next wake.
 
 What each place holds:
 
@@ -750,7 +750,7 @@ The registry and the conversations come back as they were at the backup, so what
 
 The repository's `images/pylon/agent-setup/manifest.json` bakes no Claude Code plugins or skills, so each person delivers their own at pylon boot with `nexus setup sync`, without rebuilding the image. It does bake the pi packages, extensions, shepherdr profiles and default model of the operator's dotfiles at one commit, because `nexus setup sync` carries none of pi's setup. An install that wants a clean pi, or another one, builds from an external manifest as below.
 
-Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons), and pi's default provider, model and thinking level (whose `openai-codex` provider the image rewrites the same way) — can be baked into an install's image through an external manifest file outside the repository.
+Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), pi-shepherdr profiles (which depend on the shepherdr pi package), and pi's default provider, model and thinking level — can be baked into an install's image through an external manifest file outside the repository.
 
 The capture reads the pi part from the pi layer of the public dotfiles repo, `common-config/common-dotfiles/pi/.pi/agent`, at the commit `--commit` names, and the Claude Code plugins and skills from `~/.claude`, or with `--keep-claude` from the current manifest. A pi package written with no version ships as the newest release npm had when that commit was made, so a rerun picks the same one. To capture a manifest without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
 
@@ -934,7 +934,7 @@ Landing a Nexus pull request deploys it, so the caller who asks for the landing 
 
 ### A Claude worker's shepherdr reviewer
 
-A Claude worker has a shepherdr `reviewer` check its diff before each pull request when the install's `guideFile` tells it to in PYLON.md, as the operator's does. Without `guideFile`, PYLON.md asks for no review. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT login in pylons](#pis-chatgpt-login-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, which the image installs as `openai/gpt-6-astra`, the provider that login signs in.
+A Claude worker has a shepherdr `reviewer` check its diff before each pull request when the install's `guideFile` tells it to in PYLON.md, as the operator's does. Without `guideFile`, PYLON.md asks for no review. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT login in pylons](#pis-chatgpt-login-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, and the image installs it as written, on the `openai-codex` provider that login signs pi in to at boot.
 
 Once, after the change that ships shepherdr merges, on the Mac:
 
