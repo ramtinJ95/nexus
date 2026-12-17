@@ -15,7 +15,7 @@ import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
-import type { AutomatedMessage } from "./inbox.ts";
+import type { AutomatedMessage, Inbox } from "./inbox.ts";
 import { reviewSaid } from "./wording.ts";
 import { ended } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
@@ -54,7 +54,7 @@ export const tempDb = () => join(registries, `${randomUUID()}.db`);
 export const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-export function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; workerBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
+export function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; workerBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true; inbox?: (registry: Registry, fake: Inbox) => Inbox } = {}) {
   const policy = installPolicy(options.people ?? solo);
   const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles, options.harnesses, policy);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
@@ -143,6 +143,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
   const deployers = new Set(["nLAPTOP"]);
   const woken: ThreadId[] = [];
   const logged: string[] = [];
+  const fakeInbox: Inbox = async (target, message) => { delivering++; if (held !== null) { held.entered(); await held.released; } if (delivery === "delivered") sent.push({ to: target.id, message }); return delivery; };
   const loop = () => reviewLoop({
     registry, harnessModel: "gpt-6-astra", policy,
     github: {
@@ -168,7 +169,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
         return answer;
       },
     }, mayLand: (caller) => deployers.has(caller) },
-    inbox: async (target, message) => { delivering++; if (held !== null) { held.entered(); await held.released; } if (delivery === "delivered") sent.push({ to: target.id, message }); return delivery; },
+    inbox: options.inbox?.(registry, fakeInbox) ?? fakeInbox,
     agentState: options.agentState?.(registry) ?? (async (target, since) => ({
       ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.workerEntries(target.id) : null, since),
       replies: replies.get(target.id) ?? [], failure: failures.get(target.id) ?? null,

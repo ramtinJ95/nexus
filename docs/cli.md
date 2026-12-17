@@ -446,8 +446,9 @@ interface ThreadDetail {
   /**
    * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
+   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it.
    */
-  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView };
+  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number } };
   /** Nexus resuming the worker after its turns died, or null. */
   resume?: WorkerResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
@@ -505,7 +506,8 @@ type DesiredPhase = "running" | "reading" | "paused" | "deleted";
  * records a deletion, so the thread's status, not this state, says whether the pylon is gone for good.
  */
 type ActualState = "spawning" | "running" | "pausing" | "paused" | "deleting" | "absent" | "failed" | "unknown";
-type WorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
+/** `handing-back` is a worker its handback fences (contract/handback.ts): it takes no message, and nothing brings its session back. */
+type WorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed" | "handing-back";
 /**
  * Nexus resuming a worker whose turn died (resume.ts). `turn` is the `turnDied.at` of the turn it answers, and
  * `count` the resumes in a row that turn makes. `from` is when Nexus began to wait on that death, which its pylon's hold
@@ -537,8 +539,8 @@ interface ThreadSaid {
   review: readonly string[] | null;
 }
 // src/contract/handoff.ts
-/** What a thread's detail says of its handoff. */
-interface HandoffView { from: Handoff["from"] }
+/** What a thread's detail says of its handoff: where it came from, and the git state it carried. */
+interface HandoffView { from: Handoff["from"]; git: Handoff["git"] }
 // src/protocol/observations.ts
 /** Since when the guest's last guest commands, `timeouts` of them in a row and at least 3, got no answer. */
 interface GuestNotAnswering { since: string; timeouts: number }
@@ -740,6 +742,8 @@ type RefusalCode =
   | "no-github-app"
   /** An earlier send under the same request ID failed partway, so the agent may have some or all of it. */
   | "send-uncertain"
+  /** A worker handing its work back to another machine, which takes no message until the handback is cancelled or its fence ends. */
+  | "handing-back"
   /** An answer to a question that was already answered, or that nothing waits on any more. */
   | "question-closed"
   /** The attach route asked without a WebSocket upgrade. */

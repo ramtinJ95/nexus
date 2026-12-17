@@ -72,6 +72,7 @@ GET /v1/threads/{thread}/diff                     | allow    | allow    | allow 
 GET /v1/threads/{thread}/events                   | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 GET /v1/threads/{thread}/files                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 GET /v1/threads/{thread}/files/content            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/handback                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 GET /v1/threads/{thread}/image                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 POST /v1/threads/{thread}/land                    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
 POST /v1/threads/{thread}/messages                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
@@ -168,6 +169,7 @@ DELETE /v1/projects/{project}                 | deny:403 | allow
 PATCH /v1/projects/{project}                  | deny:403 | allow
 POST /v1/threads/{other}/abort                | deny:403 | allow
 POST /v1/threads/{other}/activity             | deny:403 | deny:403
+POST /v1/threads/{other}/handback             | deny:403 | deny:403
 POST /v1/threads/{other}/land                 | deny:403 | deny:403
 POST /v1/threads/{other}/messages             | deny:403 | deny:403
 POST /v1/threads/{other}/previews             | deny:403 | deny:403

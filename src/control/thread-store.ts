@@ -177,7 +177,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const unbooted = unbootedThreads(ids);
     const backedUp = backedUpAt();
     const stops = workerStops(threadIds.filter((id) => !live.has(id)), cutState);
-    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...workerStore.resumeHolds(threadIds)];
+    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...workerStore.resumeHolds(threadIds), ...workerStore.handbackHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {
       const thread = threadRow(row);
@@ -257,6 +257,15 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     if ((old?.attention ?? null) === attention) return;
     sql("INSERT INTO thread_attention (thread, attention) VALUES (?, ?) ON CONFLICT(thread) DO UPDATE SET attention = excluded.attention").run(id, attention);
     appendEvent("attention.changed", id, { attention });
+  }
+
+  /** Ends the handback of the thread's worker: lifts the fence with `notice` and archives the thread. Answers false, changing nothing, for a worker not handing back. */
+  function handBack(id: ThreadId, notice: NonNullable<Parameters<typeof workerStore.liftFence>[1]>): boolean {
+    return transaction(() => {
+      if (!workerStore.liftFence(id, notice)) return false;
+      setThreadStatus(id, "archived");
+      return true;
+    });
   }
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
@@ -569,6 +578,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => { recordReply(at, id); appendEvent("thread.turn-ended", id, {}, at); updateAttention(id); });
     },
     setThreadStatus,
+    handBack,
     /** Sets who may own an open thread, from the install policy, before any pass reads or reopens a thread. */
     admitOwners(next: Pick<InstallPolicy, "ownerLeft">) { policy = next; },
     /**
@@ -646,7 +656,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       const byThread = new Map(open.map((p) => [p.thread, p]));
       const now = clock();
       const ids = open.map((p) => p.thread);
-      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...workerStore.resumeHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
+      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...workerStore.resumeHolds(ids), ...workerStore.handbackHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
       if (held.length === 0) return [];
       return withSessions(threadRowsByIds(held)).flatMap((thread) => thread.awaitedUntil === undefined ? [] : [{ pylon: byThread.get(thread.id)!, thread }]);
     },

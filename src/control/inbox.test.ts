@@ -119,3 +119,24 @@ test("a message that reaches a handed-off ACP worker names the session its seed 
   assert.equal(await inbox(registry.threads.thread(thread.id)!, { id: "r-1", text: "check the review", sender: "review" }), "delivered");
   assert.deepEqual(sent, [{ kind: "send-worker", session: "s-laptop", text: "check the review", requestId: "r-1", harness: "fake-acp", load: "s-laptop" }]);
 });
+
+test("a message to a worker handing back is taken later, typing and recording nothing, and goes under its request ID once the fence lifts", async (t) => {
+  const { registry, project, thread } = seeded(t);
+  registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } }), { worker: { prompt: "fix it" } });
+  workerAt(registry, thread.id, "started", { session });
+  registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
+  registry.threads.ingested(testObservation(node, { pylons: [runningPylon(thread.pylonId, { liveHash: "hash" as LiveHash })] }), []);
+  const asked: PylonCommand[] = [];
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { asked.push(command); return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }; } };
+  const inbox = agentInbox({ log: assert.fail, registry, harness: { async send() { throw new Error("unused"); } }, probes: new Map([[node, probe]]), wake() {} });
+  const message = { id: "msg-1", text: "Continue.", sender: "usage-limit" } as const;
+
+  assert.ok(registry.threads.fenceWorker(thread.id, Date.now() + 60_000));
+  assert.equal(await inbox(registry.threads.thread(thread.id)!, message), "later");
+  assert.equal(asked.length, 0, "the probe is asked nothing");
+  assert.equal(registry.threads.workerMessage(thread.id, message.id), undefined, "nothing is recorded under its request ID");
+
+  assert.ok(registry.threads.liftFence(thread.id));
+  assert.equal(await inbox(registry.threads.thread(thread.id)!, message), "delivered");
+  assert.deepEqual(asked.map((c) => [c.kind, "requestId" in c ? c.requestId : null]), [["send-worker", "msg-1"]]);
+});

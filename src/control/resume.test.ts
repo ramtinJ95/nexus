@@ -7,6 +7,7 @@ import { agentInbox } from "./inbox.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { deadTurnResumer, resumeWaitsMs } from "./resume.ts";
 import { resumeStartMs } from "./thread-worker.ts";
+import { fenceMs } from "../contract/handback.ts";
 import { workerLaunch } from "./worker-launch.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
@@ -119,6 +120,28 @@ test("a builder whose session ended three seconds into its turn is resumed once,
   await f.resumer.poll();
   assert.equal(f.typed.length, 1, "a death gets one resume");
   assert.notEqual(f.registry.threads.attention(id), "decision");
+});
+
+test("a worker handing back is not resumed, whether it died before its fence or under it, and its record waits for the fence to lift", async (t) => {
+  const f = fixture(t);
+  const before = f.add("th-before");
+  const under = f.add("th-under");
+  f.turn(before, "session-ended");
+  await f.resumer.poll();
+  const waiting = f.registry.threads.workerResume(before);
+  assert.equal(waiting?.state, "waiting");
+  for (const id of [before, under]) assert.ok(f.registry.threads.fenceWorker(id, f.now + fenceMs));
+  f.turn(under, "session-ended");
+  assert.notEqual(f.registry.threads.thread(under)!.turnDied, undefined);
+  for (let i = 0; i < 3; i++) {
+    f.tick(resumeWaitsMs[0]!);
+    await f.resumer.poll();
+  }
+  assert.equal(f.typed.length, 0);
+  assert.deepEqual([f.registry.threads.workerResume(before), f.registry.threads.workerResume(under)], [waiting, null], "each record is kept as it was");
+  assert.ok(f.registry.threads.liftFence(before));
+  await f.resumer.poll();
+  assert.deepEqual(f.typed.map((m) => m.requestId), [`resume:${before}:${waiting!.turn}`], "the death is resumed once the fence lifts");
 });
 
 test("a session that ends after its turn ended, or with no turn, did not die", async (t) => {

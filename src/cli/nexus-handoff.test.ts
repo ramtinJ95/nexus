@@ -109,7 +109,8 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
 
   const waiting = await h.s.json(["show", thread.id]);
   const { model, ...worker } = waiting.worker;
-  assert.deepEqual(worker, { harness: "claude-code", state: "seeding", session: null, handoff: { from: { host, path: h.laptop.repo } } });
+  assert.deepEqual(worker, { harness: "claude-code", state: "seeding", session: null, handoff: { from: { host, path: h.laptop.repo }, git: { head: h.laptop.head, index: await h.laptop.git("write-tree"), worktree: worker.handoff.git.worktree } } });
+  assert.match(worker.handoff.git.worktree, /^[0-9a-f]{40}$/);
   assert.equal(waiting.pylon.actualState, "running");
   assert.match((await h.s.nexus(["show", thread.id])).stdout, new RegExp(`^handoff: waits for the checkout and the session of ${host}:${h.laptop.repo}, which \`nexus handoff\` there sends, so its worker has not started$`, "m"));
   const sent = await h.s.nexus(["send", thread.id, "are you there?"]);

@@ -17,6 +17,7 @@ import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../contract/threads.ts";
 import { workerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
+import { fenceText } from "../contract/handback.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { InterruptWorkerOutcome } from "../protocol/commands.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
@@ -220,6 +221,18 @@ test("show exposes the registry's failed worker and its selected model", async (
   assert.ok(text.includes(message));
   assert.equal(s.registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, detail.worker.message);
   assert.equal((await s.nexus(["start", "--project", "acme", "--title", "no worker", "--model", "x"])).code, 64);
+});
+
+test("show says until when a worker handing back is fenced, and what the fence keeps from it", async (t) => {
+  const s = await setup(t);
+  const thread = await s.json(["start", "--project", "acme", "--claude", "fix it"]);
+  workerAt(s.registry, thread.id, "started", { session: "s1" });
+  const until = Date.UTC(2026, 11, 17, 9, 30);
+  assert.ok(s.registry.threads.fenceWorker(thread.id, until));
+  const detail = await s.json(["show", thread.id]);
+  assert.deepEqual([detail.worker.state, detail.worker.handback], ["handing-back", { until }]);
+  const text = (await s.nexus(["show", thread.id])).stdout;
+  assert.ok(text.split("\n").some((line) => line.trim().startsWith("handing back: until ") && line.endsWith(`, ${fenceText}`)), text);
 });
 
 /** Four threads: one quiet, one with a reply unseen, one whose Claude worker failed, and one idle. */

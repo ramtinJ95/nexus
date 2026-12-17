@@ -2,6 +2,7 @@ import { queuedState, usageLimitText, type Placement, type QueuedThread, type Ro
 import { tokenColumns, tokenCount, type UsageTotals } from "../contract/usage.ts";
 import type { Question } from "../contract/reviews.ts";
 import { handoffLine } from "../contract/handoff.ts";
+import { fenceText } from "../contract/handback.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import type { Changes, Listing, Preview } from "../contract/pylon.ts";
 import { when, table, clip, type Tone } from "./format.ts";
@@ -84,6 +85,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...t.standingRulesRevision === undefined ? [] : [`standing rules: revision ${t.standingRulesRevision} of the project's, sent with its first message`],
     ...(worker === undefined ? [] : [`${workerNames(worker.harness).short} worker: ${worker.state}, model ${worker.model ?? "unknown"}`, ...(worker.message === undefined ? [] : [`failed: ${worker.message}`])]),
     ...worker?.handoff === undefined ? [] : [`handoff: ${handoffLine(worker.handoff, worker.state === "seeding")}`],
+    ...worker?.handback === undefined ? [] : [`handing back: until ${when(worker.handback.until)}, ${fenceText}`],
     `attention: ${attention ?? "none"}`,
     ...deathLines(t, resume),
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
