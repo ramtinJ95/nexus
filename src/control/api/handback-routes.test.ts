@@ -9,6 +9,7 @@ import { stoppedPylon, testObservation, until } from "../../test-support/kit.ts"
 import { claudeSession, node, observeRunning, sent, withClaude, withThread } from "../../test-support/api-kit.ts";
 import { workerAt } from "../../test-support/registry-kit.ts";
 import { workerHandback } from "../handback.ts";
+import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";
 
 const terminal: SessionRow = { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: claudeSession, status: "working", title: "Claude worker", message: null };
 
@@ -66,6 +67,18 @@ test("a handback begins only for a worker whose launch answered, in a thread tha
   assert.equal(s.registry.threads.worker(s.thread.id)!.state, "started");
 });
 
+test("a handback of a worker behind the ACP bridge is refused, since the bridge's cancel does not stop the prompts it queued", async (t) => {
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "agent.mjs"] } } });
+  const s = await withThread(t, { harnesses });
+  const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix the bug" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  workerAt(s.registry, started.body.id, "started", { session: "5b1c7e0a-acp0-4f00-9d00-000000000001" });
+  const answer = await s.call("POST", `/v1/threads/${started.body.id}/handback`, { phase: "begin" });
+  assert.deepEqual([answer.status, answer.body.error], [409, `thread ${started.body.id}'s Fake ACP worker runs behind the ACP bridge, whose cancel does not stop the prompts it queued, so a handback cannot stop it yet`]);
+  assert.equal(s.registry.threads.worker(started.body.id)!.state, "started");
+  assert.equal(s.commands.length, 0);
+});
+
 test("a begin fences the worker for 30 minutes and renews it, counts as the person's activity, wakes the pylon, and the thread says until when", async (t) => {
   const s = await claudeWorker(t);
   s.woken.length = 0;
@@ -99,7 +112,7 @@ test("a begin stops the worker's session, and answers stopped only once a call o
   assert.deepEqual(s.commands.map(([, c]) => c), [
     { kind: "interrupt-worker", session: claudeSession },
     { kind: "close-session", terminal: "t1", session: { harness: "claude-code", harnessSessionId: claudeSession, title: "Claude worker" } },
-    { kind: "exec", argv: ["sh", "-c", sweep.argv[2], "sweep", `CLAUDE_CODE_SESSION_ID=${claudeSession}`], cwd: "/", timeoutMs: 15_000 },
+    { kind: "exec", argv: ["sh", "-c", sweep.argv[2], "sweep", claudeSession, `CLAUDE_CODE_SESSION_ID=${claudeSession}`], cwd: "/", timeoutMs: 15_000 },
   ], "only the worker's own terminal is closed");
 
   s.commands.length = 0;
@@ -119,7 +132,7 @@ test("a begin stops the worker's session, and answers stopped only once a call o
   assert.match(s.logged.at(-1)!, /probe unreachable/);
 });
 
-test("the sweep a begin runs kills each process that carries the session in its environment, and no other", { skip: process.platform !== "linux" }, async (t) => {
+test("the sweep a begin runs kills each process that runs the session or carries it in its environment, and no other", { skip: process.platform !== "linux" }, async (t) => {
   const s = await claudeWorker(t);
   const run = promisify(execFile);
   s.probeAnswers(async (command) => {
@@ -127,16 +140,18 @@ test("the sweep a begin runs kills each process that carries the session in its 
     const { stdout } = await run(command.argv[0]!, command.argv.slice(1), { cwd: command.cwd, timeout: command.timeoutMs });
     return { kind: "exec", exitCode: 0, output: stdout, truncated: false };
   });
-  const background = (value: string) => {
-    const child = spawn("sleep", ["300"], { detached: true, stdio: "ignore", env: { ...process.env, CLAUDE_CODE_SESSION_ID: value } });
+  const background = (args: string[], value: string) => {
+    const child = spawn("sh", ["-c", "sleep 300", ...args], { detached: true, stdio: "ignore", env: { ...process.env, CLAUDE_CODE_SESSION_ID: value } });
     child.unref();
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
     return child;
   };
-  const left = background(claudeSession);
-  const kept = background(`${claudeSession}0`);
-  assert.equal((await s.begin()).body.stopped, false, "it killed the process the session left");
-  await until("the session's process is gone", () => left.signalCode === "SIGKILL");
+  // The agent itself, which the snapshot may not list yet, names its session on its command line, as `claude --resume <id>` does.
+  const agent = background(["claude", "--resume", claudeSession], "");
+  const left = background([], claudeSession);
+  const kept = background(["claude", "--resume", `${claudeSession}0`, `--note=${claudeSession}`], `${claudeSession}0`);
+  assert.equal((await s.begin()).body.stopped, false, "it killed the session's agent and the process the session left");
+  await until("the session's processes are gone", () => left.signalCode === "SIGKILL" && agent.signalCode === "SIGKILL");
   assert.equal((await s.begin()).body.stopped, true);
   assert.equal(kept.exitCode === null && kept.signalCode === null, true, "a process of another session is left running");
 });
@@ -245,6 +260,36 @@ test("a cancel lifts the fence and reopens the worker's session, and a cancel of
   assert.deepEqual(s.commands.map(([, c]) => c), [{ kind: "open-session", harness: "claude-code", title: "Claude worker", resume: claudeSession, model: "claude-opus-5-5" }]);
   s.probeAnswers(async (command) => command.kind === "send-worker" ? sent("sent") : s.answer(command));
   assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "go on", requestId: "msg:1" })).status, 202, "the worker takes messages again");
+});
+
+test("a cancel and a begin of one thread run one at a time, so no session reopens behind a fence that stopped it", async (t) => {
+  const s = await claudeWorker(t);
+  await s.begin();
+  const opening = Promise.withResolvers<void>();
+  const open = Promise.withResolvers<void>();
+  let reopened = false;
+  s.probeAnswers(async (command) => {
+    if (command.kind === "open-session") {
+      opening.resolve();
+      await open.promise;
+      reopened = true;
+    }
+    return s.answer(command);
+  });
+  const cancel = s.call("POST", s.route, { phase: "cancel" });
+  await opening.promise;
+  // A second caller of the registry, as the expiry poller is, shares the order.
+  const other = workerHandback({ registry: s.registry, probes: new Map(), wake() {}, log: assert.fail });
+  const begin = s.begin();
+  const expire = other.expire();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(s.registry.threads.worker(s.thread.id)!.state, "started", "the begin waits for the cancel's reopen");
+  open.resolve();
+  assert.equal((await cancel).status, 200);
+  await Promise.all([begin, expire]);
+  assert.ok(reopened);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.state, "handing-back");
+  assert.deepEqual(s.kinds().slice(-3), ["open-session", "interrupt-worker", "exec"], "the begin stops the session after the cancel reopened it");
 });
 
 test("a fence whose end passed lifts as a cancel does, and one still up is left", async (t) => {

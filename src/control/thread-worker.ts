@@ -326,11 +326,13 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
         return true;
       });
     },
-    /** Lifts every fence that ended by `now`, as liftFence does, and answers their threads. */
-    liftEndedFences: (now: number): ThreadId[] => transaction(() => {
-      const lifted = sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE state = 'handing-back' AND handback_until <= ? RETURNING thread").all(now).map((r) => r.thread as ThreadId);
-      for (const thread of lifted) fenceChanged(thread);
-      return lifted;
+    /** The threads whose worker's fence ended by `now`, which liftEndedFence lifts. */
+    fencesEndedBy: (now: number): ThreadId[] => sql("SELECT thread FROM workers WHERE state = 'handing-back' AND handback_until <= ? ORDER BY thread").all(now).map((r) => r.thread as ThreadId),
+    /** Lifts the thread's fence, as liftFence does, if it ended by `now`. Answers false, changing nothing, for any other. */
+    liftEndedFence: (thread: ThreadId, now: number): boolean => transaction(() => {
+      if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back' AND handback_until <= ?").run(thread, now).changes !== 1) return false;
+      fenceChanged(thread);
+      return true;
     }),
     /** The holds of the fences among `threads`: from the begin that set or renewed each until it lifts. */
     handbackHolds: (threads: readonly ThreadId[]) => new Map(sql("SELECT thread, handback_until FROM workers WHERE state = 'handing-back' AND thread IN (SELECT value FROM json_each(?))")

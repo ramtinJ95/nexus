@@ -17,29 +17,38 @@ import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { ThreadWorker } from "./thread-worker.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
+import { keyedSerialQueue } from "../util/single-flight.ts";
 
 type Fenced = Extract<ThreadWorker, { state: "handing-back" }>;
 
 /**
- * Kills every process but itself whose environment holds exactly `$1`, the session's `NAME=VALUE`, and prints how many.
- * A shell the session ran in the background, as `nohup cmd &` does, is in a session of its own, so closing the
- * session's terminal leaves it running.
+ * Kills every process but itself that runs the session or that it started, and prints how many: each whose command
+ * line has `$1`, the session's ID, as an argument, as its agent's does, or whose environment holds exactly `$2`, the
+ * session's `NAME=VALUE`, as each process the agent started does. A shell the session ran in the background, as
+ * `nohup cmd &` does, is in a session of its own, so closing the session's terminal leaves it running. It reads the
+ * pylon as it is, where the registry's sessions are as of the last snapshot. The values are compared in this shell,
+ * so no process it starts names them.
  */
 const sweep = [
   "exec 2>/dev/null; n=0",
-  "for f in /proc/[0-9]*/environ; do",
-  "  p=${f#/proc/}; p=${p%/environ}",
-  '  [ "$p" = "$$" ] && continue',
-  '  tr "\\0" "\\n" < "$f" | grep -qxF -- "$1" && kill -KILL "$p" && n=$((n + 1))',
+  'has() { while IFS= read -r line; do [ "$line" = "$1" ] && return 0; done; return 1; }',
+  "for d in /proc/[0-9]*; do",
+  '  p=${d#/proc/}; [ "$p" = "$$" ] && continue',
+  '  if tr "\\0" "\\n" < "$d/cmdline" | has "$1" || { [ -n "$2" ] && tr "\\0" "\\n" < "$d/environ" | has "$2"; }; then kill -KILL "$p" && n=$((n + 1)); fi',
   "done",
   'echo "$n"',
 ].join("\n");
+
+/** One begin, cancel or expiry of a thread at a time, across every caller of the registry, so no relaunch lands behind a later fence. */
+const turns = new WeakMap<Registry, ReturnType<typeof keyedSerialQueue<ThreadId>>>();
 
 export type WorkerHandback = ReturnType<typeof workerHandback>;
 
 export function workerHandback({ registry, probes, wake, log }: {
   registry: Registry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "command">>; wake(node: NodeName): void; log: Log;
 }) {
+  const queue = turns.get(registry) ?? keyedSerialQueue<ThreadId>();
+  turns.set(registry, queue);
   const runs = (t: Thread, worker: Pick<ThreadWorker, "harness" | "session">) => registry.threads.sessions(t.pylonId)
     .filter((s): s is Extract<Session, { state: "running" }> => s.state === "running" && s.harness === worker.harness && s.harnessSessionId === worker.session);
 
@@ -66,9 +75,8 @@ export function workerHandback({ registry, probes, wake, log }: {
       await ask(driver.interruptCommand(worker.session));
       const running = runs(t, worker);
       for (const s of running) await ask({ kind: "close-session", terminal: s.terminal, session: { harness: s.harness, harnessSessionId: s.harnessSessionId, title: s.title } });
-      // An ACP worker's session runs in its agent's process, which the interrupt stops.
-      const env = driver.kind === "terminal" ? withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses)[worker.harness]?.session?.sessionEnv : undefined;
-      const killed = env === undefined ? 0 : swept(await ask({ kind: "exec", argv: ["sh", "-c", sweep, "sweep", `${env}=${worker.session}`], cwd: "/", timeoutMs: 15_000 }));
+      const env = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses)[worker.harness]?.session?.sessionEnv;
+      const killed = swept(await ask({ kind: "exec", argv: ["sh", "-c", sweep, "sweep", worker.session, env === undefined ? "" : `${env}=${worker.session}`], cwd: "/", timeoutMs: 15_000 }));
       return running.length === 0 && killed === 0;
     } catch (err) {
       log(`${t.id}: stopping its worker for a handback failed: ${(err as Error).message}`);
@@ -83,8 +91,8 @@ export function workerHandback({ registry, probes, wake, log }: {
   }
 
   /**
-   * Opens a terminal that resumes the session of the worker whose fence lifted. A worker reached by ACP, or one whose
-   * pylon does not run, has none to open: its next message starts its session again.
+   * Opens a terminal that resumes the session of the worker whose fence lifted. One whose pylon does not run has none
+   * to open: its next message starts its session again.
    */
   async function relaunch(id: ThreadId): Promise<void> {
     const t = registry.threads.thread(id);
@@ -92,7 +100,7 @@ export function workerHandback({ registry, probes, wake, log }: {
     if (t === undefined || !isOpenStatus(t.status) || worker?.session == null) return;
     const driver = threadWorkerDriver(registry, t, worker.harness);
     const probe = runningProbe(registry, probes, t, "work");
-    if (driver.kind !== "terminal" || probe === null) return;
+    if (probe === null) return;
     const model = driver.modelFor(worker.model);
     try {
       await probe.command(t.pylonId, { kind: "open-session", harness: worker.harness, title: t.title.slice(0, 80), resume: worker.session, ...model === null ? {} : { model } });
@@ -109,13 +117,16 @@ export function workerHandback({ registry, probes, wake, log }: {
 
   return {
     /** Sets or renews the fence of the thread's worker, which the person's waiting on it keeps up, and pushes the stop of its session on. */
-    async begin(t: Thread): Promise<HandbackFence> {
+    begin: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
+      const worker = registry.threads.worker(t.id);
+      const driver = worker === undefined ? undefined : threadWorkerDriver(registry, t, worker.harness);
+      if (driver?.kind === "acp") throw new Refusal("conflict", `thread ${t.id}'s ${driver.shortName} worker runs behind the ACP bridge, whose cancel does not stop the prompts it queued, so a handback cannot stop it yet`);
       const until = registry.now() + fenceMs;
       if (!registry.threads.fenceWorker(t.id, until)) throw new Refusal("conflict", unfenceable(t, registry.threads.worker(t.id)!));
       registry.threads.recordActivity(t.id, { human: registry.now() });
       wake(registry.threads.pylon(t.pylonId)!.node);
       return { thread: t.id, stopped: await stop(t, registry.threads.worker(t.id) as Fenced), until };
-    },
+    }),
     /** Archives the thread whose work landed `to` a person's checkout, and lifts the fence. A thread it archived already is left as it is. */
     end(t: Thread, to: Handoff["from"]): HandbackFence {
       const at = registry.now();
@@ -124,14 +135,16 @@ export function workerHandback({ registry, probes, wake, log }: {
       return lifted(t, at);
     },
     /** Lifts the fence, and the worker's session comes back. A worker not fenced is left as it is. */
-    async cancel(t: Thread): Promise<HandbackFence> {
+    cancel: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
       const at = registry.now();
       if (registry.threads.liftFence(t.id)) await relaunch(t.id);
       return lifted(t, at);
-    },
+    }),
     /** Lifts each fence whose end passed, as a cancel does. */
     async expire(): Promise<void> {
-      for (const id of registry.threads.liftEndedFences(registry.now())) await relaunch(id);
+      for (const id of registry.threads.fencesEndedBy(registry.now())) {
+        await queue.run(id, async () => { if (registry.threads.liftEndedFence(id, registry.now())) await relaunch(id); });
+      }
     },
   };
 }

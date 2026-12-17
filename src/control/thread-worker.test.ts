@@ -151,9 +151,11 @@ test("a fenced worker's pylon stays wanted past the person's idle wait until the
   assert.equal(registry.threads.thread(fenced.id)!.awaitedUntil, until);
   assert.deepEqual([phase(fenced.id), phase(other.id)], ["running", "paused"]);
   assert.deepEqual(registry.threads.pylonsWithHeldThreadsOn(testNode).map(({ thread }) => thread.id), [fenced.id], "the planner's pass over held pylons finds it");
-  assert.deepEqual(registry.threads.liftEndedFences(until - 1), [], "a fence that has not ended stays");
+  assert.deepEqual(registry.threads.fencesEndedBy(until - 1), [], "a fence that has not ended stays");
+  assert.equal(registry.threads.liftEndedFence(fenced.id, until - 1), false);
   now = until;
   assert.equal(phase(fenced.id), "paused", "the hold ends with the fence");
-  assert.deepEqual(registry.threads.liftEndedFences(now), [fenced.id]);
+  assert.deepEqual(registry.threads.fencesEndedBy(now), [fenced.id]);
+  assert.ok(registry.threads.liftEndedFence(fenced.id, now));
   assert.equal(registry.threads.worker(fenced.id)!.state, "started");
 });
