@@ -10,7 +10,7 @@ export function handbackRoutes(kit: Pick<ApiKit, "thread" | "guard" | "handback"
       const body = parse(handbackSchema, await r.body());
       switch (body.phase) {
         case "begin": return ok(await handback.begin(guard(t, { status: "open", agent: "claude" })));
-        case "end": return ok(handback.end(guard(t, { status: "kept", agent: "claude" }), body.to));
+        case "end": return ok(await handback.end(guard(t, { status: "kept", agent: "claude" }), body.to));
         case "cancel": return ok(await handback.cancel(guard(t, { status: "kept", agent: "claude" })));
       }
     }),

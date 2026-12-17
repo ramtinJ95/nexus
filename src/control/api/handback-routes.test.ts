@@ -292,6 +292,32 @@ test("a cancel and a begin of one thread run one at a time, so no session reopen
   assert.deepEqual(s.kinds().slice(-3), ["open-session", "interrupt-worker", "exec"], "the begin stops the session after the cancel reopened it");
 });
 
+test("a begin that waited behind an end finds the thread archived, and fences nothing", async (t) => {
+  const s = await claudeWorker(t);
+  const interrupting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  s.probeAnswers(async (command) => {
+    if (command.kind === "interrupt-worker") {
+      interrupting.resolve();
+      await release.promise;
+    }
+    return s.answer(command);
+  });
+  const first = s.begin();
+  await interrupting.promise;
+  // The route's guard passed for both while the thread was open; they queue in this order behind the first begin.
+  const other = workerHandback({ registry: s.registry, probes: new Map(), wake() {}, log: assert.fail });
+  const thread = s.registry.threads.thread(s.thread.id)!;
+  const end = other.end(thread, { host: "laptop", path: "/work/acme" });
+  const second = other.begin(thread);
+  release.resolve();
+  assert.equal((await first).status, 200);
+  assert.equal((await end).until <= Date.now(), true);
+  await assert.rejects(second, { message: `thread ${s.thread.id} is archived, so its work cannot be handed back` });
+  assert.equal(s.registry.threads.thread(s.thread.id)!.status, "archived");
+  assert.equal(s.registry.threads.worker(s.thread.id)!.state, "started");
+});
+
 test("a fence whose end passed lifts as a cancel does, and one still up is left", async (t) => {
   const s = await claudeWorker(t);
   const commands: PylonCommand[] = [];

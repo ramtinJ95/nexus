@@ -118,6 +118,9 @@ export function workerHandback({ registry, probes, wake, log }: {
   return {
     /** Sets or renews the fence of the thread's worker, which the person's waiting on it keeps up, and pushes the stop of its session on. */
     begin: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
+      // A begin that waited behind an end finds its thread archived.
+      const status = registry.threads.thread(t.id)?.status;
+      if (status === undefined || !isOpenStatus(status)) throw new Refusal("conflict", `thread ${t.id} is ${status ?? "gone"}, so its work cannot be handed back`);
       const worker = registry.threads.worker(t.id);
       const driver = worker === undefined ? undefined : threadWorkerDriver(registry, t, worker.harness);
       if (driver?.kind === "acp") throw new Refusal("conflict", `thread ${t.id}'s ${driver.shortName} worker runs behind the ACP bridge, whose cancel does not stop the prompts it queued, so a handback cannot stop it yet`);
@@ -128,12 +131,12 @@ export function workerHandback({ registry, probes, wake, log }: {
       return { thread: t.id, stopped: await stop(t, registry.threads.worker(t.id) as Fenced), until };
     }),
     /** Archives the thread whose work landed `to` a person's checkout, and lifts the fence. A thread it archived already is left as it is. */
-    end(t: Thread, to: Handoff["from"]): HandbackFence {
+    end: (t: Thread, to: Handoff["from"]): Promise<HandbackFence> => queue.run(t.id, async () => {
       const at = registry.now();
       if (registry.threads.handBack(t.id, { kind: "notice", at, tone: "info", text: `Handed back to ${to.host}:${to.path}` })) wake(registry.threads.pylon(t.pylonId)!.node);
-      else if (t.status !== "archived") throw new Refusal("conflict", `thread ${t.id}'s worker is not handing back, so no handback of it can end. Begin one first`);
+      else if (registry.threads.thread(t.id)?.status !== "archived") throw new Refusal("conflict", `thread ${t.id}'s worker is not handing back, so no handback of it can end. Begin one first`);
       return lifted(t, at);
-    },
+    }),
     /** Lifts the fence, and the worker's session comes back. A worker not fenced is left as it is. */
     cancel: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
       const at = registry.now();
