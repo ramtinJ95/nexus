@@ -70,6 +70,8 @@ export function deadTurnResumer(options: {
   };
 
   async function judge(t: Thread) {
+    // A worker handing back gets no resume, and its record waits for the fence to lift, which a cancel or its end does.
+    if (registry.threads.worker(t.id)?.state === "handing-back") return;
     const stored = registry.threads.workerResume(t.id);
     const save = (next: WorkerResume | null) => registry.threads.saveWorkerResume(t.id, next);
     const died = t.turnDied;

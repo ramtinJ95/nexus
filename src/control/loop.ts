@@ -291,6 +291,7 @@ export function startLoop(options: LoopOptions): Loop {
           if (worker.state === "pending") registry.threads.moveWorker(current.id, { to: "starting", session });
           return driver.initialSession({ title: current.title, session, prompt: worker.prompt, model: worker.model });
         },
+        relaunches: () => registry.threads.worker(found.thread)?.state !== "handing-back",
         uncountedFailed: (failure) => {
           registry.usage.failUsageRead(thread.id, failure);
           void wake(node);

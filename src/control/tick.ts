@@ -71,6 +71,8 @@ export interface TickContext {
    * thread's initial prompted Claude session, if any.
    */
   initialSession?: () => InitialSession | undefined;
+  /** Whether a spawn brings back the pylon's sessions. One whose thread's worker hands back leaves them for a later spawn. */
+  relaunches?: () => boolean;
 }
 
 export async function tick(pylon: PylonRecord, ctx: TickContext): Promise<PlanStep> {
@@ -136,11 +138,12 @@ export async function tick(pylon: PylonRecord, ctx: TickContext): Promise<PlanSt
     ctx.save(pylon);
   }
   if (step.kind !== "submit") return step;
-  const initialSession = step.job.kind === "spawn" && step.job.relaunch !== false && observation?.initialLaunch === true
+  const planned = step.job.kind === "spawn" && ctx.relaunches?.() === false ? { ...step.job, relaunch: false as const } : step.job;
+  const initialSession = planned.kind === "spawn" && planned.relaunch !== false && observation?.initialLaunch === true
     && !observation.pylons.some((p) => p.pylonId === pylon.pylonId)
     ? ctx.initialSession?.()
     : undefined;
-  const job = step.job.kind === "spawn" && initialSession !== undefined ? { ...step.job, initialSession } : step.job;
+  const job = planned.kind === "spawn" && initialSession !== undefined ? { ...planned, initialSession } : planned;
   const submitted = job === step.job ? step : { ...step, job };
 
   const sent = await submitJob(probe, job, pylon.node, (env) => {
