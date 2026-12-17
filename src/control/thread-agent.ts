@@ -21,7 +21,7 @@ import type { WorkerConversations } from "./worker-conversation.ts";
 import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
 import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
-import { sendToWorker } from "./inbox.ts";
+import { handingBack, sendToWorker } from "./inbox.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import { waitsForSeed } from "./handoff.ts";
 import type { Planning } from "./planning.ts";
@@ -129,6 +129,7 @@ export function threadAgents(options: {
         if (text.length > maxPromptChars) throw new Refusal("invalid", `a message to ${name} is at most ${maxPromptChars} characters, and this one is ${text.length}`);
         // No retry of the message ends this wait, so the refusal carries no code a client would wait on.
         if (state === "seeding" && handoff !== undefined) throw new Refusal("conflict", waitsForSeed(t.id, handoff));
+        if (state === "handing-back") throw handingBack(t.id);
         if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
         const stored = registry.threads.workerMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };

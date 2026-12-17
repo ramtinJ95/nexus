@@ -25,6 +25,7 @@ import { workerConversations } from "./worker-conversation.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import type { ProbeClient } from "../protocol/client.ts";
+import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { runningPylon, tempDir, until, watch } from "../test-support/kit.ts";
@@ -322,6 +323,29 @@ test("a message the inbox cannot deliver yet is sent again under the same reques
   await loop.poll();
   await loop.poll();
   assert.deepEqual(f.sent.map((s) => s.message.id), [`${f.review().id}:1`]);
+});
+
+test("findings for a Claude builder handing back wait in the outbox, typing nothing, and go under their request ID once the fence lifts", async (t) => {
+  const typed: string[] = [];
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command.kind === "send-worker" ? command.requestId! : command.kind); return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }; } };
+  const f = fixture(t, {
+    inbox: (registry, fake) => {
+      const real = agentInbox({ log: assert.fail, registry, harness: { async send() { throw new Error("a Claude builder's message never reaches the harness"); } }, probes: new Map([[node, probe]]), wake() {} });
+      return (target, message) => target.id === "th-builder" ? real(target, message) : fake(target, message);
+    },
+  });
+  workerAt(f.registry, f.builder, "started", { session: "s1" });
+  observeNode(f.registry, { node, pylons: [runningPylon(f.registry.threads.thread(f.builder)!.pylonId)] });
+  assert.ok(f.registry.threads.fenceWorker(f.builder, Date.now() + 60_000));
+  const loop = await changesAsked(f);
+  await loop.poll();
+  const outbox = f.review().outbox;
+  assert.equal(outbox?.to, "builder", "the findings wait for the builder");
+  assert.deepEqual(typed, [], "nothing is typed while the builder hands back");
+  assert.ok(f.registry.threads.liftFence(f.builder));
+  await loop.poll();
+  assert.deepEqual(typed, [outbox!.id]);
+  assert.equal(f.review().outbox, null);
 });
 
 test("a reply that came while a delivered message was not yet cleared is still read after a crash", async (t) => {

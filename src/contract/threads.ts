@@ -56,6 +56,8 @@ export type RefusalCode =
   | "no-github-app"
   /** An earlier send under the same request ID failed partway, so the agent may have some or all of it. */
   | "send-uncertain"
+  /** A worker handing its work back to another machine, which takes no message until the handback is cancelled or its fence ends. */
+  | "handing-back"
   /** An answer to a question that was already answered, or that nothing waits on any more. */
   | "question-closed"
   /** The attach route asked without a WebSocket upgrade. */

@@ -194,6 +194,22 @@ test("a Claude worker thread's message is typed into its session exactly, in eit
   assert.deepEqual(s.commands, [], "a message Claude cannot take as typed, or longer than a person's message may be, never reaches the probe");
 });
 
+test("a message to a Claude worker handing back is refused with 409 and code handing-back, before it wakes the pylon or reaches the probe", async (t) => {
+  const s = await withClaude(t);
+  s.probeAnswers(async (command) => command.kind === "send-worker" ? sent("sent") : assert.fail(`unexpected ${command.kind}`));
+  assert.ok(s.registry.threads.fenceWorker(s.thread.id, Date.now() + 60_000));
+  s.woken.length = 0;
+  const human = s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt;
+  const refused = await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "are you there?", requestId: "msg:1" });
+  assert.equal(refused.status, 409);
+  assert.deepEqual([refused.body.code, refused.body.retryable], ["handing-back", false]);
+  assert.equal(refused.body.error, `thread ${s.thread.id}'s worker is handing its work back to another machine, so it takes no message until the handback is cancelled or its fence ends`);
+  assert.deepEqual([s.commands, s.woken, s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt], [[], [], human], "nothing is typed, woken or counted as the person's activity");
+
+  assert.ok(s.registry.threads.liftFence(s.thread.id));
+  assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "are you there?", requestId: "msg:1" })).status, 202, "the same request goes once the fence lifts");
+});
+
 test("a Claude worker's message is typed once per request ID, a send that typed nothing can be sent again, and one that may have typed some cannot", async (t) => {
   const s = await withClaude(t);
   let answer = async (): Promise<CommandResult> => sent("queued", true);
