@@ -33,6 +33,8 @@ export function tokenHandoff(options: { grant: SecretGrant; probes(): readonly P
   return {
     close: ticks.settled,
     poll: ticks.join,
+    /** The login changed, as at a sign-in or logout, so a poll in flight may hand what it was: one more runs after it. */
+    changed: () => ticks.rerun(),
     /** A probe without the token showed up, which a poll in flight may have failed to reach before it restarted. */
     observed(o: Pick<NodeObservation, "grants" | "heldSecrets">) {
       if (!o.heldSecrets.includes(name) || o.grants.secrets.includes(name)) return;

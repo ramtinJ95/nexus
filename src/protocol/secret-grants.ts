@@ -1,5 +1,5 @@
 /** The secrets a pylon can be granted, by name and the hosts each may reach. Nodes and the control plane both read them. */
-import { loginTable, signInFlows, tokenKinds, type PersonLoginKind, type SignInFlow, type TokenKind } from "../util/logins.ts";
+import { loginTable, signInFlows, tokenKinds, type LoginEntryId, type PersonLoginKind, type SignInFlow, type TokenKind } from "../util/logins.ts";
 export { signInFlows, type SignInFlow };
 
 /**
@@ -35,13 +35,24 @@ export const tokenChecks: { readonly [K in TokenKind]: NonNullable<(typeof login
 export const githubTokenGrant: SecretGrant = { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] };
 /**
  * The access token of a Sign in with ChatGPT, which pi's `openai` provider and Codex's model provider send as their
- * key to api.openai.com, and pi's `openai-codex` provider and the Codex tools to chatgpt.com, where the pylon's
- * chatgpt guard (src/pylon-vm/chatgpt-login.ts) lets it reach only the Codex routes. Codex's provider takes the first host. Its value is not in any node's secret file. On a one-person install it is the harness's own login, which the
- * control plane holds, refreshes, and hands to every probe. On a shared install it is the pylon owner's, as `ownerGrants` says.
+ * key to api.openai.com. Its value is not in any node's secret file. On a one-person install it is the harness's own
+ * login, which the control plane holds, refreshes, and hands to every probe. On a shared install it is the pylon
+ * owner's, as `ownerGrants` says. OpenAI takes this login's token at api.openai.com only, and chatgpt.com refuses it.
  */
+export const chatgptTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] };
 /** Where a ChatGPT access token, a JWT, keeps its account, as pi and the Codex tools read it. */
 export const chatgptAuthClaim = "https://api.openai.com/auth";
-export const chatgptTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com", "chatgpt.com"] };
+/**
+ * The access token of the install's Codex login, a Sign in with ChatGPT through the Codex client, which pi's
+ * `openai-codex` provider and the Codex tools send to chatgpt.com, where the pylon's guard (src/pylon-vm/chatgpt-login.ts)
+ * lets it reach only the Codex routes. Only a one-person install has it: the control plane holds the login, refreshes
+ * it, and hands its token to every probe, or `codexSignedOut` while no one has signed it in.
+ */
+export const chatgptCodexTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_CODEX_TOKEN", hosts: ["chatgpt.com"] };
+/** The login, in `nexus login <name>`, that signs the install in to Codex. */
+export const codexLoginName = "chatgpt-codex" satisfies LoginEntryId;
+/** What the control plane hands under the Codex login's grant while the install has none, so a pylon that needs it still starts. */
+export const codexSignedOut = "nexus-chatgpt-codex-not-signed-in";
 /**
  * The access token of the install's Sign in with Google for Antigravity, which `agy` sends to these hosts. Its value is
  * in no node's secret file. The control plane holds the login, refreshes it, and hands the token to every probe.

@@ -75,7 +75,7 @@ test("placement preview uses the start's project and dotfiles inputs, protects h
   assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
   s.registry.images.setCurrentImage(image.id as ImageId);
   observeNode(s, "full", { total: 32, committed: 24 });
-  observeNode(s, "no-ssh", { total: 32, committed: 0 }, { grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: false } });
+  observeNode(s, "no-ssh", { total: 32, committed: 0 }, { grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", "NEXUS_CHATGPT_CODEX_TOKEN"], gitSsh: false } });
   const at = Date.now();
   s.registry.nodeMetrics.recordHealthSample("full", { at, values: { memAvailable: 4.5 } });
   const reply = await s.call("GET", "/v1/placement/acme");

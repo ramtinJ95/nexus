@@ -4,7 +4,10 @@ import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
 import { loginStore, NoGithubIdentity } from "../control/logins.ts";
-import { githubLogins } from "../control/login-flows.ts";
+import type { Credential } from "@earendil-works/pi-ai";
+import { chatgptLogins, codexPasted, githubLogins, type ChatgptSignInFlow } from "../control/login-flows.ts";
+import type { CodexLogin } from "../control/harness/credentials.ts";
+import { codexSignedOut } from "../protocol/secret-grants.ts";
 import { GithubRefreshRefused } from "../control/github-app.ts";
 import type { Person } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -138,4 +141,34 @@ test("nexus login stores a key for a harness the control plane defines, nexus lo
   const removed = await s.nexus(["logout", "repl"]);
   assert.match(removed.stdout, /^Removed your repl key, if one was set\.\n.*\nrepl     not set\n$/s);
   for (const run of [stored, removed]) assert.ok(!`${run.stdout}${run.stderr}`.includes(key));
+});
+
+test("nexus login chatgpt-codex signs the install in through the pasted address, nexus logins shows it, and nexus logout chatgpt-codex signs it out", async (t) => {
+  let held: Credential | undefined;
+  const login: CodexLogin = {
+    token: async () => held?.type === "oauth" ? held.access : codexSignedOut,
+    signedIn: async () => held !== undefined,
+    broken: () => undefined,
+    store: async (exchange) => { held = await exchange(); },
+    remove: async () => { held = undefined; },
+  };
+  const flow: ChatgptSignInFlow = async (_deviceId, interaction) => {
+    interaction.notify({ type: "auth_url", url: "https://auth.openai.com/oauth/authorize?state=cli-state" });
+    const pasted = new URL(await interaction.prompt({ type: "manual_code", message: "paste" }));
+    return { type: "oauth", access: `codex-${pasted.searchParams.get("code")}`, refresh: "r", expires: Date.now() + 3_600_000 };
+  };
+  const signIns = chatgptLogins({ login: codexPasted, logins: { chatgptDevice: async () => "", signedIn: (_, exchange) => login.store(exchange) }, flow, changed() {} });
+  t.after(() => signIns.close());
+  const s = await setup(t, { codex: { login, signIns } });
+
+  const signedIn = await s.nexus(["login", "chatgpt-codex"], undefined, "http://localhost:1455/auth/callback?code=cli-code&state=cli-state\n");
+  assert.equal(signedIn.code, 0, signedIn.stderr);
+  assert.match(signedIn.stderr, /Open this URL in a browser and approve:\n\n {2}https:\/\/auth\.openai\.com\/oauth\/authorize\?state=cli-state\n\nThe browser then lands on an address that starts with http:\/\/localhost:1455\/auth\/callback/);
+  assert.match(signedIn.stdout, /^Signed in to ChatGPT for Codex\. .*\nLogins of operator:\n.*chatgpt-codex +set\n$/s);
+  assert.equal(await login.token(), "codex-cli-code");
+  assert.equal(JSON.parse((await s.nexus(["logins", "--json"])).stdout).set["chatgpt-codex"], true);
+  const out = await s.nexus(["logout", "chatgpt-codex"]);
+  assert.equal(out.code, 0, out.stderr);
+  assert.match(out.stdout, /^Removed your ChatGPT for Codex login, if one was set\.\n.*chatgpt-codex +not set\n$/s);
+  assert.equal(await login.token(), codexSignedOut);
 });

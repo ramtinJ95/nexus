@@ -650,27 +650,38 @@ sudo systemctl start nexus-control
 
 The login prints a URL to open in your browser. The browser's last step goes to port 1455 on `rj-firebat`, so on your laptop that page fails to load. Paste the address it ended on into the prompt. Alternatively, forward the port first with `ssh -L 1455:127.0.0.1:1455 rj-firebat`. pi-ai's Sign in with ChatGPT, which the harness uses, offers no device code, unlike its older Codex login.
 
-### pi's ChatGPT login in pylons
+### pi's ChatGPT logins in pylons
 
-A project with the `chatgpt` login gives the pi in each new pylon the harness's ChatGPT login, so nobody signs pi in per thread. The design describes how. Nothing needs configuring beyond signing the harness in with ChatGPT, as above. A harness on an API key hands out nothing, and a pylon's pi then answers 401.
+A project with the `chatgpt` login gives the pi in each new pylon two of the install's logins, so nobody signs pi in per thread:
 
-For each project whose pylons should have it, allow the login. `--login` replaces the list, so name every login the project keeps:
+- The harness's ChatGPT login, as above, for pi's `openai` provider and for Codex. OpenAI takes its token at `api.openai.com` only. A harness on an API key hands out nothing, and a pylon's pi then answers 401.
+- The install's Codex login, for pi's `openai-codex` provider and the Codex tools, which call `chatgpt.com`. That host refuses the harness's token, so this is a second Sign in with ChatGPT, through pi-ai's Codex client, which the control plane keeps in `harness-credentials.json` under `openai-codex` and refreshes as it does the first.
+
+Sign the install in to Codex from your laptop, without root and with the control plane running:
+
+```sh
+nexus login chatgpt-codex
+```
+
+It prints a URL to approve. The browser then lands on `http://localhost:1455/auth/callback?...`, which fails to load, so paste that whole address into the prompt. `nexus logins` shows `chatgpt-codex` as set or not set, and `nexus logout chatgpt-codex` removes it. If the login's token expires and its refresh fails, the control plane hands pylons the signed-out stand-in, so they still start, logs it once, and `nexus logins` says it is broken until `nexus login chatgpt-codex` signs it in again. Only a one-person install has this login, as pi is off on a shared one.
+
+For each project whose pylons should have them, allow the login. `--login` replaces the list, so name every login the project keeps:
 
 ```sh
 nexus project edit <project> --login claude --login chatgpt
 ```
 
-That grants `NEXUS_CHATGPT_TOKEN` for `api.openai.com` and `chatgpt.com` and adds `auth.openai.com`, `chatgpt.com` and `api.openai.com` to the allowlist. Threads started after the edit get it. An existing thread keeps the grants it booted with, even across an archive and an unarchive. A project may not grant `NEXUS_CHATGPT_TOKEN` itself, and a node's `secrets.env` may not set it.
+That grants `NEXUS_CHATGPT_TOKEN` for `api.openai.com` and `NEXUS_CHATGPT_CODEX_TOKEN` for `chatgpt.com`, and adds `auth.openai.com`, `chatgpt.com` and `api.openai.com` to the allowlist. Threads started after the edit get them. An existing thread keeps the grants it booted with, even across an archive and an unarchive. A project may not grant either token itself, and a node's `secrets.env` may not set them.
 
-A thread with the login boots only on a probe that holds `NEXUS_CHATGPT_TOKEN` from the control plane. A probe that just started gets it within a second or so of its first snapshot, and the start is accepted meanwhile. On a probe from before the login, its pylon waits until that probe is upgraded.
+A thread with the login boots only on a probe that holds both tokens from the control plane. A probe that just started gets them within a second or so of its first snapshot, and the start is accepted meanwhile. On a probe from before a token, its pylon waits until that probe is upgraded. While the install has no Codex login, the control plane hands `nexus-chatgpt-codex-not-signed-in` in its place, so pylons still start.
 
-In the pylon, pi's `openai` and `openai-codex` providers are both signed in, so a model reference names `openai/<model>` or `openai-codex/<model>`, such as `openai-codex/gpt-6.3-astra`. The guest holds a placeholder shaped as a ChatGPT JWT, whose account claim is a second placeholder. The node swaps both for the real token and account on `api.openai.com` and `chatgpt.com`. On `chatgpt.com` it lets the login reach only `/backend-api/codex/` and the three usage and credit routes under `/backend-api/wham/` that the Codex tools call, and refuses it elsewhere with a 403 from `nexus-chatgpt-guard`. A thread started before this release keeps a grant for `api.openai.com` alone, so its `openai-codex` requests are blocked until it is started again. Each boot rewrites both entries of `~/.pi/agent/auth.json`, so a `/login` to OpenAI inside a pylon lasts only until the next wake.
+In the pylon, pi's `openai` provider is signed in on every boot. Its `openai-codex` provider is signed in only when the boot finds the Codex login: the guest's Codex placeholder is shaped as a ChatGPT JWT whose account claim is a second placeholder, and the node swaps both for the real token and account on `chatgpt.com` alone. There it lets the login reach only `/backend-api/codex/` and the three usage and credit routes under `/backend-api/wham/` that the Codex tools call, and refuses it elsewhere with a 403 from `nexus-chatgpt-guard`. Without the Codex login, the boot leaves `openai-codex` out of `~/.pi/agent/auth.json` and prints `nexus login chatgpt-codex`. A sign-in reaches a running pylon's token at once, and its pi at the pylon's next boot. A thread started before this release has no Codex grant, so its `openai-codex` stays signed out until it is started again. Each boot rewrites Nexus's entries of `~/.pi/agent/auth.json`, so a `/login` to OpenAI inside a pylon lasts only until the next wake.
 
 What each place holds:
 
-- The control plane holds the access and refresh tokens in `harness-credentials.json`, as before. It refreshes them when less than 10 minutes remain and sends the access token to every probe every 60 seconds over the tailnet, and at once to a probe that reports it has none. It asks tailscaled who answered on the connection before it sends any byte, so a node that took over a probe's name gets nothing. `journalctl -u nexus-control` names a probe it could not reach, never the token.
-- Each probe holds the current access token in memory, and so does the controller of each running pylon. Root on a node can read it there, as it can read `secrets.env`, and use it until it expires. Neither process writes it to disk or to a log, and it never reaches the registry, the events or the observation.
-- A pylon holds only a placeholder, which changes on every boot. Its agents can spend the ChatGPT subscription through `api.openai.com`, but cannot read the token.
+- The control plane holds both logins' access and refresh tokens in `harness-credentials.json`. It refreshes each when less than 10 minutes remain and sends the access tokens to every probe every 60 seconds over the tailnet, and at once to a probe that reports it has none. It asks tailscaled who answered on the connection before it sends any byte, so a node that took over a probe's name gets nothing. `journalctl -u nexus-control` names a probe it could not reach, never a token.
+- Each probe holds the current access tokens in memory, and so does the controller of each running pylon. Root on a node can read them there, as it can read `secrets.env`, and use them until they expire. Neither process writes them to disk or to a log, and they never reach the registry, the events or the observation.
+- A pylon holds only placeholders, which change on every boot. Its agents can spend the ChatGPT subscription through `api.openai.com` and the Codex routes of `chatgpt.com`, but cannot read the tokens.
 
 ### Antigravity's Google login
 
@@ -934,7 +945,7 @@ Landing a Nexus pull request deploys it, so the caller who asks for the landing 
 
 ### A Claude worker's shepherdr reviewer
 
-A Claude worker has a shepherdr `reviewer` check its diff before each pull request when the install's `guideFile` tells it to in PYLON.md, as the operator's does. Without `guideFile`, PYLON.md asks for no review. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT login in pylons](#pis-chatgpt-login-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, and the image installs it as written, on the `openai-codex` provider that login signs pi in to at boot.
+A Claude worker has a shepherdr `reviewer` check its diff before each pull request when the install's `guideFile` tells it to in PYLON.md, as the operator's does. Without `guideFile`, PYLON.md asks for no review. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT logins in pylons](#pis-chatgpt-logins-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, and the image installs it as written, on the `openai-codex` provider, which runs on the install's Codex login, `nexus login chatgpt-codex`. Without that login the reviewer cannot run, and Claude says the review was skipped.
 
 Once, after the change that ships shepherdr merges, on the Mac:
 
