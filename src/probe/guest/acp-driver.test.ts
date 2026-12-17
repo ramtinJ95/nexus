@@ -22,7 +22,7 @@ import { unusedGuest } from "../../test-support/fake-guest.ts";
 import type { WorkerEntry } from "../../contract/worker-entry.ts";
 import { personWrote, type Conversation, type Message } from "../../control/agent-conversation.ts";
 import { tokenBlocks } from "../../control/agent-protocol.ts";
-import { tempDir, until } from "../../test-support/kit.ts";
+import { until } from "../../test-support/kit.ts";
 import { acpDriver } from "./acp-driver.ts";
 
 const bridge = fileURLToPath(new URL("../../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
@@ -76,11 +76,12 @@ async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
     for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
     const sessions = new Set<string>([session]);
     if (existsSync(workers)) for (const name of readdirSync(workers)) if (name.endsWith(".jsonl") || name.endsWith(".json")) sessions.add(name.replace(/\.jsonl?$/, ""));
-    // Each bridge ends once its agent has, freeing its abstract socket, and removing the home stops the outbox sender it started.
+    // Each bridge ends once its agent has, freeing its abstract socket, and removing the home it ran under, which a test may
+    // move out of `home`, stops the outbox sender it started. Removed any earlier, the bridge's last event writes it again.
     await until("bridges exit", async () => pids.every((pid) => !alive(pid)) && (await Promise.all([...sessions].map((id) => bridgeUp(workers, id)))).every((up) => !up), 5_000).catch(() => {});
     server.closeAllConnections();
     server.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 10 });
+    for (const dir of new Set([home, environment.HOME ?? home])) await rm(dir, { recursive: true, force: true, maxRetries: 10 });
   });
   const guest: Guest = {
     exec: (argv, { timeoutMs }) => new Promise((resolve) => {
@@ -137,7 +138,7 @@ test("a send writes a prompt, a reply, its tokens and a turn, and a repeat of it
 });
 
 test("the log is in the folder the driver names, not under the home of whoever runs the bridge, as on a Docker pylon whose commands run as root", linuxOnly, async (t) => {
-  const rootHome = await tempDir("nexus-acp-root-", t);
+  const rootHome = await mkdtemp(join(tmpdir(), "nexus-acp-root-"));
   const p = await pylon(t, { HOME: rootHome });
   // Registered after pylon's teardown, so it runs once the agent is killed and the bridge has reported its end.
   t.after(async () => {
