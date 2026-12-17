@@ -160,7 +160,8 @@ export interface ArchiveFacts {
  */
 export type ActualState = "spawning" | "running" | "pausing" | "paused" | "deleting" | "absent" | "failed" | "unknown";
 
-export type WorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
+/** `handing-back` is a worker its handback fences (contract/handback.ts): it takes no message, and nothing brings its session back. */
+export type WorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed" | "handing-back";
 
 /** What stopped the worker's latest turn, when no turn of a session runs since. */
 export interface WorkerStop {
@@ -289,8 +290,9 @@ export interface ThreadDetail {
   /**
    * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
+   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it.
    */
-  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView };
+  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number } };
   /** Nexus resuming the worker after its turns died, or null. */
   resume?: WorkerResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */

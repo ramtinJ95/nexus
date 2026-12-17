@@ -177,7 +177,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const unbooted = unbootedThreads(ids);
     const backedUp = backedUpAt();
     const stops = workerStops(threadIds.filter((id) => !live.has(id)), cutState);
-    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...workerStore.resumeHolds(threadIds)];
+    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...workerStore.resumeHolds(threadIds), ...workerStore.handbackHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {
       const thread = threadRow(row);
@@ -646,7 +646,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       const byThread = new Map(open.map((p) => [p.thread, p]));
       const now = clock();
       const ids = open.map((p) => p.thread);
-      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...workerStore.resumeHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
+      const held = [...new Set([...participants.flatMap((p) => [...p.awaited?.(ids) ?? []]), ...workerStore.resumeHolds(ids), ...workerStore.handbackHolds(ids)].flatMap(([id, hold]) => hold.until > now ? [id] : []))];
       if (held.length === 0) return [];
       return withSessions(threadRowsByIds(held)).flatMap((thread) => thread.awaitedUntil === undefined ? [] : [{ pylon: byThread.get(thread.id)!, thread }]);
     },

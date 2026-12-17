@@ -1,14 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { workerMoves, type WorkerMove } from "./thread-worker.ts";
+import { fenceMs } from "../contract/handback.ts";
+import { desiredPhase, idlePolicy } from "./reconcile.ts";
 import type { WorkerState } from "../contract/threads.ts";
 import type { LiveHash, ThreadId } from "../foundation/ids.ts";
 import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit.ts";
 import { addThread, workerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
 
-/** The states of a launch. A handoff's worker waits in `seeding` before them, which api/thread-routes-handoff.test.ts covers. */
-type LaunchState = Exclude<WorkerState, "seeding">;
+/**
+ * The states of a launch. A handoff's worker waits in `seeding` before them, which api/thread-routes-handoff.test.ts
+ * covers, and a handback's fence sets and lifts `handing-back` beside them, which api/handback-routes.test.ts covers.
+ */
+type LaunchState = Exclude<WorkerState, "seeding" | "handing-back">;
 const states: LaunchState[] = ["pending", "starting", "started", "stalled", "failed"];
 
 /** Every state change the worker made before its states were a table, by what made it. */
@@ -107,4 +112,48 @@ test("a turn that dies when its pylon stops or its session ends names the worker
     cause: "session-ended",
     reason: "its pylon stopped during the turn, which ended its Antigravity session",
   });
+});
+
+test("a handback's fence takes a worker whose launch answered, renews its deadline, and no move or turn of its session lifts it", (t) => {
+  for (const from of states) {
+    const { registry, id } = workerThread(t, from);
+    const before = registry.threads.worker(id)!;
+    const fences = from === "started" || from === "stalled" || from === "failed";
+    assert.equal(registry.threads.fenceWorker(id, 5_000), fences, from);
+    if (!fences) {
+      assert.deepEqual(registry.threads.worker(id), before, `a ${from} worker is left as it was`);
+      continue;
+    }
+    const { message: _, ...kept } = before;
+    assert.deepEqual(registry.threads.worker(id), { ...kept, state: "handing-back", handback: { until: 5_000 } }, `a ${from} worker is fenced, its message cleared`);
+    assert.equal(registry.threads.fenceWorker(id, 9_000), true);
+    assert.deepEqual(registry.threads.worker(id)!.handback, { until: 9_000 }, "a second fence renews the deadline");
+    for (const to of states.filter((s) => s !== "pending")) assert.equal(registry.threads.moveWorker(id, moveTo(to)), false, `no launch moves it to ${to}`);
+    const pylon = registry.threads.thread(id)!.pylonId;
+    registry.threads.reportSession(testNode, { sequence: 1, pylon, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: Date.now() } });
+    assert.equal(registry.threads.worker(id)!.state, "handing-back", "a turn its session reports late does not lift the fence");
+    assert.equal(registry.threads.liftFence(id), true);
+    assert.deepEqual(registry.threads.worker(id), { ...kept, state: "started" });
+    assert.equal(registry.threads.liftFence(id), false, "an unfenced worker has no fence to lift");
+  }
+});
+
+test("a fenced worker's pylon stays wanted past the person's idle wait until the fence ends, and the end lifts the fence", (t) => {
+  let now = 1_800_000_000_000;
+  const registry = seedRegistry(testRegistry(t, ":memory:", () => now));
+  const fenced = addThread(registry, { workerPrompt: "fix it", thread: { lastHumanActivityAt: now, lastAgentActivityAt: now } });
+  const other = addThread(registry, { workerPrompt: "fix it", thread: { lastHumanActivityAt: now, lastAgentActivityAt: now } });
+  for (const { id } of [fenced, other]) workerAt(registry, id, "started", { session: "s1" });
+  const until = now + fenceMs;
+  assert.ok(registry.threads.fenceWorker(fenced.id, until));
+  now += idlePolicy.humanIdleMs + 60_000;
+  const phase = (id: ThreadId) => desiredPhase(registry.threads.thread(id)!, now);
+  assert.equal(registry.threads.thread(fenced.id)!.awaitedUntil, until);
+  assert.deepEqual([phase(fenced.id), phase(other.id)], ["running", "paused"]);
+  assert.deepEqual(registry.threads.pylonsWithHeldThreadsOn(testNode).map(({ thread }) => thread.id), [fenced.id], "the planner's pass over held pylons finds it");
+  assert.deepEqual(registry.threads.liftEndedFences(until - 1), [], "a fence that has not ended stays");
+  now = until;
+  assert.equal(phase(fenced.id), "paused", "the hold ends with the fence");
+  assert.deepEqual(registry.threads.liftEndedFences(now), [fenced.id]);
+  assert.equal(registry.threads.worker(fenced.id)!.state, "started");
 });
