@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import {
   agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup, type AgentSetup, type Commit, type InstalledAgentSetup,
 } from "../../images/pylon/agent-setup/manifest.ts";
-import { claudeHooks, installedPackage, installMismatches, pylonProfile } from "../../images/pylon/agent-setup/install.ts";
+import { claudeHooks, installedPackage, installMismatches } from "../../images/pylon/agent-setup/install.ts";
 import { settleMs } from "../../images/pylon/nexus-outbox.ts";
 import {
   captureSummary, httpsRemote, parseAgentSetupArgs, parseLeaveOut, piLayer, planAgentSetup, readPiSource, versionAt, writeCapturedSetup,
@@ -95,7 +95,7 @@ test("the parser refuses what the build cannot fetch exactly or install unambigu
   for (const [value, message] of refusals) assert.throws(() => parseAgentSetup(json(value)), message, json(value));
 });
 
-test("the installed layout names each plugin, skill directory, extension, pi settings entry, shepherdr profile and pi default a correct install leaves, the provider as a pylon reaches it", () => {
+test("the installed layout names each plugin, skill directory, extension, pi settings entry, shepherdr profile and pi default a correct install leaves", () => {
   assert.deepEqual(installedLayout(parseAgentSetup(json(small))), {
     plugins: ["notes@mods 0.2.11 enabled"],
     claudeSkills: ["show-me"],
@@ -103,7 +103,7 @@ test("the installed layout names each plugin, skill directory, extension, pi set
     piExtensions: ["pi-vim", "silly.ts"],
     piPackages: ["npm:@me/pi-ask@0.0.16", "packages/pi-viz"],
     shepherdrProfiles: ["general", "reviewer"],
-    piDefaults: ["defaultProvider openai", "defaultModel gpt-6.3-astra", "defaultThinkingLevel high"],
+    piDefaults: ["defaultProvider openai-codex", "defaultModel gpt-6.3-astra", "defaultThinkingLevel high"],
   });
   const anthropic = parseAgentSetup(json({ ...small, pi: { ...small.pi, defaults: { provider: "anthropic", thinkingLevel: "max" } } }));
   assert.deepEqual(installedLayout(anthropic).piDefaults, ["defaultProvider anthropic", "defaultThinkingLevel max"]);
@@ -131,14 +131,6 @@ test("a turn's snapshot is killed before Claude kills the hook that takes it, an
   for (const [hook, , , timeout] of reporting) assert.ok(timeout * 1000 <= settleMs, `${hook} may still be writing an earlier event when the outbox sends a later one`);
 });
 
-test("a profile installed in a pylon names the openai provider for a model the Mac reaches through openai-codex, and is otherwise unchanged", () => {
-  const astra = JSON.stringify({ description: "Read-only review", blocking: true, model: "openai-codex/gpt-6-astra", thinking: "high", prompt: "prompt.md" }, null, "\t");
-  assert.deepEqual(JSON.parse(pylonProfile(astra)), { description: "Read-only review", blocking: true, model: "openai/gpt-6-astra", thinking: "high", prompt: "prompt.md" });
-  const other = '{"model": "anthropic/claude-opus-5-5", "thinking": "high"}';
-  assert.equal(pylonProfile(other), other);
-  assert.equal(pylonProfile('{"model":"openai/gpt-6-sol"}'), '{"model":"openai/gpt-6-sol"}');
-});
-
 
 test("an install that differs from its layout is named item by item, and pi packages out of order are caught", () => {
   const expected = installedLayout(parseAgentSetup(json(small)));
@@ -150,7 +142,7 @@ test("an install that differs from its layout is named item by item, and pi pack
     piSkills: ["grok", "show-me (no SKILL.md)"],
     piPackages: ["npm:@me/pi-ask@0.0.16 (installed 0.0.17)", "packages/pi-viz"],
     shepherdrProfiles: ["explorer", "reviewer"],
-    piDefaults: ["defaultProvider openai-codex", "defaultModel gpt-6.3-astra"],
+    piDefaults: ["defaultProvider openai", "defaultModel gpt-6.3-astra"],
   };
   assert.deepEqual(installMismatches(expected, actual), [
     "missing Claude plugin notes@mods 0.2.11 enabled",
@@ -162,9 +154,9 @@ test("an install that differs from its layout is named item by item, and pi pack
     "unexpected pi package npm:@me/pi-ask@0.0.16 (installed 0.0.17)",
     "missing shepherdr profile general",
     "unexpected shepherdr profile explorer",
-    "missing pi default defaultProvider openai",
+    "missing pi default defaultProvider openai-codex",
     "missing pi default defaultThinkingLevel high",
-    "unexpected pi default defaultProvider openai-codex",
+    "unexpected pi default defaultProvider openai",
   ]);
   assert.deepEqual(installMismatches(expected, { ...expected, piPackages: [...expected.piPackages].reverse() }), [
     "pi packages are out of order: expected npm:@me/pi-ask@0.0.16, packages/pi-viz, got packages/pi-viz, npm:@me/pi-ask@0.0.16",
@@ -572,7 +564,7 @@ test("the capture summary names the pi layer's commit, its defaults and each npm
   const source = thisSource();
   const summary = captureSummary(captured(plan(source)), source, pins);
   assert.match(summary, /\n {2}pi {9}https:\/\/github\.com\/me\/dotfiles at aaaaaaa: 3 packages, 2 extensions, 1 shepherdr profiles\n/);
-  assert.match(summary, /\n {2}defaults {3}provider openai-codex \(openai in a pylon\), model gpt-6\.3-astra, thinking level high\n/);
+  assert.match(summary, /\n {2}defaults {3}provider openai-codex, model gpt-6\.3-astra, thinking level high\n/);
   assert.match(summary, /\n {2}npm {8}the newest release by 2026-12-16T20:25:11\+01:00, when the commit was made:\n {13}@howaboua\/pi-ask 0\.0\.16\n/);
   assert.match(summary, /this machine runs Claude Code 2\.1\.310 and the image pins 2\.1\.337/);
   const kept: SetupSource = { ...source, claude: { kind: "kept", file: "current.json", setup: parseAgentSetup(json(small)) } };
@@ -827,7 +819,7 @@ async function installer(t: { after: (fn: () => Promise<void>) => void }, manife
   return { home, run, piArgs: () => readFile(join(root, "pi-args"), "utf8") };
 }
 
-test("the install merges the pi defaults into pi's settings with the provider a pylon reaches, keeping every other key, and the check names a default that differs", async (t) => {
+test("the install merges the pi defaults into pi's settings as the dotfiles name them, keeping every other key, and the check names a default that differs", async (t) => {
   const manifest = formatAgentSetup(parseAgentSetup(json({
     claude: { marketplaces: [], plugins: [] },
     pi: { packages: [], extensions: [], shepherdrProfiles: [], defaults: { provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high" } },
@@ -839,16 +831,16 @@ test("the install merges the pi defaults into pi's settings with the provider a 
   await writeFile(settings, JSON.stringify({ theme: "dark", defaultProvider: "anthropic", compaction: { enabled: true } }));
   assert.equal(run().stdout, "ok\n");
   assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), {
-    theme: "dark", defaultProvider: "openai", compaction: { enabled: true }, defaultModel: "gpt-6.3-astra", defaultThinkingLevel: "high",
+    theme: "dark", defaultProvider: "openai-codex", compaction: { enabled: true }, defaultModel: "gpt-6.3-astra", defaultThinkingLevel: "high",
   });
 
-  await writeFile(settings, JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-6.3-astra", defaultThinkingLevel: "high" }));
+  await writeFile(settings, JSON.stringify({ defaultProvider: "openai-codex", defaultModel: "gpt-6.3-astra", defaultThinkingLevel: "high" }));
   const layout = JSON.stringify(installedLayout(parseAgentSetup(manifest)));
   assert.equal(run("check", layout).stdout, "ok\n");
-  assert.equal(await piArgs(), "--offline --model openai/gpt-6.3-astra -p hi\n", "the check runs the default model, not a fallback such as claude-delegation's");
-  await writeFile(settings, JSON.stringify({ defaultProvider: "openai-codex", defaultModel: "gpt-6.3-astra" }));
+  assert.equal(await piArgs(), "--offline --model openai-codex/gpt-6.3-astra -p hi\n", "the check runs the default model, not a fallback such as claude-delegation's");
+  await writeFile(settings, JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-6.3-astra" }));
   const drifted = run("check", layout);
-  assert.equal(drifted.stdout, "missing pi default defaultProvider openai\nmissing pi default defaultThinkingLevel high\nunexpected pi default defaultProvider openai-codex\n");
+  assert.equal(drifted.stdout, "missing pi default defaultProvider openai-codex\nmissing pi default defaultThinkingLevel high\nunexpected pi default defaultProvider openai\n");
   assert.equal(drifted.status, 1);
 });
 

@@ -19,7 +19,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify, parseArgs } from "node:util";
 import { z } from "zod";
 import {
-  agentSetupManifest, asCommit, asDotfilesPath, asHttpsUrl, basename, formatAgentSetup, parseAgentSetup, piSettingsKeys, pylonProvider,
+  agentSetupManifest, asCommit, asDotfilesPath, asHttpsUrl, basename, formatAgentSetup, parseAgentSetup, piSettingsKeys,
   semverPattern, type AgentSetup, type Commit, type DotfilesPath, type HttpsUrl, type PiDefaults, type PiPackage,
   type PluginId,
 } from "../../images/pylon/agent-setup/manifest.ts";
@@ -706,7 +706,7 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
   ];
   const { provider, model, thinkingLevel } = setup.pi.defaults;
   const defaults = [
-    ...(provider === undefined ? [] : [`provider ${provider}${pylonProvider(provider) === provider ? "" : ` (${pylonProvider(provider)} in a pylon)`}`]),
+    ...(provider === undefined ? [] : [`provider ${provider}`]),
     ...(model === undefined ? [] : [`model ${model}`]),
     ...(thinkingLevel === undefined ? [] : [`thinking level ${thinkingLevel}`]),
   ];

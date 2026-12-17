@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  basename, installedLayout, needsDotfiles, parseAgentSetup, piSettingsKeys, pylonDefaults, pylonProvider,
+  basename, installedLayout, needsDotfiles, parseAgentSetup, piSettingsKeys, pylonDefaults,
   type AgentSetup, type Commit, type Harness, type InstalledAgentSetup,
 } from "./manifest.ts";
 
@@ -35,7 +35,7 @@ const env = { ...process.env, CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTA
  * Once, as user, with the build's open network. Each step fails the build with the command's output:
  * 1. Dotfiles: a depth-1 fetch of the pinned commit into a scratch repo, each skill copied to its harness
  *    directories, each extension to ~/.pi/agent/extensions, each local package to ~/.pi/agent/packages, each
- *    shepherdr profile to ~/.pi/agent/shepherdr/profiles with its model on pylonProfile's provider, marked initialized. The scratch repo is removed: nothing
+ *    shepherdr profile to ~/.pi/agent/shepherdr/profiles, marked initialized. The scratch repo is removed: nothing
  *    keeps a dotfiles checkout.
  * 2. Claude: each marketplace fetched the same way into marketplaces/<name> beside this file and added as a
  *    local directory marketplace, which nothing in a pylon tries to update from GitHub. Then each plugin.
@@ -56,11 +56,7 @@ async function install(setup: AgentSetup): Promise<void> {
       for (const local of setup.pi.packages) {
         if (local.kind === "local") await copy(join(dotfiles, local.path), join(piPackages, basename(local.path)));
       }
-      for (const profile of setup.pi.shepherdrProfiles) {
-        const dir = join(shepherdrProfiles, basename(profile));
-        await copy(join(dotfiles, profile), dir);
-        await writeFile(join(dir, "profile.json"), pylonProfile(await readFile(join(dir, "profile.json"), "utf8")));
-      }
+      for (const profile of setup.pi.shepherdrProfiles) await copy(join(dotfiles, profile), join(shepherdrProfiles, basename(profile)));
     } finally {
       await rm(dotfiles, { recursive: true, force: true });
     }
@@ -82,17 +78,6 @@ async function install(setup: AgentSetup): Promise<void> {
   const defaults = pylonDefaults(setup.pi.defaults);
   if (Object.keys(defaults).length > 0) await writeFile(piSettings, `${JSON.stringify({ ...(await readPiSettings()), ...defaults }, null, 2)}\n`);
   await installClaudeHooks();
-}
-
-/**
- * A captured shepherdr profile as a pylon runs it: its model's provider as pylonProvider maps it. Any other profile
- * comes back byte for byte.
- */
-export function pylonProfile(json: string): string {
-  const profile = JSON.parse(json) as { model?: unknown };
-  const [provider, ...model] = typeof profile.model === "string" ? profile.model.split("/") : [];
-  if (provider === undefined || model.length === 0 || pylonProvider(provider) === provider) return json;
-  return `${JSON.stringify({ ...profile, model: [pylonProvider(provider), ...model].join("/") }, null, "\t")}\n`;
 }
 
 /**
