@@ -537,8 +537,8 @@ interface ThreadSaid {
   review: readonly string[] | null;
 }
 // src/contract/handoff.ts
-/** What a thread's detail says of its handoff. */
-interface HandoffView { from: Handoff["from"] }
+/** What a thread's detail says of its handoff: where it came from, and the git state it carried. */
+interface HandoffView { from: Handoff["from"]; git: Handoff["git"] }
 // src/protocol/observations.ts
 /** Since when the guest's last guest commands, `timeouts` of them in a row and at least 3, got no answer. */
 interface GuestNotAnswering { since: string; timeouts: number }

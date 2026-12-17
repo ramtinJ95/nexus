@@ -47,7 +47,7 @@ async function seed(port: number, thread: string, files: readonly number[], byte
 test("a handoff start makes a thread whose Claude worker waits for its seed and takes no message, and a repeat of it answers the same thread", async (t) => {
   const s = await handedOff(t);
   const worker = (await s.call("GET", `/v1/threads/${s.thread.id}`)).body.worker;
-  assert.deepEqual({ state: worker.state, session: worker.session, handoff: worker.handoff }, { state: "seeding", session: null, handoff: { from: handoff.from } });
+  assert.deepEqual({ state: worker.state, session: worker.session, handoff: worker.handoff }, { state: "seeding", session: null, handoff: { from: handoff.from, git: handoff.git } });
   const stored = s.registry.threads.worker(s.thread.id)!;
   assert.match(stored.handoff!.session, /^[0-9a-f-]{36}$/, "Nexus picks the session the conversation continues under");
   assert.ok(stored.prompt.startsWith("This conversation was handed off to Nexus with `nexus handoff`. It began on laptop in /work/acme") && stored.prompt.endsWith("\n\nThen run the tests."));

@@ -31,8 +31,8 @@ export interface HandoffConversation { harness: HarnessId; session: string; file
  */
 export const isNormalPath = (path: string): boolean => /^(\/[^/]+)+$/.test(path) && path.split("/").every((segment) => segment !== "." && segment !== "..");
 
-/** What a thread's detail says of its handoff. */
-export interface HandoffView { from: Handoff["from"] }
+/** What a thread's detail says of its handoff: where it came from, and the git state it carried. */
+export interface HandoffView { from: Handoff["from"]; git: Handoff["git"] }
 
 /** A thread's handoff in a line, as the CLI and the dashboard show it. `waiting` until its seed is applied. */
 export const handoffLine = ({ from }: HandoffView, waiting: boolean): string => waiting

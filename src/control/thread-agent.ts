@@ -170,7 +170,7 @@ export function threadAgents(options: {
       latestTurn: async (t) => registry.threads.latestWorkerTurn(t.id),
       detail(t) {
         const { harness, model, state, session, message, handoff } = worker(t);
-        return { worker: { harness, model, state, session, ...message === undefined ? {} : { message }, ...handoff === undefined ? {} : { handoff: { from: handoff.from } } }, agent: null };
+        return { worker: { harness, model, state, session, ...message === undefined ? {} : { message }, ...handoff === undefined ? {} : { handoff: { from: handoff.from, git: handoff.git } } }, agent: null };
       },
       // A read that finds the thread deleted lets its reader go.
       delete: async (t) => { void workers.refresh(t); },
