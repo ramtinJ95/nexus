@@ -79,7 +79,9 @@ fi
 cd "$chosen"
 git rev-parse --verify --quiet 'HEAD^{commit}' > /dev/null || refuse "$chosen has no commit yet, so it has no work to hand back"
 ${unfinished.map(([file, what, abort]) => `[ ! -e "$(git rev-parse --git-path ${file})" ] || refuse "a ${what} is in progress in $chosen, and a handback carries only a settled worktree. Finish it there, or end it with ${abort}, then hand back again"`).join("\n")}
-branch=$(git symbolic-ref --quiet --short HEAD) || refuse "HEAD is detached in $chosen, and a handback lands on a branch. Name one there with git switch -c <branch>, then hand back again"
+# The full name, as --short answers heads/NAME when a tag is named NAME too.
+ref=$(git symbolic-ref --quiet HEAD) || refuse "HEAD is detached in $chosen, and a handback lands on a branch. Name one there with git switch -c <branch>, then hand back again"
+branch=\${ref#refs/heads/}
 subs=$(git status --porcelain=v2 --ignore-submodules=none --untracked-files=no | awk '($1 == "1" || $1 == "2" || $1 == "u") && $3 ~ /^S/ { n = $1 == "1" ? 9 : $1 == "2" ? 10 : 11; p = $n; for (i = n + 1; i <= NF; i++) p = p " " $i; print "  " p }')
 [ -z "$subs" ] || refuse "a handback carries no submodule's own work, and these submodules of $chosen have changes or are at another commit than HEAD names. Commit, push and record them, or reset them, then hand back again:
 $subs"
@@ -121,7 +123,7 @@ export const snapshotLine = (thread: string, path: string | null): string =>
 /** Where a handback of `thread` keeps what it fetched, and `landing` while it lands. */
 export const refsOf = (thread: string) => {
   const root = `refs/nexus/handback/${thread}`;
-  return { root, head: `${root}/head`, index: `${root}/index`, worktree: `${root}/worktree`, landing: `${root}/landing` };
+  return { root, head: `${root}/head`, index: `${root}/index`, worktree: `${root}/worktree`, landing: `${root}/landing`, ended: `${root}/ended` };
 };
 
 /** What an earlier handback of `thread` fetched here, as objects, or null when none did. */

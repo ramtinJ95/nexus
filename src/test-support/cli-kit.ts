@@ -145,7 +145,7 @@ export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40)
 /** What `nexus deploy latest` resolves to in the CLI tests, by the release branch. Another branch has no release tag. */
 export const releaseTags: Readonly<Record<string, string>> = { main: "e".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string; clock?: () => number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -176,6 +176,7 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.harnesses === undefined ? {} : { harnesses: setupOptions.harnesses },
     ...setupOptions.controlRoles === undefined ? {} : { controlRoles: setupOptions.controlRoles },
     ...setupOptions.nexusAgentOff === undefined ? {} : { nexusAgentOff: setupOptions.nexusAgentOff },
+    ...setupOptions.clock === undefined ? {} : { clock: setupOptions.clock },
     deployment: {
       self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
       resolveLatest: async (branch, remote) => releaseTags[branch] ?? Promise.reject(new Refusal("missing", `${remote} has no release tag on ${branch}`)),
