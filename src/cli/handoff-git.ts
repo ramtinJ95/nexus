@@ -6,6 +6,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, stat, utimes } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
@@ -20,30 +21,47 @@ const run = promisify(execFile);
  */
 export interface CheckoutState { top: string; branch: string; head: string; base: string; ahead: number; index: string; worktree: string }
 
+/** This machine's name as a handoff's `from.host` and a handback's `to.host` give it. */
+export const thisHost = (): string => hostname().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255) || "unknown";
+
 /** What git leaves in its folder while an operation waits to be finished, and how to end each. */
-const unfinished: readonly (readonly [file: string, what: string, abort: string])[] = [
+export const unfinished: readonly (readonly [file: string, what: string, abort: string])[] = [
   ["MERGE_HEAD", "merge", "git merge --abort"], ["rebase-merge", "rebase", "git rebase --abort"], ["rebase-apply", "rebase", "git rebase --abort"],
   ["CHERRY_PICK_HEAD", "cherry-pick", "git cherry-pick --abort"], ["REVERT_HEAD", "revert", "git revert --abort"], ["BISECT_LOG", "bisect", "git bisect reset"],
 ];
 
-async function git(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function git(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<string> {
   return (await run("git", args, { cwd, maxBuffer: 64 << 20, ...env === undefined ? {} : { env } })).stdout.trim();
 }
-const gitOr = <T>(cwd: string, args: readonly string[], otherwise: T) => git(cwd, args).catch((err: unknown) => {
+/** What git printed, or `otherwise` when it exited with an error, as `rev-parse --verify` does for a missing ref. */
+export const gitOr = <T>(cwd: string, args: readonly string[], otherwise: T) => git(cwd, args).catch((err: unknown) => {
   if (typeof (err as { code?: unknown }).code === "number") return otherwise;
   throw err;
 });
+
+/** How a refusal of a checkout names the command that refused it, so `nexus handoff` and `nexus handback` share them. */
+const verbs = {
+  handoff: { run: "Run nexus handoff in the repository the work is in", does: "a handoff carries only a settled checkout", again: "hand off again" },
+  handback: { run: "Run nexus handback in a checkout of the repository the work goes to", does: "a handback lands only in a settled checkout", again: "hand back again" },
+} as const;
+
+/** The top folder of the checkout `cwd` is in, refused when it is not in one, or when an operation waits to be finished there. */
+export async function settledTop(cwd: string, verb: keyof typeof verbs): Promise<string> {
+  const words = verbs[verb];
+  const top = await gitOr(cwd, ["rev-parse", "--show-toplevel"], null);
+  if (top === null || top === "") throw new UsageError(`${cwd} is not in a git checkout. ${words.run}`);
+  const paths = (await git(top, ["rev-parse", ...unfinished.flatMap(([file]) => ["--git-path", file])])).split("\n");
+  const waiting = unfinished.find((_, i) => existsSync(resolve(top, paths[i]!)));
+  if (waiting !== undefined) throw new UsageError(`a ${waiting[1]} is in progress in ${top}, and ${words.does}. Finish it, or end it with ${waiting[2]}, then ${words.again}`);
+  return top;
+}
 
 /**
  * The checkout `cwd` is in, refused with what to do about it when a handoff cannot carry it: not a checkout, an
  * operation in progress, a detached or unborn `HEAD`, no origin, or no commit of its history on origin.
  */
 export async function checkoutOf(cwd: string): Promise<Omit<CheckoutState, "index" | "worktree">> {
-  const top = await gitOr(cwd, ["rev-parse", "--show-toplevel"], null);
-  if (top === null || top === "") throw new UsageError(`${cwd} is not in a git checkout. Run nexus handoff in the repository the work is in`);
-  const paths = (await git(top, ["rev-parse", ...unfinished.flatMap(([file]) => ["--git-path", file])])).split("\n");
-  const waiting = unfinished.find((_, i) => existsSync(resolve(top, paths[i]!)));
-  if (waiting !== undefined) throw new UsageError(`a ${waiting[1]} is in progress in ${top}, and a handoff carries only a settled checkout. Finish it, or end it with ${waiting[2]}, then hand off again`);
+  const top = await settledTop(cwd, "handoff");
   const head = await gitOr(top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], null);
   if (head === null) throw new UsageError(`${top} has no commit yet, so there is nothing to hand off`);
   const branch = await gitOr(top, ["symbolic-ref", "--quiet", "--short", "HEAD"], null);
@@ -75,6 +93,20 @@ async function scratchEnv(top: string, scratch: string): Promise<NodeJS.ProcessE
   return { ...process.env, GIT_INDEX_FILE: join(scratch, "index"), GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
 }
 
+async function treesIn(top: string, env: NodeJS.ProcessEnv, verb: keyof typeof verbs): Promise<Pick<CheckoutState, "index" | "worktree">> {
+  const tree = () => git(top, ["write-tree"], env);
+  const index = await tree().catch((err: Error) => {
+    throw new UsageError(`git could not write the index of ${top} as a tree, as when it holds unmerged paths. Resolve them (git status lists them), then ${verbs[verb].again}.\n${err.message.trim()}`);
+  });
+  await git(top, ["add", "--all"], env);
+  return { index, worktree: await tree() };
+}
+
+/** The trees of the index and the working tree of the checkout at `top`, as a handoff carries them. `scratch` is an empty folder of the caller's, removed by it. */
+export async function treesOf(top: string, scratch: string, verb: keyof typeof verbs): Promise<Pick<CheckoutState, "index" | "worktree">> {
+  return await treesIn(top, await scratchEnv(top, scratch), verb);
+}
+
 /**
  * The trees of the checkout's index and working tree, and a pack of everything `head` and they hold that `base` does
  * not reach, which the pylon's clone of `base` lacks. `scratch` is an empty folder of the caller's, removed by it.
@@ -82,12 +114,7 @@ async function scratchEnv(top: string, scratch: string): Promise<NodeJS.ProcessE
 export async function snapshot(checkout: Omit<CheckoutState, "index" | "worktree">, scratch: string): Promise<{ state: CheckoutState; pack(): { bytes: Readable; done: Promise<void> } }> {
   const { top, head, base } = checkout;
   const env = await scratchEnv(top, scratch);
-  const tree = () => git(top, ["write-tree"], env);
-  const index = await tree().catch((err: Error) => {
-    throw new UsageError(`git could not write the index of ${top} as a tree, as when it holds unmerged paths. Resolve them (git status lists them), then hand off again.\n${err.message.trim()}`);
-  });
-  await git(top, ["add", "--all"], env);
-  const worktree = await tree();
+  const { index, worktree } = await treesIn(top, env, "handoff");
   return {
     state: { ...checkout, index, worktree },
     pack() {

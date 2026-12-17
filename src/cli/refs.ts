@@ -61,7 +61,7 @@ const defaultPorts: Readonly<Record<string, string>> = { https: "443", http: "80
  * stays unless it is its scheme's default, since another port may be another server, and the path keeps its case,
  * as a server may.
  */
-function repoKey(url: string): string | null {
+export function repoKey(url: string): string | null {
   const given = url.trim();
   let host: string, port = "", path: string;
   if (given.includes("://")) {
@@ -83,7 +83,7 @@ function repoKey(url: string): string | null {
   return host === "" || repo === "" ? null : `${host.toLowerCase()}${port}/${repo}`;
 }
 
-async function origin(cwd?: string): Promise<string | null> {
+export async function origin(cwd?: string): Promise<string | null> {
   try {
     return (await promisify(execFile)("git", ["remote", "get-url", "origin"], { encoding: "utf8", ...cwd === undefined ? {} : { cwd } })).stdout.trim();
   } catch (err) {
