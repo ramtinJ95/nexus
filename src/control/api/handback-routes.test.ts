@@ -190,6 +190,13 @@ test("a begin answers stopped only once no wake submitted before the fence can b
   });
   s.registry.threads.savePylon({ ...pylon, submitted: spawn() });
   assert.equal((await s.begin()).body.stopped, false, "the spawn relaunches the sessions it recorded");
+  // The spawn lands while the stop runs, and its relaunch starts after the sweep looked.
+  s.probeAnswers(async (command) => {
+    if (command.kind === "exec") s.registry.threads.savePylon({ ...pylon, submitted: null });
+    return s.answer(command);
+  });
+  assert.equal((await s.begin()).body.stopped, false, "a stop that began while the spawn was on its way says nothing");
+  s.probeAnswers(s.answer);
   s.registry.threads.savePylon({ ...pylon, submitted: spawn(false) });
   assert.equal((await s.begin()).body.stopped, true, "a spawn that relaunches nothing cannot");
   s.registry.threads.savePylon({ ...pylon, submitted: null });

@@ -80,6 +80,11 @@ export function workerHandback({ registry, probes, wake, log }: {
     if (probe === null) return false;
     const ask = (command: PylonCommand) => probe.command(t.pylonId, command);
     const driver = threadWorkerDriver(registry, t, worker.harness);
+    // A wake submitted before the fence may bring the session back once it takes the session's lock, as late as after
+    // the sweep, so a stop that began while one was on its way says nothing. The spawns planned while fenced relaunch
+    // nothing.
+    const submitted = registry.threads.pylon(t.pylonId)?.submitted?.job;
+    const relaunching = submitted?.kind === "spawn" && submitted.relaunch !== false;
     try {
       for (const requestId of registry.threads.sendingMessages(t.id)) await settleSending(registry, t.id, worker.session, requestId, ask);
       await ask(driver.interruptCommand(worker.session));
@@ -87,10 +92,7 @@ export function workerHandback({ registry, probes, wake, log }: {
       for (const s of running) await ask({ kind: "close-session", terminal: s.terminal, session: { harness: s.harness, harnessSessionId: s.harnessSessionId, title: s.title } });
       const env = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses)[worker.harness]?.session?.sessionEnv;
       const killed = swept(await ask({ kind: "exec", argv: ["sudo", "-n", "sh", "-c", sweep(worker.session, env === undefined ? "" : `${env}=${worker.session}`)], cwd: "/", timeoutMs: 15_000 }));
-      // A wake submitted before the fence may still bring the session back once it takes the session's lock.
-      const submitted = registry.threads.pylon(t.pylonId)?.submitted?.job;
-      const relaunching = submitted?.kind === "spawn" && submitted.relaunch !== false;
-      return running.length === 0 && killed === 0 && !relaunching;
+      return !relaunching && running.length === 0 && killed === 0;
     } catch (err) {
       log(`${t.id}: stopping its worker for a handback failed: ${(err as Error).message}`);
       return false;
