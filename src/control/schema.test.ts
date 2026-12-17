@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { arcMigrations, migrations, type Migrations } from "./schema.ts";
+import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
+import { arcMigrations, harnessSchema, migrations, type Migrations } from "./schema.ts";
 import { migrate } from "./db.ts";
 import { headHolds } from "./policy.ts";
 import { addThread, seedRegistry, testNode, testReview } from "../test-support/registry-kit.ts";
@@ -419,4 +420,8 @@ test("the previews title/description migration applies to a registry at the vers
     pylon: thread.pylonId, service: "web", httpsPort: 8443, ready: true, failed: null,
     url: "https://rj-firebat.tail.ts.net:8443/", title: null, description: null,
   });
+});
+
+test("harnessSchema is the schema version the installed pi-durable migrates the harness's storage to, so a pi-durable upgrade that migrates it says so here", () => {
+  assert.equal(harnessSchema, CURRENT_SQLITE_SCHEMA_VERSION);
 });
