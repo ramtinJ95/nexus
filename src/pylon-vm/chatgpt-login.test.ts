@@ -60,7 +60,7 @@ test("the guest sees placeholders only, and the host swaps in the token and its 
 	assert.ok(!Object.values(network.placeholders).some((value) => value.includes("acct-real-1") || value === realToken));
 	const headers = { authorization: `Bearer ${token}`, "chatgpt-account-id": account };
 
-	for (const url of ["https://chatgpt.com/backend-api/codex/responses", "https://chatgpt.com/backend-api/codex/alpha/search", "https://chatgpt.com/backend-api/codex/models?client_version=0.162.0", "https://chatgpt.com/backend-api/wham/usage"]) {
+	for (const url of ["https://chatgpt.com/backend-api/codex/responses", "https://chatgpt.com/backend-api/codex/alpha/search", "https://chatgpt.com/backend-api/codex/models?client_version=0.162.0", "https://chatgpt.com/backend-api/wham/usage", "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"]) {
 		const request = await sent(network, url, headers);
 		assert.ok(request instanceof Request, url);
 		assert.equal(request.headers.get("authorization"), `Bearer ${realToken}`);
@@ -83,6 +83,10 @@ test("the guard refuses the login on chatgpt.com outside the Codex routes, befor
 		for (const [url, headers] of [
 			["https://chatgpt.com/backend-api/me", { authorization: `Bearer ${token}` }],
 			["https://chatgpt.com/backend-api/conversation", { "chatgpt-account-id": account }],
+			// The rest of wham/ is Codex cloud's task API.
+			["https://chatgpt.com/backend-api/wham/tasks", { authorization: `Bearer ${token}` }],
+			["https://chatgpt.com/backend-api/wham/environments", { authorization: `Bearer ${token}` }],
+			["https://chatgpt.com/backend-api/wham/usage/../tasks", { authorization: `Bearer ${token}` }],
 			["https://chatgpt.com/backend-api/codex/../me", { authorization: `Bearer ${token}` }],
 			["https://chatgpt.com/backend-api/codex/%2e%2e%2fme", { authorization: `Bearer ${token}` }],
 			// Gondolin decodes a Basic credential to swap a placeholder inside it.
@@ -99,7 +103,7 @@ test("the guard refuses the login on chatgpt.com outside the Codex routes, befor
 			assert.match(body, /nexus-chatgpt-guard refused this request/);
 			assert.ok(!body.includes(token) && !body.includes("acct-real-1"));
 		}
-		assert.equal(lines.length, 8);
+		assert.equal(lines.length, 11);
 		const plain = await sent(network, "https://chatgpt.com/backend-api/me", { authorization: "Bearer guest-own" });
 		assert.ok(plain instanceof Request);
 		assert.equal(plain.headers.get("authorization"), "Bearer guest-own");

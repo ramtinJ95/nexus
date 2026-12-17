@@ -243,8 +243,8 @@ export const agyLogin = `python3 -S -c ${q(agyLoginScript)} ${q(checkoutDir)}`;
  * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
  * is quoted or commented. Codex then reads a file that changed and holds the person's own TOML, and one it refuses is
  * put back as it was. Codex takes the chatgpt
- * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
- * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ * login's placeholder as an API key and sends it to the grant's first host, api.openai.com. The host swaps it for the
+ * real token toward the grant's hosts alone, so Codex never signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
  */
 const codexLogin = String.raw`
 const fs = require("node:fs");

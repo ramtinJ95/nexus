@@ -17,8 +17,11 @@ export const chatgptAccountName = "NEXUS_CHATGPT_ACCOUNT_ID";
 export const noAccount = "nexus-chatgpt-account-unknown";
 /** Named in every refusal's body and log line, so a 403 from the guard is never mistaken for chatgpt.com's own. */
 export const guardName = "nexus-chatgpt-guard";
-/** The chatgpt.com routes the login may reach: Codex's responses, search and models, and its usage and credits. */
-const codexRoutes = /^\/backend-api\/(?:codex|wham)\/[A-Za-z0-9._/-]*$/;
+/**
+ * The chatgpt.com routes the login may reach: Codex's responses, search and models, and the three usage and credit
+ * routes the Codex packages call. The rest of wham/ is Codex cloud's task API, which the login must not reach.
+ */
+const codexRoutes = /^\/backend-api\/(?:codex\/[A-Za-z0-9._/-]*|wham\/(?:usage|rate-limit-reset-credits(?:\/consume)?))$/;
 /** 2100-01-01, in seconds, so nothing in the guest finds the placeholder expired and tries a refresh. */
 const farFuture = 4_102_444_800;
 
