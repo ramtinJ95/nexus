@@ -73,7 +73,8 @@ export interface PiSource {
   /**
    * Entries of extensions/ that pi discovers: all but dot entries and node_modules. loads: pi's auto-discovery loads
    * it, being a .ts or .js file, or a directory whose package.json `pi.extensions` names a file that exists, or one
-   * with an index.ts or index.js. inRepo: it, through any link, is in the repo, so the image build can copy it.
+   * with an index.ts or index.js. inRepo: it and all under it, through any link, is in the repo with no loop, so the
+   * image build can copy it.
    */
   extensions: readonly { name: string; path: string; loads: boolean; inRepo: boolean }[];
   /**
@@ -310,6 +311,8 @@ function npmEntry(entry: string): { name: string; version: string | null } | nul
 /**
  * The newest release of a package published at `at` or before, given each version to when it was published, or null
  * when there is none. A prerelease is no release. The same versions and date give the same answer on every rerun.
+ * It is the highest version, not npm's `latest` tag at that date, since the registry keeps no history of its tags, so
+ * a release a maintainer published under another tag, above `latest`, is the one picked.
  */
 export function versionAt(published: ReadonlyMap<string, string>, at: string): string | null {
   const parts = (version: string) => version.split(".").map(Number) as [number, number, number];
@@ -581,10 +584,18 @@ export async function readPiSource(url: string, commit: Commit, releases = npmRe
     if (head !== commit) throw new Error(`${url} at ${commit} checked out ${head}`);
     const layer = join(dir, piLayer);
     const repo = await realpath(dir);
-    /** Whether `path`, through any link, is something in the repo, as the image build's dereferencing copy needs. */
-    const inRepo = async (path: string) => {
+    /**
+     * Whether `path` and everything under it, through any link, is in the repo, as the image build's dereferencing
+     * copy needs. A link that loops back to a directory above it fails too, since that copy would never end.
+     */
+    const inRepo = async (path: string, above: readonly string[] = []): Promise<boolean> => {
       const real = await realpath(path).catch(() => null);
-      return real !== null && real.startsWith(`${repo}${sep}`);
+      if (real === null || !real.startsWith(`${repo}${sep}`) || above.includes(real)) return false;
+      if (!(await stat(real)).isDirectory()) return true;
+      for (const name of await readdir(real)) {
+        if (!(await inRepo(join(real, name), [...above, real]))) return false;
+      }
+      return true;
     };
     const settings = await readConfig(join(layer, "settings.json"), piSettingsSchema);
     const unversioned = settings.packages.flatMap((entry) => {
@@ -610,7 +621,9 @@ export async function readPiSource(url: string, commit: Commit, releases = npmRe
     const shepherdrProfiles = (await Promise.all(profileNames.map(async (name) => {
       const full = join(profilesDir, name);
       const path = `${piLayer}/shepherdr/profiles/${name}`;
-      if (!(await inRepo(full))) return [{ name, path, files: new Map<string, string>(), links: new Map<string, string>(), inRepo: false }];
+      // Only the entry itself: profileProblems judges each link under it.
+      const real = await realpath(full).catch(() => null);
+      if (real === null || !real.startsWith(`${repo}${sep}`)) return [{ name, path, files: new Map<string, string>(), links: new Map<string, string>(), inRepo: false }];
       return (await stat(full)).isDirectory() ? [{ name, path, ...(await profileTree(full)), inRepo: true }] : [];
     }))).flat();
     return {

@@ -951,6 +951,36 @@ test("a pi extension, local package or shepherdr profile that links outside the 
   assert.deepEqual(setup.pi.shepherdrProfiles, [`${profiles}/reviewer`]);
 });
 
+test("a pi extension or local package directory with a link anywhere under it that leaves the repo or loops is refused", async (t) => {
+  const host = await tempDir("agent-setup-host-", t);
+  await writeFile(join(host, "passwd"), "");
+  const repo = await dotfilesRepo(t, {
+    "settings.json": JSON.stringify({ packages: ["pkgs/leaky", "pkgs/tidy"] }),
+    "pkgs/leaky/index.ts": "",
+    "pkgs/leaky/lib/host-file": { link: join(host, "passwd") },
+    "pkgs/tidy/index.ts": "",
+    "pkgs/tidy/shared": { link: "../../extensions/one.ts" },
+    "extensions/demo/index.ts": "",
+    "extensions/demo/host-file": { link: join(host, "passwd") },
+    "extensions/dangling/index.ts": "",
+    "extensions/dangling/gone": { link: "missing" },
+    "extensions/loop/index.ts": "",
+    "extensions/loop/deeper/up": { link: ".." },
+    "extensions/one.ts": "",
+  });
+  const pi = await readPiSource(repo.url, repo.commit, registry({}));
+  const short = repo.commit.slice(0, 7);
+  assert.deepEqual(problemsOf(planLayer(pi, repo.commit)), [
+    `pi package pkgs/leaky: only npm: packages and paths relative to ~/.pi/agent that ${piLayer} holds at ${short} are captured`,
+    `pi extension dangling: ${extensions}/dangling links outside the dotfiles repo, so the image build cannot copy it`,
+    `pi extension demo: ${extensions}/demo links outside the dotfiles repo, so the image build cannot copy it`,
+    `pi extension loop: ${extensions}/loop links outside the dotfiles repo, so the image build cannot copy it`,
+  ]);
+  const { setup } = captured(planLayer(pi, repo.commit, ["pi-package:pkgs/leaky", "pi-extension:dangling", "pi-extension:demo", "pi-extension:loop"].map(parseLeaveOut)));
+  assert.deepEqual(setup.pi.packages, [{ kind: "local", path: `${piLayer}/pkgs/tidy` }]);
+  assert.deepEqual(setup.pi.extensions, [`${extensions}/one.ts`]);
+});
+
 test("a package npm's registry does not list is a problem only when it is not left out", async (t) => {
   const repo = await dotfilesRepo(t, { "settings.json": JSON.stringify({ packages: ["npm:@me/private", "npm:@me/pi-ask"] }) });
   const pi = await readPiSource(repo.url, repo.commit, registry({ "@me/pi-ask": { "0.0.16": "2026-12-01T00:00:00.000Z" } }));
