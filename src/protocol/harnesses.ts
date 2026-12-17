@@ -3,7 +3,7 @@
  * starts each from its launcher (probe/guest/launchers.ts), which holds the behaviour that cannot be data, such as a
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
-import { antigravityTokenGrant, chatgptAuthClaim as authClaim, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
+import { antigravityTokenGrant, chatgptAuthClaim as authClaim, chatgptCodexTokenGrant, chatgptTokenGrant, claudeGrants, codexLoginName, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
 import type { BuildPins } from "./images.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 import { checkoutDir, helpersDir } from "../../images/pylon/nexus-contract.ts";
@@ -132,18 +132,21 @@ export const hookSessionId = `$(if command -v jq >/dev/null 2>&1; then jq -r .se
 const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
 
 /**
- * Sets pi's `openai` and `openai-codex` entries in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT
- * sign-in whose access token is the chatgpt login's placeholder, which the host swaps for the real token toward the
- * grant's hosts only. The placeholder is a JWT whose account claim is another placeholder (src/pylon-vm/chatgpt-login.ts),
- * which `openai-codex` also records as its accountId. With no refresh token and an expiry in 2100, pi never tries a
- * refresh. A placeholder that names no account leaves `openai-codex` out and fails the step, saying so. It then trusts
- * the checkout in ~/.pi/agent/trust.json, so a pi that starts there asks nothing first.
+ * Sets pi's `openai` entry in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT sign-in whose access
+ * token is the chatgpt login's placeholder, which the host swaps for the real token toward api.openai.com only. pi's
+ * `openai-codex` provider needs the install's Codex login instead, whose placeholder is a JWT naming its account as
+ * another placeholder (src/pylon-vm/chatgpt-login.ts), which the entry also records as its accountId. A Codex
+ * placeholder that names no account means the install has no Codex login, so the step leaves `openai-codex` out,
+ * dropping an entry an earlier boot wrote but not one signed in some other way, and says how to sign it in. With no
+ * refresh token and an expiry in 2100, pi never tries a refresh. It then trusts the checkout in ~/.pi/agent/trust.json,
+ * so a pi that starts there asks nothing first.
  */
 const piChatgptLogin = [
   "import base64,json,os,sys",
   "d=os.path.join(os.environ['HOME'],'.pi','agent')",
   "f=os.path.join(d,'auth.json')",
   `a=os.environ.get(${JSON.stringify(chatgptTokenGrant.name)})`,
+  `k=os.environ.get(${JSON.stringify(chatgptCodexTokenGrant.name)})`,
   "if not a:",
   ` print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is not set, so ~/.pi/agent/auth.json is left as it is`)})`,
   " sys.exit(1)",
@@ -171,13 +174,17 @@ const piChatgptLogin = [
   `  v=json.loads(base64.urlsafe_b64decode(p+'='*(-len(p)%4)))[${JSON.stringify(authClaim)}]['chatgpt_account_id']`,
   "  return v if isinstance(v,str) and v else None",
   " except Exception: return None",
-  "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':4102444800000}",
-  "acct=account(a)",
-  "if acct: auth['openai-codex']={'type':'oauth','access':a,'refresh':'','expires':4102444800000,'accountId':acct}",
+  "never=4102444800000",
+  "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':never}",
+  "acct=account(k) if k else None",
+  "old=auth.get('openai-codex')",
+  "if acct: auth['openai-codex']={'type':'oauth','access':k,'refresh':'','expires':never,'accountId':acct}",
+  "elif isinstance(old,dict) and old.get('refresh')=='' and old.get('expires')==never: del auth['openai-codex']",
   "put(f,auth)",
   `print("pi: signed in to ChatGPT as its openai provider")`,
-  "if acct: print('pi: signed in to ChatGPT as its openai-codex provider')",
-  `else: print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is no JWT that names a ChatGPT account, so openai-codex is not signed in`)})`,
+  "if acct: print('pi: signed in to ChatGPT as its openai-codex provider, on the install\\'s Codex login')",
+  `elif not k: print(${JSON.stringify(`pi: ${chatgptCodexTokenGrant.name} is not set, as this thread started without the Codex login's grant, so openai-codex is not signed in`)})`,
+  `else: print(${JSON.stringify(`pi: openai-codex is not signed in, as the install has no Codex login. Its owner signs it in with nexus login ${codexLoginName}, which reaches this pylon at its next boot`)})`,
   `c=os.path.realpath(${JSON.stringify(checkoutDir)})`,
   "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
   ` print("pi: refusing to trust root or HOME")`,
@@ -188,7 +195,6 @@ const piChatgptLogin = [
   " trust[c]=True",
   " put(t,trust)",
   `print("pi: trusts the checkout")`,
-  "sys.exit(0 if acct else 1)",
 ].join("\n");
 
 /**
@@ -386,7 +392,7 @@ export const harnesses = {
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
-    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt", credentialFile: ".pi/agent/auth.json", loginCommand: `python3 -S -c ${q(piChatgptLogin)}` },
+    signIn: { grants: [chatgptTokenGrant, chatgptCodexTokenGrant], held: true, login: "chatgpt", credentialFile: ".pi/agent/auth.json", loginCommand: `python3 -S -c ${q(piChatgptLogin)}` },
     session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false, sessionEnv: "PI_SESSION_ID", markEnv: "PI_CODING_AGENT" },
     setup: { files: [] },
     shared: false,

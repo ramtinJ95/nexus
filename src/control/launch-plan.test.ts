@@ -34,7 +34,7 @@ import type { ImageId, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { InitialSession, Job } from "../protocol/jobs.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
 import type { BootInputs, OverlayFile } from "../protocol/spawn.ts";
-import { chatgptTokenGrant, claudeGrants, githubTokenGrant } from "../protocol/secret-grants.ts";
+import { chatgptCodexTokenGrant, chatgptTokenGrant, claudeGrants, githubTokenGrant } from "../protocol/secret-grants.ts";
 import { pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
 const snapshotFile = join(import.meta.dirname, "launch-plan.snapshot.json");
@@ -109,7 +109,7 @@ export type PlanResult =
     secondReviewer?: ReviewerLaunchDetails | { kind: "none"; rule: string; why: string } | null;
   });
 
-const fakeProbe = () => bootingProbe(node, image.id as ImageId, ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", claudeGrant.name, ungrantedSecret]);
+const fakeProbe = () => bootingProbe(node, image.id as ImageId, ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", "NEXUS_CHATGPT_CODEX_TOKEN", claudeGrant.name, ungrantedSecret]);
 
 function launched(thread: Thread, jobs: readonly Job[], commands: readonly [PylonId, PylonCommand][]): LaunchDetails {
   const spawn = jobs.find((job) => job.kind === "spawn" && job.pylonId === thread.pylonId);
@@ -399,6 +399,7 @@ if (import.meta.main) {
           { name: "STRIPE_KEY", hosts: ["api.stripe.com"] },
           { name: claudeGrant.name, hosts: [...claudeGrant.hosts] },
           { name: chatgptTokenGrant.name, hosts: [...chatgptTokenGrant.hosts] },
+          { name: chatgptCodexTokenGrant.name, hosts: [...chatgptCodexTokenGrant.hosts] },
         ], `${name}: solo + grant boot secrets`);
         assert.deepEqual(plan.boot.network.allowedHosts, [
           "api.anthropic.com", "api.openai.com", "api.stripe.com", "auth.openai.com", "chatgpt.com", "registry.npmjs.org",
@@ -408,6 +409,7 @@ if (import.meta.main) {
         assert.deepEqual(secrets, [
           { name: "STRIPE_KEY", hosts: ["api.stripe.com"] },
           { name: chatgptTokenGrant.name, hosts: [...chatgptTokenGrant.hosts] },
+          { name: chatgptCodexTokenGrant.name, hosts: [...chatgptCodexTokenGrant.hosts] },
         ], `${name}: solo without Claude grant omits CLAUDE_CODE_OAUTH_TOKEN`);
         assert.ok(!names.includes(claudeGrant.name), `${name}: ungranted Claude token must be absent`);
         assert.ok(!plan.boot.network.allowedHosts.includes("api.anthropic.com"), `${name}: ungranted Claude host must be absent`);

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { rename } from "node:fs/promises";
 import type { Person } from "../foundation/ids.ts";
 import type { GitHubDeviceFlow } from "./github-app.ts";
-import { chatgptLogins, githubLogins, type ChatgptSignInFlow } from "./login-flows.ts";
+import type { Credential } from "@earendil-works/pi-ai";
+import { chatgptLogins, codexPasted, githubLogins, piCodexSignIn, type ChatgptSignInFlow } from "./login-flows.ts";
 import { loginStore } from "./logins.ts";
 import { Refusal } from "./refusal.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -86,4 +87,50 @@ test("closing the GitHub sign-ins waits for a credential being stored, so nothin
   await closing;
   assert.deepEqual(s.changed, [alice], "the stored credential was announced before close resolved");
   assert.deepEqual(await s.polled, { status: "complete" });
+});
+
+test("the install's Codex sign-in runs pi-ai's Codex client in its browser login, takes the pasted localhost address, and stores the exchanged login", async (t) => {
+  const account = "acct-codex-1";
+  const access = [
+    Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
+    Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url"),
+    "c2ln",
+  ].join(".");
+  const fetched: { url: string; body: URLSearchParams }[] = [];
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (input, init) => {
+    fetched.push({ url: String(input), body: new URLSearchParams(String(init?.body)) });
+    return Response.json({ access_token: access, refresh_token: "codex-refresh", expires_in: 3600 });
+  };
+  const stored: Credential[] = [];
+  const changed: Person[] = [];
+  const codex = chatgptLogins({
+    login: codexPasted,
+    logins: { chatgptDevice: async () => "", signedIn: async (_, exchange) => { stored.push(await exchange()); } },
+    flow: piCodexSignIn,
+    changed: (person) => { changed.push(person); },
+  });
+  t.after(() => codex.close());
+
+  const { url } = await codex.start(alice);
+  const approve = new URL(url);
+  assert.equal(`${approve.origin}${approve.pathname}`, "https://auth.openai.com/oauth/authorize");
+  assert.equal(approve.searchParams.get("client_id"), "app_EMoamEEZ73f0CkXaXp7hrann");
+  assert.equal(approve.searchParams.get("redirect_uri"), "http://localhost:1455/auth/callback");
+  const state = approve.searchParams.get("state")!;
+
+  await assert.rejects(codex.finish(alice, `http://127.0.0.1:1455/auth/callback?code=c&state=${state}`), (err) => err instanceof Refusal && /must start with http:\/\/localhost:1455\/auth\/callback/.test(err.message));
+  await assert.rejects(codex.finish(alice, `http://localhost:1455/auth/callback?code=c&state=other`), (err) => err instanceof Refusal && /nexus login chatgpt-codex printed last/.test(err.message));
+  await codex.finish(alice, `http://localhost:1455/auth/callback?code=the-code&state=${state}`);
+
+  assert.equal(fetched.length, 1);
+  assert.equal(fetched[0]!.url, "https://auth.openai.com/oauth/token");
+  assert.equal(fetched[0]!.body.get("grant_type"), "authorization_code");
+  assert.equal(fetched[0]!.body.get("code"), "the-code");
+  assert.equal(fetched[0]!.body.get("redirect_uri"), "http://localhost:1455/auth/callback");
+  assert.equal(stored.length, 1);
+  assert.deepEqual({ ...stored[0]!, expires: 0 }, { type: "oauth", access, refresh: "codex-refresh", expires: 0, accountId: account });
+  assert.deepEqual(changed, [alice]);
+  await assert.rejects(codex.finish(alice, `http://localhost:1455/auth/callback?code=again&state=${state}`), (err) => err instanceof Refusal && /no Codex sign-in pending.*nexus login chatgpt-codex/.test(err.message));
 });

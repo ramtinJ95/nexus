@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agyLogin, defaultWorkerHarness, harnesses, harnessIds, harnessLogins, skillFolders, takesOf, workerHarness } from "./harnesses.ts";
-import { chatgptTokenGrant, claudeGrants, ownerGrants, signInFlows, tokenChecks } from "./secret-grants.ts";
+import { chatgptCodexTokenGrant, chatgptTokenGrant, claudeGrants, ownerGrants, signInFlows, tokenChecks } from "./secret-grants.ts";
 import { loginNames, personLoginKinds, tokenKinds } from "../util/logins.ts";
 
 test("each built-in harness launches with these flags, reports activity this way, and signs in with these grants", () => {
@@ -43,7 +43,7 @@ test("each built-in harness launches with these flags, reports activity this way
     {
       label: "pi", activity: "herdr",
       takes: { resume: true, prompt: false, model: false },
-      signIn: { grants: [chatgptTokenGrant], held: true }, shared: false,
+      signIn: { grants: [chatgptTokenGrant, chatgptCodexTokenGrant], held: true }, shared: false,
       session: {
         command: "pi", flags: [],
         sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false,
@@ -104,7 +104,7 @@ test("harnesses declare per-harness skill folders, login commands, and credentia
 test("sign-in taxonomy derives PersonLoginKind, TokenKind, SignInFlow, HarnessLogin, ownerGrants and tokenChecks consistently", () => {
   assert.deepEqual(personLoginKinds, ["claude", "github", "chatgpt"]);
   assert.deepEqual(tokenKinds, ["claude", "github"]);
-  assert.deepEqual(signInFlows, ["claude", "chatgpt", "antigravity"]);
+  assert.deepEqual(signInFlows, ["claude", "chatgpt", "chatgpt-codex", "antigravity"]);
   assert.deepEqual(harnessLogins, ["claude", "chatgpt"]);
   assert.deepEqual(Object.keys(ownerGrants), personLoginKinds);
   assert.deepEqual(Object.keys(loginNames), personLoginKinds);

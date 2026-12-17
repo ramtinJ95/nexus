@@ -2,6 +2,10 @@
 
 What each version of the API contract and the Mac `nexus` CLI changed, newest first. The top entry is the version in [`src/version.ts`](../src/version.ts), which `nexus --version` prints and the control plane reports. The CLI refuses a control plane older than `minControlVersion` in [`src/cli/config.ts`](../src/cli/config.ts), except in the commands [Version skew](cli.md#version-skew) names, so an entry says what an older control plane does only while that floor is below it, and raising the floor deletes those notes. [`src/docs.test.ts`](../src/docs.test.ts) checks both.
 
+## 0.109.0
+
+Adds `nexus login chatgpt-codex`, a one-person install's Codex login, for pylons' pi `openai-codex` provider and the Codex tools: `POST /v1/logins/chatgpt-codex/sign-in` answers `ChatgptSignIn`, and `PUT /v1/logins/chatgpt-codex/sign-in` with `{"url": string}`, the `http://localhost:1455/auth/callback` address the browser lands on, answers `Logins`. On a one-person install `GET /v1/logins` lists `chatgpt-codex` in `set`, and `DELETE /v1/logins/chatgpt-codex` signs it out. A shared install answers 409 to all three, and an older control plane 404 to the sign-in routes.
+
 ## 0.108.0
 
 Adds optional `harness` to `WorkerConversation` (`GET /v1/threads/<thread>/conversation`) and `QueuedThread` (`GET /v1/queued`, `GET /v1/queued/<thread>`, and queued replies from `POST /v1/threads`), filled by the control plane (`null` on a Nexus agent queued thread). `nexus conversation` now names the worker from `WorkerConversation.harness` without making a second `GET /v1/threads/<thread>` request, and `nexus show` on a queued thread prints the worker's harness from `QueuedThread.harness`. A control plane older than 0.108.0 omits `harness`, and the CLI treats its absence on a worker as Claude Code.

@@ -1,5 +1,5 @@
 import {
-  antigravityRedirect, chatgptRedirect, isPersonLoginKind, personLoginKinds, loginNames, loginRoutes, tokenKinds,
+  antigravityRedirect, chatgptRedirect, codexRedirect, isPersonLoginKind, personLoginKinds, loginNames, loginRoutes, tokenKinds,
   type GithubSignIn, type GithubSignInPoll, type Logins, type TokenKind,
 } from "../../contract/logins.ts";
 import { loginTable, type LoginEntryId } from "../../util/logins.ts";
@@ -25,7 +25,7 @@ async function loginOf(api: Api, arg: string): Promise<string> {
   throw new UsageError(`no login ${arg}: the logins are ${Object.keys(set).join(", ")}`);
 }
 /** What a login holds: a kind's token, or a harness's key. */
-const heldBy = (login: string) => isPersonLoginKind(login) ? `${loginNames[login]} token` : `${login} key`;
+const heldBy = (login: string) => isPersonLoginKind(login) ? `${loginNames[login]} token` : Object.hasOwn(loginTable, login) ? `${loginTable[login as LoginEntryId].label} login` : `${login} key`;
 
 const stateOf = (l: Logins, kind: string) => {
   const broken = l.broken[kind];
@@ -76,6 +76,16 @@ const providers: Readonly<Record<LoginEntryId, ProviderSpec>> = {
     finish: async (api, url) => {
       const logins = await request(api, loginRoutes.finishChatgpt, { body: { url } });
       return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
+    },
+  },
+  "chatgpt-codex": {
+    kind: "browser-paste",
+    start: (api) => request(api, loginRoutes.startCodex, {}),
+    prompt: (url, endsAt) => `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${codexRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`,
+    missing: (endsAt) => `nexus login chatgpt-codex read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt-codex starts it again`,
+    finish: async (api, url) => {
+      const logins = await request(api, loginRoutes.finishCodex, { body: { url } });
+      return { json: logins, text: `Signed in to ChatGPT for Codex. pi's openai-codex provider and the Codex tools in pylons run on this login from their next boot, and the control plane keeps it fresh.\n${loginsText(logins)}` };
     },
   },
   antigravity: {
@@ -154,6 +164,8 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
       "    on an install with a GitHub App, sign in via browser device flow instead of piping a token",
       "  nexus login chatgpt",
       "    sign in to ChatGPT for your Codex sessions: approve the URL it prints in a browser, then paste the address the browser lands on",
+      "  nexus login chatgpt-codex",
+      "    on a one-person install, sign the install in to ChatGPT through Codex's client, for pi's openai-codex provider and the Codex tools in pylons: approve the URL it prints, then paste the address the browser lands on",
       "  nexus login antigravity",
       "    on a one-person install, sign the install in to Google for Antigravity: open the link it prints, sign in, then paste the code the page shows",
       "  nexus login HARNESS < KEY",
@@ -168,7 +180,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     },
   },
   logout: {
-    help: [`  nexus logout ${personLoginKinds.join("|")}|HARNESS`, "    remove your own token of that kind, or your key for that harness"],
+    help: [`  nexus logout ${personLoginKinds.join("|")}|chatgpt-codex|HARNESS`, "    remove your own token of that kind, the install's Codex login, or your key for that harness"],
     args: [1, 1],
     async run(api, [arg]) {
       const kind = await loginOf(api, arg!);
@@ -177,7 +189,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     },
   },
   logins: {
-    help: ["  nexus logins", "    which of your own tokens and keys the control plane holds, never their values"],
+    help: ["  nexus logins", "    which of your own tokens and keys the control plane holds, and on a one-person install whether its Codex login is signed in, never their values"],
     args: [0, 0],
     async run(api) {
       const logins = await request(api, loginRoutes.list, {});
