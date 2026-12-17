@@ -15,6 +15,7 @@ import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, restore
 import { backedUpAt, backupEveryMs, readBackupStatus } from "./backup-status.ts";
 import { parseConfig } from "./config.ts";
 import { openRegistry } from "./registry.ts";
+import { harnessSchema } from "./schema.ts";
 
 test("the timer backs up every 6 hours, the period the doctor's backup check and the kept count read, and a run keeps a week of backups", async () => {
   const timer = await readFile(resolve(import.meta.dirname, "../../deploy/nexus-backup.timer"), "utf8");
@@ -593,7 +594,7 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   // A later pi-durable's migration, as a failed deploy leaves it, with part of it still in the WAL.
   const live = new DatabaseSync(m.paths.storage);
   live.exec("PRAGMA wal_autocheckpoint = 0");
-  live.exec("UPDATE durable_schema SET version = 3");
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
   const stale = await readFile(`${m.paths.storage}-wal`);
   live.close();
   await writeFile(`${m.paths.storage}-wal`, stale);
@@ -609,7 +610,7 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   assert.equal(saved.mode, 0o640);
   const left = await readdir(join(m.dir, "var-lib-nexus-control"));
   assert.deepEqual(left.filter((f) => /^harness\.sqlite-|\.restore-/.test(f)), [], "no stale WAL, shm or staged file");
-  assert.equal(durableVersion(m.paths.storage), 2);
+  assert.equal(durableVersion(m.paths.storage), harnessSchema);
   assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"later","credentials":{}}\n', "another file of the backup stays as it is");
   const registry = openRegistry(m.paths.db);
   assert.ok(registry.projects.project("after" as ProjectId), "the registry keeps what was recorded after the backup");
@@ -622,7 +623,7 @@ test("a restore of one file refuses while the control plane runs, a backup that 
   const dir = await m.run(m.day(1));
   await m.stop();
   const live = new DatabaseSync(m.paths.storage);
-  live.exec("UPDATE durable_schema SET version = 3");
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
   live.close();
   const name = nameOf(m.day(1));
   const restoring = (file: string, unitState: (unit: string) => Promise<string> = stopped) => restoreFile({ root: m.root, name, file, unitState });
@@ -632,7 +633,7 @@ test("a restore of one file refuses while the control plane runs, a backup that 
   await assert.rejects(restoring("people/alice.json"), /in people, which goes back only whole/);
   await writeFile(join(dir, "harness.sqlite"), "torn\n");
   await assert.rejects(restoring("harness.sqlite"), /does not verify/);
-  assert.equal(durableVersion(m.paths.storage), 3, "nothing was restored");
+  assert.equal(durableVersion(m.paths.storage), harnessSchema + 1, "nothing was restored");
   assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".restore-")), []);
 });
 
@@ -644,9 +645,9 @@ test("a restore of one file that cannot give it its recorded owner leaves the li
   await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   await m.stop();
   const live = new DatabaseSync(m.paths.storage);
-  live.exec("UPDATE durable_schema SET version = 3");
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
   live.close();
   await assert.rejects(restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), /EPERM/);
-  assert.equal(durableVersion(m.paths.storage), 3);
+  assert.equal(durableVersion(m.paths.storage), harnessSchema + 1);
   assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".restore-")), []);
 });
