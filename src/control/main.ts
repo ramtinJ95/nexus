@@ -156,7 +156,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       login: codexPasted,
       logins: { chatgptDevice: async () => "", signedIn: (_, exchange) => codex!.store(exchange) },
       flow: codexSignIn ?? piCodexSignIn,
-      changed: () => void codexHandoff.poll(),
+      changed: () => void codexHandoff.changed(),
     })),
   };
   const antigravity = policy.personScopedLogins || config.antigravityClientFile === undefined ? undefined

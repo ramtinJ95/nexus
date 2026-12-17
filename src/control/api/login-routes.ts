@@ -104,7 +104,11 @@ export function loginRoutes(
     return Object.fromEntries([...keys].map(([harness, grant]) => [harness, secrets.some((secret) => isKey(secret, grant))]));
   };
   const codexSet = async () => codex === undefined ? {} : { [codexLoginName]: await codex.login.signedIn() };
-  const loginsOf = async (person: Person) => ({ person, set: { ...await store.kinds(person), ...await keysSet(person), ...await codexSet() }, broken: await store.broken(person) });
+  const codexBroken = () => {
+    const broken = codex?.login.broken();
+    return broken === undefined ? {} : { [codexLoginName]: broken };
+  };
+  const loginsOf = async (person: Person) => ({ person, set: { ...await store.kinds(person), ...await keysSet(person), ...await codexSet() }, broken: { ...await store.broken(person), ...codexBroken() } });
   const view = async (person: Person) => ok(await loginsOf(person));
 
   return [

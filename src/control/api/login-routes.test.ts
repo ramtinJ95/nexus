@@ -495,9 +495,11 @@ test("on a solo install the Antigravity routes start a sign-in, pass the pasted 
 
 test("on a solo install the Codex routes sign the install in from a person's laptop, list it among the logins, and sign it out", async (t) => {
   let held: Credential | undefined;
+  let brokenNow: { at: string; why: string } | undefined;
   const codexLogin: CodexLogin = {
     token: async () => held?.type === "oauth" ? held.access : codexSignedOut,
     signedIn: async () => held !== undefined,
+    broken: () => brokenNow,
     store: async (exchange) => { held = await exchange(); },
     remove: async () => { held = undefined; },
   };
@@ -522,6 +524,8 @@ test("on a solo install the Codex routes sign the install in from a person's lap
   assert.equal((removed.body as { set: Record<string, boolean> }).set["chatgpt-codex"], false);
   assert.equal(await codexLogin.token(), codexSignedOut);
   assert.equal(changed.length, 2, "a sign-out hands the probes the stand-in at once");
+  brokenNow = { at: "2026-12-17T23:00:00.000Z", why: "its token expired and OpenAI answered its refresh with 400" };
+  assert.deepEqual(((await s.call("GET", "/v1/logins")).body as { broken: unknown }).broken, { "chatgpt-codex": brokenNow }, "a login whose refresh failed says so");
 });
 
 test("a shared install refuses the Codex routes, as pi is off there, and lists no Codex login", async (t) => {

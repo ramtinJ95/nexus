@@ -663,7 +663,7 @@ Sign the install in to Codex from your laptop, without root and with the control
 nexus login chatgpt-codex
 ```
 
-It prints a URL to approve. The browser then lands on `http://localhost:1455/auth/callback?...`, which fails to load, so paste that whole address into the prompt. `nexus logins` shows `chatgpt-codex` as set or not set, and `nexus logout chatgpt-codex` removes it. Only a one-person install has this login, as pi is off on a shared one.
+It prints a URL to approve. The browser then lands on `http://localhost:1455/auth/callback?...`, which fails to load, so paste that whole address into the prompt. `nexus logins` shows `chatgpt-codex` as set or not set, and `nexus logout chatgpt-codex` removes it. If the login's token expires and its refresh fails, the control plane hands pylons the signed-out stand-in, so they still start, logs it once, and `nexus logins` says it is broken until `nexus login chatgpt-codex` signs it in again. Only a one-person install has this login, as pi is off on a shared one.
 
 For each project whose pylons should have them, allow the login. `--login` replaces the list, so name every login the project keeps:
 

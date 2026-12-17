@@ -18,6 +18,7 @@ import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-code
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { writeAtomic } from "../../foundation/atomic-write.ts";
 import { codexSignedOut } from "../../protocol/secret-grants.ts";
+import type { BrokenLogin } from "../../contract/logins.ts";
 import { keyedSerialQueue, serialQueue } from "../../util/single-flight.ts";
 
 const fileSchema = z.strictObject({
@@ -104,36 +105,68 @@ export async function chatgptToken(models: Models, credentials: HarnessCredentia
 /** pi-ai's provider of the install's Codex login, whose token chatgpt.com's Codex routes take and api.openai.com's do not. */
 export const codexProvider = "openai-codex";
 
-/**
- * The access token of the install's Codex login, which every probe is handed for pylons' pi `openai-codex` provider and
- * Codex tools, or `codexSignedOut` while it has none, so a pylon that needs it still starts and says it is signed out.
- * It is refreshed with ten minutes left, as the ChatGPT login's is.
- */
-export async function codexToken(models: Models, credentials: HarnessCredentials): Promise<string> {
-  if ((await credentials.store.read(codexProvider))?.type !== "oauth") return codexSignedOut;
-  const auth = (await models.getAuth(codexProvider, { minOAuthValidityMs: 10 * 60_000 }))?.auth.apiKey;
-  if (auth === undefined) throw new Error("the Codex login gave no access token");
-  return auth;
-}
-
 /** The install's Codex login on a one-person install, which the control plane holds beside its ChatGPT login. */
 export interface CodexLogin {
-  /** What every probe is handed under the Codex login's grant: its access token, or `codexSignedOut`. */
+  /**
+   * What every probe is handed under the Codex login's grant, so a pylon that needs it always starts: the access token,
+   * refreshed with ten minutes left as the ChatGPT login's is, or `codexSignedOut` with no login or one whose token
+   * expired without a refresh. A refresh that fails while the token still holds hands the token and tries again.
+   */
   token(): Promise<string>;
   signedIn(): Promise<boolean>;
+  /** Why a stored login no longer reaches pylons, and since when, until a refresh or a sign-in succeeds. */
+  broken(): BrokenLogin | undefined;
   /** Stores the credential a sign-in's exchange gives, in place of any before it. The exchange runs in the provider's turn, so a logout during it lands after it. */
   store(exchange: () => Promise<Credential>): Promise<void>;
   remove(): Promise<void>;
 }
 
-export function codexLogin(models: Models, credentials: HarnessCredentials): CodexLogin {
+/** What failed in a refresh, in words that never quote OpenAI's answer, which pi-ai's message holds. */
+const refreshFault = (err: unknown) => {
+  const status = /\((\d{3})\)/.exec((err as Error).message)?.[1];
+  return status === undefined ? "its refresh failed" : `OpenAI answered its refresh with ${status}`;
+};
+
+export function codexLogin(models: Models, credentials: HarnessCredentials, log: (line: string) => void = console.error, now: () => number = Date.now): CodexLogin {
+  let broken: BrokenLogin | undefined;
   return {
-    token: () => codexToken(models, credentials),
+    async token() {
+      const stored = await credentials.store.read(codexProvider);
+      if (stored?.type !== "oauth") {
+        broken = undefined;
+        return codexSignedOut;
+      }
+      try {
+        const access = (await models.getAuth(codexProvider, { minOAuthValidityMs: 10 * 60_000 }))?.auth.apiKey;
+        if (access === undefined) throw new Error("the Codex login gave no access token");
+        broken = undefined;
+        return access;
+      } catch (err) {
+        // Read again in the provider's turn, after any sign-in or logout that queued behind the refresh: a modify that
+        // changes nothing answers the credential as it then is.
+        const current = await credentials.store.modify(codexProvider, async () => undefined);
+        if (current?.type !== "oauth") {
+          broken = undefined;
+          return codexSignedOut;
+        }
+        if (current.expires > now()) return current.access;
+        if (broken === undefined) {
+          broken = { at: new Date(now()).toISOString(), why: `its token expired and ${refreshFault(err)}` };
+          log(`the install's Codex login is broken: ${broken.why}. Pylons get ${codexSignedOut} until nexus login chatgpt-codex signs it in again`);
+        }
+        return codexSignedOut;
+      }
+    },
     signedIn: async () => (await credentials.store.read(codexProvider))?.type === "oauth",
+    broken: () => broken,
     store: async (exchange) => {
       await credentials.store.modify(codexProvider, () => exchange());
+      broken = undefined;
     },
-    remove: () => credentials.store.delete(codexProvider),
+    async remove() {
+      await credentials.store.delete(codexProvider);
+      broken = undefined;
+    },
   };
 }
 

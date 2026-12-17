@@ -148,6 +148,7 @@ test("nexus login chatgpt-codex signs the install in through the pasted address,
   const login: CodexLogin = {
     token: async () => held?.type === "oauth" ? held.access : codexSignedOut,
     signedIn: async () => held !== undefined,
+    broken: () => undefined,
     store: async (exchange) => { held = await exchange(); },
     remove: async () => { held = undefined; },
   };

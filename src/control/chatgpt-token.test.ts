@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tokenHandoff } from "./chatgpt-token.ts";
-import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
+import { chatgptCodexTokenGrant, chatgptTokenGrant } from "../protocol/secret-grants.ts";
 import type { NodeName } from "../foundation/ids.ts";
 
 const token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJoYXJuZXNzIn0.c2ln";
@@ -160,4 +160,29 @@ test("a poll while one more poll is due resolves only after that one", async () 
   await joined;
   assert.equal(reads.count, 2);
   assert.deepEqual(p.put, [["rj-firebat", "NEXUS_CHATGPT_TOKEN", token], ["rj-firebat", "NEXUS_CHATGPT_TOKEN", token]]);
+});
+
+test("a login change during a poll runs one more after it, so the probes end with what the login is now", async () => {
+  let value = "token-before";
+  const reading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  const put: string[] = [];
+  const handoff = tokenHandoff({
+    grant: chatgptCodexTokenGrant,
+    probes: () => [{ node: "n1" as NodeName, putSecret: async (_name, v) => { put.push(v); } }],
+    token: async () => {
+      const read = value;
+      if (reads++ === 0) { reading.resolve(); await release.promise; }
+      return read;
+    },
+    log: () => {},
+  });
+  const first = handoff.poll();
+  await reading.promise;
+  value = "stand-in-after-logout";
+  const after = handoff.changed();
+  release.resolve();
+  await Promise.all([first, after]);
+  assert.deepEqual(put, ["token-before", "stand-in-after-logout"]);
 });
