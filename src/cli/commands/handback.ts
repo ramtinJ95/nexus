@@ -68,6 +68,27 @@ function fence(api: Api, io: Io, thread: string): Promise<HandbackFence> {
 
 const short = (commit: string) => commit.slice(0, 12);
 
+/**
+ * Deletes the `landing` ref of an archived thread, which a run that died after the end left, once its folder holds what
+ * it landed. A thread archived by hand while a landing was unfinished, or a folder changed since, is refused instead,
+ * as the ref is what says where the landing stopped.
+ */
+async function finishedLanding(top: string, thread: string): Promise<void> {
+  const begun = await landingOf(top, thread);
+  if (begun === null) return;
+  const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
+  try {
+    // A folder that is gone or cannot be measured is one the landing is not known to have finished in.
+    const state = await occupied(begun.dir) ? await stateOf(begun.dir, scratch).catch(() => null) : null;
+    if (state === null || !sameState(state, begun.git) || await gitOr(begun.dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) !== begun.branch) {
+      throw new UsageError(`thread ${thread} is archived, and the handback that began landing it in ${begun.dir} did not finish there, or ${begun.dir} has changed since. Look it over: \`nexus unarchive ${thread}\` then nexus handback finishes the landing, or \`git update-ref -d ${refsOf(thread).landing}\` keeps ${begun.dir} as it is`);
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  await git(top, ["update-ref", "-d", refsOf(thread).landing]);
+}
+
 export const handbackCommands: Readonly<Record<string, Command>> = {
   handback: {
     help: [
@@ -115,8 +136,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       if (t.status === "deleted") throw new UsageError(`thread ${thread} is deleted, and its pylon's disk with it, so it has no work to hand back`);
       if (t.status === "archived") {
         if (fetched === null) throw new UsageError(`thread ${thread} is archived, and its work was not handed back here. \`nexus unarchive ${thread}\` brings it back, and then nexus handback can`);
-        // The thread is archived only once its work landed, so a landing ref left is one a run that died left after the end.
-        await git(top, ["update-ref", "-d", refsOf(thread).landing]);
+        await finishedLanding(top, thread);
         return { json: { thread, landed: "before", head: fetched.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(fetched.head)}, so nothing was done.` };
       }
       const worker = shown.worker;
@@ -161,7 +181,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
               throw new UsageError(`a handback of ${thread} began landing another state of the thread in ${dir}, and the thread has changed since, as after its fence was lifted. ${dir} holds part of that landing: look it over, then delete ${refsOf(thread).landing} with git update-ref -d, and run nexus handback again`);
             }
             branch = begun.branch;
-            await land(top, thread, snap, begun, true, scratch);
+            await land(top, thread, begun, true, scratch);
           } else {
             branch = branchGiven ?? snap.branch;
             // Measured again, as the person may have changed the folder while the work moved.
@@ -169,7 +189,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
             else {
               if (fresh && await occupied(dir)) throw new UsageError(`${dir} was empty when the handback began, and something was put in it while the work moved. Name a new folder`);
-              await land(top, thread, snap, { dir, branch, git: snap.git, untracked: fresh ? [] : await untrackedIn(dir), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+              await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? [] : await untrackedIn(dir), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
             }
           }
         } catch (err) {

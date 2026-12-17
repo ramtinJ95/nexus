@@ -5,7 +5,7 @@
  * does only what is left, so a run after one that died converges.
  */
 import { execFile } from "node:child_process";
-import { readdir, realpath, writeFile } from "node:fs/promises";
+import { readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
@@ -207,19 +207,22 @@ export async function untrackedIn(dir: string): Promise<string[]> {
 }
 
 /**
- * The files of `trees` and the folders around them, which a landing writes and makes, and how to compare a path to
- * them: in lower case in a checkout whose git ignores case, as one on macOS does, since its disk does.
+ * The files of `trees` with the objects they hold there, the folders around them, which a landing writes and makes,
+ * and how to compare a path to them: in lower case in a checkout whose git ignores case, as one on macOS does, since
+ * its disk does.
  */
 async function writtenBy(top: string, trees: readonly string[]) {
   const folded = await gitOr(top, ["config", "--bool", "core.ignorecase"], "false") === "true";
   const key = (path: string) => folded ? path.toLowerCase() : path;
-  const files = new Set<string>();
+  const files = new Map<string, Set<string>>();
   const made = new Set<string>();
   for (const tree of trees) {
-    for (const path of (await run("git", ["ls-tree", "-r", "-z", "--name-only", tree], { cwd: top, maxBuffer: 256 << 20 })).stdout.split("\0")) {
-      if (path === "") continue;
-      const parts = key(path).split("/");
-      files.add(parts.join("/"));
+    for (const entry of (await run("git", ["ls-tree", "-r", "-z", tree], { cwd: top, maxBuffer: 256 << 20 })).stdout.split("\0")) {
+      if (entry === "") continue;
+      const tab = entry.indexOf("\t");
+      const parts = key(entry.slice(tab + 1)).split("/");
+      const whole = parts.join("/");
+      files.set(whole, (files.get(whole) ?? new Set()).add(entry.slice(0, tab).split(" ")[2]!));
       for (let i = 1; i < parts.length; i++) made.add(parts.slice(0, i).join("/"));
     }
   }
@@ -246,21 +249,40 @@ async function refuseIgnored(top: string, dir: string, ignored: readonly string[
   throw new UsageError(`the thread's work writes ${one ? "a path" : `${taken.length} paths`} that ${dir} ignores and has, and landing would overwrite or delete ${one ? "it" : "them"}: ${listed(taken)}. Move ${one ? "it" : "them"} aside, or give --worktree DIR to land in a new worktree`);
 }
 
+/** The objects `paths` in `dir` hold, as git would store them, by path. */
+async function objectsIn(dir: string, paths: readonly string[], scratch: string): Promise<Map<string, string>> {
+  const objects = new Map<string, string>();
+  if (paths.length === 0) return objects;
+  const index = join(scratch, "appeared.index");
+  await rm(index, { force: true });
+  const env = { ...process.env, GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: "1" };
+  await run("git", ["add", "--force", "--", ...paths], { cwd: dir, env, maxBuffer: 64 << 20 });
+  for (const entry of (await run("git", ["ls-files", "-s", "-z"], { cwd: dir, env, maxBuffer: 64 << 20 })).stdout.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab > 0) objects.set(entry.slice(tab + 1), entry.slice(0, tab).split(" ")[1]!);
+  }
+  return objects;
+}
+
 /**
- * Refuses to finish a landing over untracked files that appeared in its folder since it began, as after a crash and a
- * cancel, which its clean would delete: any not in `trees`, not untracked when it began, and not under a path it kept.
+ * Refuses to finish a landing over files that appeared in its folder since it began, as after a crash and a cancel,
+ * which its tree moves and its clean would overwrite or delete: any file not tracked there, ignored or not, that was
+ * not untracked when it began, is not under a path it ignored then, and does not hold what `trees` put at its path.
  */
-async function refuseAppeared(top: string, landing: Landing, trees: readonly string[]): Promise<void> {
+async function refuseAppeared(top: string, landing: Landing, trees: readonly string[], scratch: string): Promise<void> {
   const { key, files } = await writtenBy(top, trees);
   const known = new Set(landing.untracked.map(key));
   const kept = landing.ignored.map((entry) => key(entry.replace(/\/$/, "")));
-  const appeared = (await untrackedIn(landing.dir)).filter((path) => {
+  const ignoredNow = (await run("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: landing.dir, maxBuffer: 256 << 20 })).stdout.split("\0");
+  const unknown = [...await untrackedIn(landing.dir), ...ignoredNow].filter((path) => {
     const at = key(path);
-    return !files.has(at) && !known.has(at) && !kept.some((entry) => at === entry || at.startsWith(`${entry}/`));
+    return path !== "" && !known.has(at) && !kept.some((entry) => at === entry || at.startsWith(`${entry}/`));
   });
+  const objects = await objectsIn(landing.dir, unknown.filter((path) => files.has(key(path))), scratch);
+  const appeared = unknown.filter((path) => !files.get(key(path))?.has(objects.get(path) ?? ""));
   if (appeared.length === 0) return;
   const one = appeared.length === 1;
-  throw new UsageError(`${one ? "a file" : `${appeared.length} files`} appeared in ${landing.dir} since a handback began landing there, and finishing it would delete ${one ? "it" : "them"}: ${listed(appeared)}. Move ${one ? "it" : "them"} aside, then run nexus handback again`);
+  throw new UsageError(`${one ? "a file" : `${appeared.length} files`} appeared in ${landing.dir} since a handback began landing there, and finishing it would overwrite or delete ${one ? "it" : "them"}: ${listed(appeared)}. Move ${one ? "it" : "them"} aside, then run nexus handback again`);
 }
 
 /** An ignored path as a pattern of `git clean -e` that names it alone, anchored at the top. */
@@ -302,9 +324,9 @@ export async function landingOf(top: string, thread: string): Promise<Landing | 
  * appeared that the clean would delete: the branch is left where it is if it is checked out at the commit, and the two
  * tree moves, which converge from any point, run again. `scratch` is a folder of the caller's.
  */
-export async function land(top: string, thread: string, snap: HandbackSnapshot, landing: Landing, resumed: boolean, scratch: string): Promise<void> {
+export async function land(top: string, thread: string, landing: Landing, resumed: boolean, scratch: string): Promise<void> {
   const { dir, branch, ignored } = landing;
-  const { head, index, worktree } = snap.git;
+  const { head, index, worktree } = landing.git;
   if (!resumed) {
     await refuseBranch(top, dir, branch, head);
     await refuseIgnored(top, dir, ignored, [head, worktree]);
@@ -316,7 +338,7 @@ export async function land(top: string, thread: string, snap: HandbackSnapshot, 
   // git in a folder that is not a checkout's top works on the checkout around it, which is not the one to land in.
   const found = await gitOr(dir, ["rev-parse", "--show-toplevel"], null);
   if (found === null || await realpath(found) !== dir) throw new CliError("failed", `${dir} is not the top of a worktree of this repository, so the handback cannot land there. Remove it, then run nexus handback again`);
-  if (resumed) await refuseAppeared(top, landing, [head, worktree]);
+  if (resumed) await refuseAppeared(top, landing, [head, worktree], scratch);
   const at = await gitOr(dir, ["symbolic-ref", "--quiet", "HEAD"], null) === `refs/heads/${branch}` && await git(dir, ["rev-parse", "HEAD"]) === head;
   if (!at) {
     await refuseBranch(top, dir, branch, head);
