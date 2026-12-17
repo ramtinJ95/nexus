@@ -141,7 +141,8 @@ test("the sweep a begin runs kills each process that runs the session or carries
     return { kind: "exec", exitCode: 0, output: stdout, truncated: false };
   });
   const background = (args: string[], value: string) => {
-    const child = spawn("sh", ["-c", "sleep 300", ...args], { detached: true, stdio: "ignore", env: { ...process.env, CLAUDE_CODE_SESSION_ID: value } });
+    // node keeps every argument on its command line, where a shell's `-c` may exec its last command and drop them.
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300_000)", ...args], { detached: true, stdio: "ignore", env: { ...process.env, CLAUDE_CODE_SESSION_ID: value } });
     child.unref();
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
     return child;
