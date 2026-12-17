@@ -71,25 +71,55 @@ export function planDeploy(input: DeployInput): DeployStep {
 /**
  * How many migrations of each of schema.ts's lists a registry applied or a release's code applies: the main list's,
  * which a registry counts in user_version, and the multiplayer arc's, which it counts in arc_schema. A registry without
- * arc_schema, and a release from before the arc's list, count none of the arc's.
+ * arc_schema, and a release from before the arc's list, count none of the arc's. `harness` is the harness storage's
+ * pi-durable schema version, which harness.sqlite keeps in durable_schema and a release states as schema.ts's
+ * harnessSchema.
  */
-export interface SchemaCounts { main: number; arc: number }
+export interface SchemaCounts { main: number; arc: number; harness: number }
 
-/** The registry's counts and a release's. Either is null before the control plane has made a registry, or for a release from before src/control/schema.ts. */
+/**
+ * The stored data's counts, the registry's with harness.sqlite's, and a release's. Either is null before the control
+ * plane has made a registry, or for a release from before src/control/schema.ts.
+ */
 export interface SchemaVersions { registry: SchemaCounts | null; release: SchemaCounts | null }
 
 /**
- * What a release's control plane does to the registry as db.ts opens it: migrates one behind it in either list, refuses
- * one ahead in either. A release from before schema.ts kept the same refusal in registry.ts, so one whose count is
- * unknown counts as refusing.
+ * Which stored data a release's control plane refuses as it opens it, as db.ts does a registry ahead of it in either
+ * list and pi-durable a harness.sqlite ahead of it. A release from before schema.ts kept the registry's refusal in
+ * registry.ts, so one whose count is unknown refuses the registry.
  */
-export function schemaStep({ registry, release }: SchemaVersions): "starts" | "migrates" | "refuses" {
-  if (registry === null) return "starts";
-  if (release === null || registry.main > release.main || registry.arc > release.arc) return "refuses";
-  return registry.main < release.main || registry.arc < release.arc ? "migrates" : "starts";
+export function refused({ registry, release }: SchemaVersions): { registry: boolean; harness: boolean } {
+  if (registry === null) return { registry: false, harness: false };
+  if (release === null) return { registry: true, harness: false };
+  return { registry: registry.main > release.main || registry.arc > release.arc, harness: registry.harness > release.harness };
 }
 
-/** The registry's version as a refusal names it, the arc's only once it applied one, so an install without them reads as before. */
-export const registryVersion = ({ main, arc }: SchemaCounts) => arc === 0 ? `schema version ${main}` : `schema version ${main} and arc schema version ${arc}`;
-/** The migrations a release applies, as a refusal names them. */
-export const releaseMigrations = ({ main, arc }: SchemaCounts) => arc === 0 ? `${main} registry migrations` : `${main} registry migrations and ${arc} of the arc's`;
+/** What a release's control plane does to the stored data as it opens it: refuses it, migrates what is behind its code, or starts. */
+export function schemaStep(versions: SchemaVersions): "starts" | "migrates" | "refuses" {
+  const { registry, release } = versions;
+  const ahead = refused(versions);
+  if (ahead.registry || ahead.harness) return "refuses";
+  if (registry === null || release === null) return "starts";
+  return registry.main < release.main || registry.arc < release.arc || registry.harness < release.harness ? "migrates" : "starts";
+}
+
+/**
+ * The stored versions a refusal names: the registry's, its arc's only once it applied one, and harness.sqlite's when
+ * that refuses too. A refusal of the registry alone reads as it did before harness.sqlite was counted.
+ */
+export function storedVersion(versions: SchemaVersions): string {
+  const { main, arc, harness } = versions.registry!;
+  const registry = arc === 0 ? `the registry is at schema version ${main}` : `the registry is at schema version ${main} and arc schema version ${arc}`;
+  const ahead = refused(versions);
+  if (!ahead.harness) return registry;
+  return ahead.registry ? `${registry}, and harness.sqlite at schema version ${harness}` : `harness.sqlite is at schema version ${harness}`;
+}
+
+/** The migrations a release applies, as a refusal names them, of the stored data it refuses. */
+export function releaseMigrations(versions: SchemaVersions): string {
+  const { main, arc, harness } = versions.release!;
+  const registry = arc === 0 ? `${main} registry migrations` : `${main} registry migrations and ${arc} of the arc's`;
+  const ahead = refused(versions);
+  if (!ahead.harness) return registry;
+  return ahead.registry ? `${registry}, and ${harness} harness.sqlite migrations` : `${harness} harness.sqlite migrations`;
+}

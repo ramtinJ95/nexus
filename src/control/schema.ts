@@ -2,6 +2,12 @@
  * The registry's schema: every migration, in order, in the two lists that db.ts applies. Each table is made here, so
  * the log stays one ordered history across features. The merge policy holds a change to it as irreversible.
  */
+/**
+ * The schema version pi-durable migrates the harness's storage to as it opens it, and the newest it opens, which the
+ * deployer reads from each release without its node_modules. schema.test.ts checks it against pi-durable's.
+ */
+export const harnessSchema = 2;
+
 /** An ordered list of migrations. Each list is applied in order, and none that has shipped is ever edited. */
 export type Migrations = readonly string[];
 

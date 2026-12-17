@@ -15,6 +15,9 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { reportSchema } from "../contract/release-parse.ts";
 import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { harnessSchema } from "../control/schema.ts";
 
 const config = { controlUrl: "http://control/", controlNodeId: "nControl", token: "a".repeat(64), healthTimeoutMs: 1000, drainTimeoutMs: 0 };
 
@@ -244,9 +247,10 @@ test("a failed deploy that migrated the registry stays on its release with a bac
       return "";
     },
     registry: {
-      version: async () => ({ main: schema, arc: 0 }),
-      known: async (release: string) => ({ main: release === `releases/${commit}` ? 4 : 3, arc: 0 }),
+      version: async () => ({ main: schema, arc: 0, harness: 2 }),
+      known: async (release: string) => ({ main: release === `releases/${commit}` ? 4 : 3, arc: 0, harness: 2 }),
       backUp: async () => { calls.push(`backup at ${schema}`); return "2026-11-04T00-00-00Z"; },
+      restoreHarness: async () => assert.fail("harness.sqlite goes back only when the registry alone does not keep the previous release from starting"),
     },
   };
 
@@ -272,7 +276,7 @@ test("a failed deploy that migrated the registry stays on its release with a bac
   await rm(join(dir, "control-deploy.json"));
   calls.length = 0;
   desired = third;
-  boundary.registry.known = async (release) => ({ main: release === `releases/${third}` ? 5 : release === `releases/${commit}` ? 4 : 3, arc: 0 });
+  boundary.registry.known = async (release) => ({ main: release === `releases/${third}` ? 5 : release === `releases/${commit}` ? 4 : 3, arc: 0, harness: 2 });
   const version = boundary.registry.version;
   boundary.registry.version = async () => { if (calls.includes("stop")) throw new Error("registry unreadable"); return version(); };
   await reconcileRole("control", config, api, boundary);
@@ -280,6 +284,97 @@ test("a failed deploy that migrated the registry stays on its release with a bac
   assert.equal(reports.at(-1).state, "failed");
   assert.match(reports.at(-1).reason, /not rolled back: whether the previous release can start could not be read: Error: registry unreadable/);
   assert.equal(await readlink(join(dir, "control-current")), `releases/${third}`);
+});
+
+/**
+ * One control poll that installs `commit` over releases/b…, on a registry at 3 and harness.sqlite at 2. The target's
+ * code opens harness.sqlite at 3, and the registry at 4 when `migratesRegistry`, and its restart migrates both to
+ * that. Only the previous release answers health. `interrupted` leaves an install from a worker that took no backup,
+ * cut short after the target migrated, for the poll to recover.
+ */
+async function harnessDeploy(t: TestContext, options: { migratesRegistry?: boolean; restoreFails?: boolean; interrupted?: boolean } = {}) {
+  const dir = await tempDir("nexus-harness-rollback-", t);
+  const old = "b".repeat(40);
+  for (const path of ["etc", "units", "deployer", `releases/${old}`, `releases/${commit}`]) await mkdir(join(dir, path), { recursive: true });
+  for (const release of [old, commit]) await writeFile(join(dir, `releases/${release}/release-commit`), release);
+  await writeFile(join(dir, "units/nexus-control.service"), "old unit");
+  const server = createServer((_req, res) => res.end(JSON.stringify({ commit: old }))).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await writeFile(join(dir, "etc/control.json"), JSON.stringify({ listen: { host: "127.0.0.1", port: (server.address() as { port: number }).port } }));
+  const link = join(dir, "control-current");
+  const previous = { main: 3, arc: 0, harness: 2 };
+  const target = { main: options.migratesRegistry ? 4 : 3, arc: 0, harness: 3 };
+  const stored = { ...previous };
+  if (options.interrupted) {
+    await symlink(`releases/${commit}`, link);
+    Object.assign(stored, target);
+    await writeFile(join(dir, "control-deploy.unit"), "old unit");
+    await writeFile(join(dir, "control-deploy.json"), JSON.stringify({ commit, previous: `releases/${old}`, target: `releases/${commit}`, state: "installing", reason: null, requestedAt: 0 }));
+  } else await symlink(`releases/${old}`, link);
+  const reports: any[] = [];
+  const calls: string[] = [];
+  const api = async (path: string, body?: any) => {
+    if (path === "release") return { desired: { commit, requestedBy: "nMac", requestedAt: 0 }, nodes: [] };
+    if (path === "drain") { if (body.hold) calls.push("drain hold"); return { idle: true }; }
+    if (path === "report") { reports.push(body); return { ok: true }; }
+    assert.fail(path);
+  };
+  await reconcileRole("control", config, api, {
+    prefix: dir, etc: join(dir, "etc"), units: join(dir, "units"),
+    async checkout() {},
+    async run(program: string, args: readonly string[]) {
+      if (program === "env" && args.includes("NEXUS_PREPARE=1")) calls.push("activate");
+      if (program === "systemctl" && (args[0] === "stop" || args[0] === "start")) calls.push(args[0]);
+      if (program === "systemctl" && args[0] === "restart") {
+        calls.push(`restart ${await readlink(link)}`);
+        if (await readlink(link) === `releases/${commit}`) Object.assign(stored, target);
+      }
+      return "";
+    },
+    registry: {
+      version: async () => ({ ...stored }),
+      known: async (release: string) => release === `releases/${commit}` ? target : previous,
+      backUp: async () => { calls.push(`backup at ${stored.harness}`); return "2026-11-04T00-00-00Z"; },
+      restoreHarness: async (backup: string, release: string) => {
+        calls.push(`restore ${backup} with ${release}`);
+        if (options.restoreFails) throw new Error("backup.ts restore exited 1");
+        stored.harness = 2;
+      },
+    },
+  });
+  return { calls, states: reports.map((r) => r.state), reason: String(reports.at(-1).reason), link: await readlink(link) };
+}
+
+test("a failed deploy that migrated only harness.sqlite puts it back from the backup taken before the switch, and control rolls back to the previous release", async (t) => {
+  const deploy = await harnessDeploy(t);
+  assert.deepEqual(deploy.calls, ["drain hold", "backup at 2", "activate", `restart releases/${commit}`, "stop", `restore 2026-11-04T00-00-00Z with releases/${"b".repeat(40)}`, `restart releases/${"b".repeat(40)}`],
+    "the backup comes before the link moves, and harness.sqlite goes back with the target stopped, before the previous release starts on it");
+  assert.deepEqual(deploy.states, ["installing", "rolled-back"]);
+  assert.equal(deploy.link, `releases/${"b".repeat(40)}`);
+});
+
+test("a failed deploy past harness.sqlite's migration stays on its release, saying why, when no backup was taken or putting it back fails, and when the registry migrated too", async (t) => {
+  const old = "b".repeat(40);
+  const unbacked = await harnessDeploy(t, { interrupted: true });
+  assert.deepEqual(unbacked.calls, ["stop", "start"], "with no backup, nothing goes back and the target runs again");
+  assert.equal(unbacked.states[0], "failed");
+  assert.match(unbacked.reason, new RegExp(`not rolled back: harness\\.sqlite is at schema version 3, and the previous release, releases/${old}, applies 2 harness\\.sqlite migrations, so its control plane would refuse to start\\. Control stays on releases/${commit}\\.`));
+  assert.match(unbacked.reason, new RegExp(`restore a backup from before it and point control back at releases/${old}, which discards that, as deploy/README\\.md's`));
+  assert.equal(unbacked.link, `releases/${commit}`);
+
+  const unrestored = await harnessDeploy(t, { restoreFails: true });
+  assert.deepEqual(unrestored.calls.slice(-3), ["stop", `restore 2026-11-04T00-00-00Z with releases/${old}`, "start"]);
+  assert.deepEqual(unrestored.states, ["installing", "failed"]);
+  assert.match(unrestored.reason, /so its control plane would refuse to start\. Putting harness\.sqlite back from backup 2026-11-04T00-00-00Z failed: Error: backup\.ts restore exited 1\. Control stays on/);
+  assert.match(unrestored.reason, /restore backup 2026-11-04T00-00-00Z, taken just before it,/);
+  assert.equal(unrestored.link, `releases/${commit}`);
+
+  const both = await harnessDeploy(t, { migratesRegistry: true });
+  assert.deepEqual(both.calls.slice(-2), ["stop", "start"], "harness.sqlite alone would not let the previous release open the registry");
+  assert.deepEqual(both.states, ["installing", "failed"]);
+  assert.match(both.reason, new RegExp(`not rolled back: the registry is at schema version 4, and harness\\.sqlite at schema version 3, and the previous release, releases/${old}, applies 3 registry migrations, and 2 harness\\.sqlite migrations, so`));
+  assert.equal(both.link, `releases/${commit}`);
 });
 
 test("a rolled-back install stays quarantined by its journal after its report is cleared, without draining control", async (t) => {
@@ -628,24 +723,96 @@ test("a failure before the link switch is tried again after a doubling wait and 
 test("the node's registry reads give the registry's version and a release's migrations, and null only for what does not exist yet", async (t) => {
   const dir = await tempDir("nexus-registry-", t);
   for (const path of ["home", "releases/new/src/control", "releases/old/src/deploy", "releases/broken/src/control"]) await mkdir(join(dir, path), { recursive: true });
-  await writeFile(join(dir, "control.json"), JSON.stringify({ db: "registry.db" }));
+  await writeFile(join(dir, "control.json"), JSON.stringify({ db: "registry.db", harness: { storage: "harness.sqlite" } }));
   const registry = nodeRegistry({ config: join(dir, "control.json"), home: join(dir, "home"), prefix: dir, status: join(dir, "status.json") });
   assert.equal(await registry.version(), null, "the control plane has not made a registry yet");
   const db = new DatabaseSync(join(dir, "home/registry.db"));
   db.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x); PRAGMA user_version = 7");
-  assert.deepEqual(await registry.version(), { main: 7, arc: 0 }, "read while another connection holds the registry open, with no arc_schema table");
+  assert.deepEqual(await registry.version(), { main: 7, arc: 0, harness: 0 }, "read while another connection holds the registry open, with no arc_schema table");
   db.exec("CREATE TABLE arc_schema (one INTEGER PRIMARY KEY CHECK (one = 1), version INTEGER NOT NULL) STRICT; INSERT INTO arc_schema VALUES (1, 2)");
-  assert.deepEqual(await registry.version(), { main: 7, arc: 2 }, "the arc's version from arc_schema");
+  assert.deepEqual(await registry.version(), { main: 7, arc: 2, harness: 0 }, "the arc's version from arc_schema");
   db.close();
   await writeFile(join(dir, "releases/new/src/control/schema.ts"), "export const migrations: readonly string[] = [`CREATE TABLE a (x)`, `CREATE TABLE b (x)`];\nexport const arcMigrations: readonly string[] = [`CREATE TABLE c (x)`];\n");
-  assert.deepEqual(await registry.known("releases/new"), { main: 2, arc: 1 });
-  assert.deepEqual(await registry.known(join(dir, "releases/new")), { main: 2, arc: 1 }, "an absolute link target");
+  assert.deepEqual(await registry.known("releases/new"), { main: 2, arc: 1, harness: 2 });
+  assert.deepEqual(await registry.known(join(dir, "releases/new")), { main: 2, arc: 1, harness: 2 }, "an absolute link target");
   await mkdir(join(dir, "releases/main-only/src/control"), { recursive: true });
   await writeFile(join(dir, "releases/main-only/src/control/schema.ts"), "export const migrations: readonly string[] = [`CREATE TABLE a (x)`];\n");
-  assert.deepEqual(await registry.known("releases/main-only"), { main: 1, arc: 0 }, "a release from before the arc's list applies none of it");
+  assert.deepEqual(await registry.known("releases/main-only"), { main: 1, arc: 0, harness: 2 }, "a release from before the arc's list applies none of it");
   assert.equal(await registry.known("releases/old"), null, "a release from before schema.ts");
   await writeFile(join(dir, "releases/broken/src/control/schema.ts"), "export const migrations = [;\n");
   await assert.rejects(registry.known("releases/broken"), SyntaxError);
+});
+
+test("the node's registry reads harness.sqlite's version from the durable_schema table pi-durable keeps, 0 before pi-durable made it, and a release's from its schema.ts", async (t) => {
+  const dir = await tempDir("nexus-harness-version-", t);
+  for (const path of ["home", "releases/stated/src/control", "releases/unstated/src/control"]) await mkdir(join(dir, path), { recursive: true });
+  const config = join(dir, "control.json");
+  await writeFile(config, JSON.stringify({ db: "registry.db" }));
+  const registry = nodeRegistry({ config, home: join(dir, "home"), prefix: dir, status: join(dir, "status.json") });
+  const made = new DatabaseSync(join(dir, "home/registry.db"));
+  made.exec("PRAGMA user_version = 7");
+  made.close();
+  await assert.rejects(registry.version(), /control\.json has no harness\.storage/, "a config the control plane would not start on");
+  await writeFile(config, JSON.stringify({ db: "registry.db", harness: { storage: "harness.sqlite" } }));
+  assert.deepEqual(await registry.version(), { main: 7, arc: 0, harness: 0 }, "a control plane that has not opened harness.sqlite yet");
+  await writeFile(join(dir, "home/harness.sqlite"), "");
+  assert.equal((await registry.version())!.harness, 0, "a file pi-durable has made no table in");
+  await rm(join(dir, "home/harness.sqlite"));
+  const storage = await openNodeSqliteStorage(join(dir, "home/harness.sqlite"));
+  try {
+    assert.equal((await registry.version())!.harness, harnessSchema, "the version this release's pi-durable made, 2 for 1.4.0, read while the control plane holds harness.sqlite open");
+  } finally { await storage.close(context); }
+  const later = new DatabaseSync(join(dir, "home/harness.sqlite"));
+  later.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
+  later.close();
+  assert.equal((await registry.version())!.harness, harnessSchema + 1);
+  await writeFile(join(dir, "releases/stated/src/control/schema.ts"), "export const harnessSchema = 3;\nexport const migrations: readonly string[] = [];\n");
+  assert.deepEqual(await registry.known("releases/stated"), { main: 0, arc: 0, harness: 3 });
+  await writeFile(join(dir, "releases/unstated/src/control/schema.ts"), "export const migrations: readonly string[] = [];\n");
+  assert.deepEqual(await registry.known("releases/unstated"), { main: 0, arc: 0, harness: 2 }, "a release from before harnessSchema, which pinned pi-durable 1.4.0");
+});
+
+test("a release that states an older harness schema than harness.sqlite's is refused before the link moves, and the refusal names both", async (t) => {
+  const dir = await tempDir("nexus-harness-refused-", t);
+  const old = "b".repeat(40);
+  for (const path of ["etc", "units", "deployer", "home", `releases/${old}/src/control`]) await mkdir(join(dir, path), { recursive: true });
+  await writeFile(join(dir, `releases/${old}/release-commit`), old);
+  await writeFile(join(dir, `releases/${old}/src/control/schema.ts`), "export const harnessSchema = 3;\nexport const migrations: readonly string[] = [];\n");
+  await symlink(`releases/${old}`, join(dir, "control-current"));
+  await writeFile(join(dir, "units/nexus-control.service"), "old unit");
+  await writeFile(join(dir, "etc/control.json"), JSON.stringify({ db: "registry.db", harness: { storage: "harness.sqlite" }, listen: { host: "127.0.0.1", port: 1 } }));
+  new DatabaseSync(join(dir, "home/registry.db")).close();
+  await (await openNodeSqliteStorage(join(dir, "home/harness.sqlite"))).close(context);
+  const migrated = new DatabaseSync(join(dir, "home/harness.sqlite"));
+  migrated.exec("UPDATE durable_schema SET version = 3");
+  migrated.close();
+  const reports: any[] = [];
+  const calls: string[] = [];
+  const api = async (path: string, body?: any) => {
+    if (path === "release") return { desired: { commit, requestedBy: "nMac", requestedAt: 0 }, nodes: [] };
+    if (path === "drain") return { idle: true };
+    if (path === "report") { reports.push(body); return { ok: true }; }
+    assert.fail(path);
+  };
+  const boundary = {
+    prefix: dir, etc: join(dir, "etc"), units: join(dir, "units"),
+    async checkout() {},
+    async run(program: string, args: readonly string[]) {
+      if (program === "env" && !args.includes("NEXUS_PREPARE=1")) {
+        await mkdir(join(dir, `releases/${commit}/src/control`), { recursive: true });
+        await writeFile(join(dir, `releases/${commit}/release-commit`), commit);
+        await writeFile(join(dir, `releases/${commit}/src/control/schema.ts`), "export const harnessSchema = 2;\nexport const migrations: readonly string[] = [];\n");
+      }
+      if (program === "env" && args.includes("NEXUS_PREPARE=1") || program === "systemctl" && args[0] !== "is-active") calls.push(`${program} ${args.join(" ")}`);
+      return "";
+    },
+    registry: nodeRegistry({ config: join(dir, "etc/control.json"), home: join(dir, "home"), prefix: dir, status: join(dir, "status.json") }),
+  };
+  await reconcileRole("control", config, api, boundary);
+  assert.deepEqual(reports.map((r) => r.state), ["installing", "failed"]);
+  assert.match(reports.at(-1).reason, new RegExp(`release ${commit} applies 2 harness\\.sqlite migrations, but harness\\.sqlite is at schema version 3, so its control plane would refuse to start`));
+  assert.deepEqual(calls, [], "the target never activates or restarts");
+  assert.equal(await readlink(join(dir, "control-current")), `releases/${old}`);
 });
 
 test("a backup before a migration counts only a successful run that began after it was asked for, and gives up within its budget", async (t) => {
@@ -677,6 +844,22 @@ test("a backup before a migration counts only a successful run that began after 
   await assert.rejects(nodeRegistry(paths, run([async () => { await new Promise((r) => setTimeout(r, 60)); await write(stale); }]), 50).backUp(), /no backup/);
   assert.equal(starts.length, 1, "no second start once the budget is spent");
   assert.ok(starts[0]! <= 50, "each start is bounded by what is left of the budget");
+});
+
+test("putting harness.sqlite back runs the named release's backup.ts restore of that one file, a command its CLI takes, within the backup's budget", { skip: process.getuid!() === 0 && "as root the CLI goes on to restore" }, async (t) => {
+  const dir = await tempDir("nexus-harness-restore-", t);
+  const repo = new URL("../../", import.meta.url).pathname;
+  const ran: { program: string; args: readonly string[]; timeoutMs?: number }[] = [];
+  const registry = nodeRegistry({ config: join(dir, "control.json"), home: dir, prefix: dir, status: join(dir, "status.json") }, async (program, args, _cwd, timeoutMs) => {
+    ran.push({ program, args, ...timeoutMs === undefined ? {} : { timeoutMs } });
+    return "";
+  }, 50);
+  await registry.restoreHarness("2026-11-04T00-00-00Z", repo);
+  assert.deepEqual(ran, [{ program: process.execPath, args: [join(repo, "src/control/backup.ts"), "restore", "2026-11-04T00-00-00Z", "harness.sqlite"], timeoutMs: 50 }]);
+  const cli = spawnSync(ran[0]!.program, ran[0]!.args, { encoding: "utf8" });
+  assert.deepEqual([cli.status, cli.stderr.trim()], [77, "backup: run this as root on the control plane's machine. A backup holds the control plane's credentials"], "past the usage check, to the root check");
+  const failing = nodeRegistry({ config: join(dir, "control.json"), home: dir, prefix: dir, status: join(dir, "status.json") }, async () => { throw new Error("exited 1"); });
+  await assert.rejects(failing.restoreHarness("2026-11-04T00-00-00Z", repo), /exited 1/);
 });
 
 test("a target whose schema.ts fails to load fails its try with that error before the link switch, rather than reading as a release from before schema.ts", async (t) => {

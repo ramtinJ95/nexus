@@ -14,6 +14,7 @@ test("the readers take from a config what its schema parses, so deploy and the s
     db: parsed.db,
     callers: parsed.callers,
     harnessCredentials: parsed.harness.credentials,
+    harnessStorage: parsed.harness.storage,
     githubTokenFile: parsed.github && "tokenFile" in parsed.github ? parsed.github.tokenFile : undefined,
     githubAppId: parsed.github && "appId" in parsed.github ? parsed.github.appId : undefined,
   });
@@ -28,7 +29,7 @@ test("the readers take from a config what its schema parses, so deploy and the s
 
 test("a missing file or field reads as undefined, and a field of another kind throws naming the file and the field", () => {
   for (const missing of [null, undefined, {}, { harness: 5, github: null }]) {
-    assert.deepEqual(controlFields(missing, "control.json"), { db: undefined, callers: undefined, harnessCredentials: undefined, githubTokenFile: undefined, githubAppId: undefined });
+    assert.deepEqual(controlFields(missing, "control.json"), { db: undefined, callers: undefined, harnessCredentials: undefined, harnessStorage: undefined, githubTokenFile: undefined, githubAppId: undefined });
   }
   assert.deepEqual(probeFields({ backend: {} }, "probe.json"), { node: undefined, secretsFile: undefined, gitKeyFile: undefined });
   assert.deepEqual(controlFields({ harness: { credentials: null }, callers: null }, "control.json").harnessCredentials, undefined, "a null field takes the default, as `??` gave it");

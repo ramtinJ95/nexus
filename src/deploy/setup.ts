@@ -5,7 +5,7 @@
  * runs the role installers, which keep the release a role runs unless --upgrade, joins a node to its control
  * plane with a join token, gives the agents their credentials (src/deploy/credentials.ts) and says what is left for the person. `write`, with the same flags and `--github-watch` or `--claude-roles`, writes
  * the configs alone, which `install` runs under the deployer's lock.
- * `node src/deploy/setup.ts registry <control.json>` exits 1 when that config's registry is newer than this checkout's migrations.
+ * `node src/deploy/setup.ts registry <control.json>` exits 1 when that config's registry or harness.sqlite is newer than this checkout's migrations.
  * It runs as root from a checkout before `npm ci`, so it imports only Node's builtins and modules that do too.
  */
 import { execFile, spawn } from "node:child_process";
@@ -29,7 +29,7 @@ import { localApiWhois } from "../node-base/tailscaled.ts";
 import { newProbeKey, readProbeKey, writeProbeKeyFile } from "../node-base/probe-key.ts";
 import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, roleLinks, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { awaitHealthy } from "./health.ts";
-import { registryVersion, releaseMigrations, schemaStep } from "./plan.ts";
+import { releaseMigrations, schemaStep, storedVersion } from "./plan.ts";
 import { nodeRegistry } from "./worker.ts";
 import type { Whois } from "../protocol/http.ts";
 import { systemRoutes, type JoinedNodeReply, type JoinRequest } from "../contract/system.ts";
@@ -768,12 +768,12 @@ function refusal(err: unknown): string | undefined {
   }
 }
 
-/** Why this checkout's control plane would refuse the registry the control.json at `path` names, or null when it would open it. */
+/** Why this checkout's control plane would refuse the registry or harness.sqlite the control.json at `path` names, or null when it would open both. */
 async function registryRefusal(path: string): Promise<string | null> {
   const registry = nodeRegistry({ config: path, home: stateDirs.control, prefix, status: backupStatusFile });
   const versions = { registry: await registry.version(), release: await registry.known(repo) };
   if (schemaStep(versions) !== "refuses") return null;
-  return `the registry is at ${registryVersion(versions.registry!)}, newer than the ${versions.release === null ? "0 registry migrations" : releaseMigrations(versions.release)} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy`;
+  return `${storedVersion(versions)}, newer than the ${versions.release === null ? "0 registry migrations" : releaseMigrations(versions)} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy`;
 }
 
 /** The steps `install` takes that act on the machine, so the tests can record them. */

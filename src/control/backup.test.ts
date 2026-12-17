@@ -11,10 +11,11 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, runBackup, verify } from "./backup.ts";
+import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, restoreFile, runBackup, verify } from "./backup.ts";
 import { backedUpAt, backupEveryMs, readBackupStatus } from "./backup-status.ts";
 import { parseConfig } from "./config.ts";
 import { openRegistry } from "./registry.ts";
+import { harnessSchema } from "./schema.ts";
 
 test("the timer backs up every 6 hours, the period the doctor's backup check and the kept count read, and a run keeps a week of backups", async () => {
   const timer = await readFile(resolve(import.meta.dirname, "../../deploy/nexus-backup.timer"), "utf8");
@@ -363,7 +364,7 @@ async function twoPeople(m: Awaited<ReturnType<typeof controlPlane>>) {
   await writeFile(join(setups, "alice.bundles", "b1.json.gz"), "bundle one\n", { mode: 0o600 });
   return { state, people, setups };
 }
-type Listed = { name: string; path: string; mode: number; uid: number; gid: number; size: number };
+type Listed = { name: string; path: string; mode: number; uid: number; gid: number; size: number; sha256: string };
 const manifestOf = async (dir: string) => JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as { entries: Listed[]; folders?: unknown[] };
 const under = (entries: Listed[]) => entries.filter((e) => /^(people|setups)\//.test(e.name));
 
@@ -575,4 +576,78 @@ test("a restore that fails while it stages a folder leaves both folders as they 
   assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json", "dave.json"]);
   assert.deepEqual((await readdir(p.setups)).sort(), ["alice.bundles", "alice.json"]);
   assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "no staged folder or file is left");
+});
+
+const durableVersion = (path: string) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return (db.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get() as { version: number }).version; } finally { db.close(); }
+};
+const sha256Of = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
+
+test("a restore of one file puts back harness.sqlite's bytes, mode and owner over a later migration and its stale WAL, and leaves every other file as it is", async (t) => {
+  const m = await controlPlane(t);
+  await chmod(m.paths.storage, 0o640);
+  const dir = await m.run(m.day(1));
+  const saved = (await manifestOf(dir)).entries.find((e) => e.name === "harness.sqlite")!;
+  m.registry.projects.createProject(project("after"));
+  await m.stop();
+  // A later pi-durable's migration, as a failed deploy leaves it, with part of it still in the WAL.
+  const live = new DatabaseSync(m.paths.storage);
+  live.exec("PRAGMA wal_autocheckpoint = 0");
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
+  const stale = await readFile(`${m.paths.storage}-wal`);
+  live.close();
+  await writeFile(`${m.paths.storage}-wal`, stale);
+  await writeFile(`${m.paths.storage}-shm`, "stale");
+  await chmod(m.paths.storage, 0o600);
+  await writeFile(m.paths.credentials, '{"deviceId":"later","credentials":{}}\n');
+
+  assert.equal(await restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), m.paths.storage);
+
+  assert.equal(await sha256Of(m.paths.storage), saved.sha256);
+  const facts = await stat(m.paths.storage);
+  assert.deepEqual([facts.mode & 0o7777, facts.uid, facts.gid], [saved.mode, saved.uid, saved.gid]);
+  assert.equal(saved.mode, 0o640);
+  const left = await readdir(join(m.dir, "var-lib-nexus-control"));
+  assert.deepEqual(left.filter((f) => /^harness\.sqlite-|\.restore-/.test(f)), [], "no stale WAL, shm or staged file");
+  assert.equal(durableVersion(m.paths.storage), harnessSchema);
+  assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"later","credentials":{}}\n', "another file of the backup stays as it is");
+  const registry = openRegistry(m.paths.db);
+  assert.ok(registry.projects.project("after" as ProjectId), "the registry keeps what was recorded after the backup");
+  registry.close();
+});
+
+test("a restore of one file refuses while the control plane runs, a backup that does not verify, a file the backup lacks and one in a folder, and changes nothing", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  await twoPeople(m);
+  const dir = await m.run(m.day(1));
+  await m.stop();
+  const live = new DatabaseSync(m.paths.storage);
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
+  live.close();
+  const name = nameOf(m.day(1));
+  const restoring = (file: string, unitState: (unit: string) => Promise<string> = stopped) => restoreFile({ root: m.root, name, file, unitState });
+  await assert.rejects(restoring("harness.sqlite", async (u) => u === "nexus-control.service" ? "active" : "inactive"), /nexus-control\.service is active/);
+  await assert.rejects(restoring("harness.sqlite", async (u) => u === "nexus-control.service" ? "activating" : "inactive"), /nexus-control\.service is activating/);
+  await assert.rejects(restoring("missing.sqlite"), /holds no missing\.sqlite/);
+  await assert.rejects(restoring("people/alice.json"), /in people, which goes back only whole/);
+  await writeFile(join(dir, "harness.sqlite"), "torn\n");
+  await assert.rejects(restoring("harness.sqlite"), /does not verify/);
+  assert.equal(durableVersion(m.paths.storage), harnessSchema + 1, "nothing was restored");
+  assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".restore-")), []);
+});
+
+test("a restore of one file that cannot give it its recorded owner leaves the live file and nothing staged", { skip: process.getuid!() === 0 && "root may give a file to any owner" }, async (t) => {
+  const m = await controlPlane(t);
+  const dir = await m.run(m.day(1));
+  const manifest = await manifestOf(dir);
+  manifest.entries.find((e) => e.name === "harness.sqlite")!.uid = 0;
+  await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await m.stop();
+  const live = new DatabaseSync(m.paths.storage);
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
+  live.close();
+  await assert.rejects(restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), /EPERM/);
+  assert.equal(durableVersion(m.paths.storage), harnessSchema + 1);
+  assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".restore-")), []);
 });

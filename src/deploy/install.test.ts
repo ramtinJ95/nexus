@@ -259,7 +259,7 @@ make_state() { echo "make_state $1" >>"${log}"; }
   };
   const harness = join(root, "var", "lib", "nexus-control", "harness-credentials.json");
   const db = join(root, "var", "lib", "nexus-control", "registry.db");
-  await credential(join(etc, "control.json"), `${JSON.stringify({ db, harness: { credentials: harness }, github: { tokenFile: join(etc, "github-token") } })}\n`, 0o644);
+  await credential(join(etc, "control.json"), `${JSON.stringify({ db, harness: { credentials: harness, storage: join(root, "var", "lib", "nexus-control", "harness.sqlite") }, github: { tokenFile: join(etc, "github-token") } })}\n`, 0o644);
   await credential(harness, `${JSON.stringify({ deviceId: "8c1c3a51-7d5e-4a8e-9a43-2b1f4c1e0d9a", credentials: { openai: { type: "oauth" } } })}\n`, 0o600);
   await credential(join(etc, "secrets.env"), "CLAUDE_CODE_OAUTH_TOKEN=a\nGH_TOKEN=b\n", 0o600);
   await credential(join(etc, "github-token"), "b\n", 0o640);

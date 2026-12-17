@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { arcMigrations, migrations } from "../control/schema.ts";
+import { arcMigrations, harnessSchema, migrations } from "../control/schema.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { parseConfig } from "../control/config.ts";
 import { loginStore } from "../control/logins.ts";
@@ -736,7 +736,7 @@ test("setup.ts registry refuses a registry newer than this checkout's migrations
   const dir = await tempDir("nexus-registry-", t);
   const config = join(dir, "control.json");
   const db = join(dir, "registry.db");
-  await writeFile(config, JSON.stringify({ db }));
+  await writeFile(config, JSON.stringify({ db, harness: { storage: join(dir, "harness.sqlite") } }));
   const check = () => new Promise<{ code: number; stderr: string }>((done) => {
     execFile(process.execPath, [join(repo, "src/deploy/setup.ts"), "registry", config], (err, _stdout, stderr) => done({ code: err === null ? 0 : err.code as number, stderr }));
   });
@@ -762,6 +762,35 @@ test("setup.ts registry refuses a registry newer than this checkout's migrations
     code: 1,
     stderr: `install: the registry is at schema version ${migrations.length} and arc schema version ${arcMigrations.length + 1}, newer than the ${applies} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
   }, "a registry ahead in the arc's list alone");
+});
+
+test("setup.ts registry refuses harness.sqlite newer than this checkout's pi-durable, naming its version, and passes one it migrates or matches", async (t) => {
+  const dir = await tempDir("nexus-harness-", t);
+  const config = join(dir, "control.json");
+  const storage = join(dir, "harness.sqlite");
+  await writeFile(config, JSON.stringify({ db: join(dir, "registry.db"), harness: { storage } }));
+  const registry = new DatabaseSync(join(dir, "registry.db"));
+  registry.exec(`PRAGMA user_version = ${migrations.length}`);
+  registry.close();
+  const check = () => new Promise<{ code: number; stderr: string }>((done) => {
+    execFile(process.execPath, [join(repo, "src/deploy/setup.ts"), "registry", config], (err, _stdout, stderr) => done({ code: err === null ? 0 : err.code as number, stderr }));
+  });
+  const at = (version: number) => {
+    const harness = new DatabaseSync(storage);
+    harness.exec("CREATE TABLE IF NOT EXISTS durable_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL) STRICT");
+    harness.exec(`INSERT INTO durable_schema VALUES (1, ${version}) ON CONFLICT DO UPDATE SET version = excluded.version`);
+    harness.close();
+  };
+  assert.deepEqual(await check(), { code: 0, stderr: "" }, "no harness.sqlite yet");
+  for (const version of [harnessSchema - 1, harnessSchema]) {
+    at(version);
+    assert.deepEqual(await check(), { code: 0, stderr: "" }, `harness.sqlite at ${version}`);
+  }
+  at(harnessSchema + 1);
+  assert.deepEqual(await check(), {
+    code: 1,
+    stderr: `install: harness.sqlite is at schema version ${harnessSchema + 1}, newer than the ${harnessSchema} harness.sqlite migrations this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
+  });
 });
 
 test("control installs wire probeKeyFile on control.json and probe.json; worker installs wire it once probe-key exists", () => {
