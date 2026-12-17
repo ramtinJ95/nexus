@@ -49,6 +49,11 @@ const bridgeUp = (workers: string, id: string): Promise<boolean> => new Promise(
   socket.once("error", () => resolve(false));
 });
 
+/** The processes whose HOME is `home`, such as an outbox sender a bridge started. */
+const runningUnder = (home: string): string[] => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && (() => {
+  try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`HOME=${home}`); } catch { return false; }
+})());
+
 /** A pylon with one ACP worker session: the driver, the guest it runs in, and what the bridge and the agent left. */
 async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const home = await mkdtemp(join(tmpdir(), "nexus-acp-"));
@@ -134,6 +139,11 @@ test("a send writes a prompt, a reply, its tokens and a turn, and a repeat of it
 test("the log is in the folder the driver names, not under the home of whoever runs the bridge, as on a Docker pylon whose commands run as root", linuxOnly, async (t) => {
   const rootHome = await tempDir("nexus-acp-root-", t);
   const p = await pylon(t, { HOME: rootHome });
+  // Registered after pylon's teardown, so it runs once the agent is killed and the bridge has reported its end.
+  t.after(async () => {
+    await until("nothing the test started runs under its home", () => runningUnder(rootHome).length === 0, 5_000);
+    assert.equal(existsSync(rootHome), false, "no outbox was written into the home after the test removed it");
+  });
   assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready }), { outcome: "sent", terminal: p.log, resumed: true });
   await until("the turn ends", () => p.turns() === 1, 15_000);
   assert.deepEqual(p.kinds(), ["prompt", "reply", "usage", "turn"]);
