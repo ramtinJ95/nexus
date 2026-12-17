@@ -39,14 +39,14 @@ async function handbackSetup(t: TestContext) {
   t.after(() => rm(`/tmp/nexus-handback-${thread.id}`, { recursive: true, force: true }));
   const shims = await tempDir("nexus-handback-shims-", t);
   const pidFile = join(shims, "pid");
-  // The CLI's own git: it records the CLI's PID, and kills the CLI before or after a call whose words hold a pattern.
+  // The CLI's own git: it records the CLI's PID, and kills the CLI before or after a call whose words match a regular expression.
   await writeFile(join(shims, "git"), [
     "#!/bin/sh",
     `echo "$PPID" > ${pidFile}`,
-    'if [ -n "${CRASH_BEFORE:-}" ]; then case " $* " in *"$CRASH_BEFORE"*) kill -KILL "$PPID"; exit 1 ;; esac; fi',
+    'if [ -n "${CRASH_BEFORE:-}" ] && printf "%s" "$*" | grep -Eq -- "$CRASH_BEFORE"; then kill -KILL "$PPID"; exit 1; fi',
     `${realGit} "$@"`,
     "code=$?",
-    'if [ -n "${CRASH_AFTER:-}" ]; then case " $* " in *"$CRASH_AFTER"*) kill -KILL "$PPID" ;; esac; fi',
+    'if [ -n "${CRASH_AFTER:-}" ] && printf "%s" "$*" | grep -Eq -- "$CRASH_AFTER"; then kill -KILL "$PPID"; fi',
     'exit "$code"',
   ].join("\n"));
   await chmod(join(shims, "git"), 0o755);
@@ -306,9 +306,9 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
 
 test("a handback killed after any step is finished by the next run, which lands the same state", async (t) => {
   const crashes: [string, { before?: string; after?: string; snapshot?: true }][] = [
-    ["the fence", { snapshot: true }], ["the snapshot", { before: "fetch " }], ["the fetch", { after: "fetch " }],
-    ["the landing ref", { after: "update-ref refs/" }], ["the checkout", { after: "checkout --quiet --force -B" }], ["the working tree", { after: "read-tree --reset -u" }],
-    ["the clean", { after: "clean -fdq" }], ["the index", { before: "update-ref -d" }], ["the landing", { after: "update-ref -d" }],
+    ["the fence", { snapshot: true }], ["the snapshot", { before: "^fetch " }], ["the fetch", { after: "^fetch " }],
+    ["the landing ref", { after: "^update-ref refs/" }], ["the checkout", { after: "^checkout --quiet --force -B" }], ["the working tree", { after: "^read-tree --reset -u" }],
+    ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }], ["the end", { before: "^update-ref -d" }], ["the landing", { after: "^update-ref -d" }],
   ];
   for (const [step, crash] of crashes) {
     await t.test(`killed after ${step}`, async (t) => {
@@ -316,7 +316,7 @@ test("a handback killed after any step is finished by the next run, which lands 
       const pylon = await factsOf(h.ends.pylon.repo);
       const killed = await h.handback([], crash);
       assert.equal(killed.code, null, `the run was killed: ${killed.stderr}`);
-      assert.equal(h.worker().state, "handing-back", "a crash leaves the fence up");
+      if (h.status() !== "archived") assert.equal(h.worker().state, "handing-back", "a crash before the end leaves the fence up");
       const done = await h.handback();
       assert.equal(done.code, 0, done.stderr);
       assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
@@ -366,8 +366,12 @@ test("a handback keeps what the checkout ignored: a path the thread writes over 
   await writeFile(join(repo, "local.log"), "the laptop's log\n");
   // An ignored file beside files the thread changes is no path the landing writes.
   await writeFile(join(repo, "src", "local.log"), "beside src/app.ts\n");
+  // Killed after the landing, before the end: the rerun finishes, though local.log is now untracked here.
+  const killed = await h.handback([], { after: "^read-tree [0-9a-f]{40}$" });
+  assert.equal(killed.code, null, killed.stderr);
   const done = await h.handback();
   assert.equal(done.code, 0, done.stderr);
+  assert.equal(h.status(), "archived");
   assert.equal(await readFile(join(repo, "local.log"), "utf8"), "the laptop's log\n", "what the checkout ignored before is not the landing's to clean");
   assert.equal(await readFile(join(repo, "src", "local.log"), "utf8"), "beside src/app.ts\n");
   assert.equal(await readFile(join(repo, "secret.txt"), "utf8"), "the laptop's own\n");
@@ -379,7 +383,7 @@ test("a landing that died is finished only where it began, on the branch it bega
   const { repo, git } = h.ends.laptop;
   const dir = join(h.ends.root, "landed");
   await writeFile(join(repo, "mine.txt"), "work of the laptop's own\n");
-  const killed = await h.handback(["--worktree", dir], { after: "update-ref refs/" });
+  const killed = await h.handback(["--worktree", dir], { after: "^update-ref refs/" });
   assert.equal(killed.code, null, killed.stderr);
   const elsewhere = await h.handback();
   assert.equal(elsewhere.code, 64);
@@ -409,7 +413,7 @@ test("a change made in the checkout while the work moved stops the landing, and 
 test("a landing that died is not finished once the thread has changed, and --cancel says what it left", async (t) => {
   const h = await handbackSetup(t);
   const { repo, git } = h.ends.laptop;
-  const killed = await h.handback([], { after: "update-ref refs/" });
+  const killed = await h.handback([], { after: "^update-ref refs/" });
   assert.equal(killed.code, null, killed.stderr);
   const lifted = await h.s.spawned(["handback", "--cancel", h.thread.id], {}, repo);
   assert.equal(lifted.code, 0, lifted.stderr);
@@ -428,12 +432,41 @@ test("a landing that died is not finished once the thread has changed, and --can
 
 test("a landing killed twice, the second time after the rerun's fetch, still has its landing ref, and the third run finishes it", async (t) => {
   const h = await handbackSetup(t);
-  const first = await h.handback([], { after: "read-tree --reset -u" });
+  const first = await h.handback([], { after: "^read-tree --reset -u" });
   assert.equal(first.code, null, first.stderr);
-  const second = await h.handback([], { after: "fetch " });
+  const second = await h.handback([], { after: "^fetch " });
   assert.equal(second.code, null, second.stderr);
   assert.notEqual(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "", "the rerun's fetch, with fetch.prune set, kept the landing ref");
   const done = await h.handback();
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(await factsOf(h.ends.laptop.repo), await factsOf(h.ends.pylon.repo));
+});
+
+test("a resumed landing refuses to delete files that appeared since it began, and a new folder filled while the work moved is refused", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo } = h.ends.laptop;
+  const killed = await h.handback([], { after: "^checkout --quiet --force -B" });
+  assert.equal(killed.code, null, killed.stderr);
+  assert.equal((await h.s.spawned(["handback", "--cancel", h.thread.id], {}, repo)).code, 0);
+  await writeFile(join(repo, "mine.txt"), "written after the cancel\n");
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`a file appeared in ${repo} since a handback began landing there, and finishing it would delete it: mine\\.txt\\. Move it aside, then run nexus handback again`));
+  assert.equal(await readFile(join(repo, "mine.txt"), "utf8"), "written after the cancel\n");
+  await rm(join(repo, "mine.txt"));
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(repo), await factsOf(h.ends.pylon.repo));
+
+  const other = await handbackSetup(t);
+  const dir = join(other.ends.root, "landed");
+  other.onSnapshot(async () => {
+    await mkdir(dir);
+    await writeFile(join(dir, "theirs.txt"), "put here meanwhile\n");
+  });
+  const filled = await other.handback(["--worktree", dir]);
+  assert.equal(filled.code, 64, filled.stderr);
+  assert.match(filled.stderr, new RegExp(`${dir} was empty when the handback began, and something was put in it while the work moved\\. Name a new folder`));
+  assert.match(filled.stderr, new RegExp(`The fence of ${other.thread.id} is lifted`));
+  assert.equal(await readFile(join(dir, "theirs.txt"), "utf8"), "put here meanwhile\n");
 });

@@ -20,7 +20,7 @@ import { settings } from "../config.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { pipe } from "../exec.ts";
 import { git, gitOr, settledTop, thisHost } from "../handoff-git.ts";
-import { fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, occupied, realDir, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf } from "../handback-git.ts";
+import { fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, occupied, realDir, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
 import { origin, repoKey } from "../refs.ts";
 import { pollUntil, waitPollMs } from "../wait.ts";
 
@@ -115,6 +115,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       if (t.status === "deleted") throw new UsageError(`thread ${thread} is deleted, and its pylon's disk with it, so it has no work to hand back`);
       if (t.status === "archived") {
         if (fetched === null) throw new UsageError(`thread ${thread} is archived, and its work was not handed back here. \`nexus unarchive ${thread}\` brings it back, and then nexus handback can`);
+        // The thread is archived only once its work landed, so a landing ref left is one a run that died left after the end.
+        await git(top, ["update-ref", "-d", refsOf(thread).landing]);
         return { json: { thread, landed: "before", head: fetched.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(fetched.head)}, so nothing was done.` };
       }
       const worker = shown.worker;
@@ -165,7 +167,10 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             // Measured again, as the person may have changed the folder while the work moved.
             const state = fresh ? null : await measured();
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
-            else await land(top, thread, snap, { dir, branch, git: snap.git, ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+            else {
+              if (fresh && await occupied(dir)) throw new UsageError(`${dir} was empty when the handback began, and something was put in it while the work moved. Name a new folder`);
+              await land(top, thread, snap, { dir, branch, git: snap.git, untracked: fresh ? [] : await untrackedIn(dir), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+            }
           }
         } catch (err) {
           throw await lifted(api, top, thread, dir, err);
@@ -180,6 +185,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             ? `\`nexus handback --cancel ${thread}\` lets it go on`
             : `Run nexus handback again to archive the thread, or \`nexus handback --cancel ${thread}\` to let its worker go on`}`, failure.status, failure.code);
         });
+        // Last, once the thread is archived or goes on: until then a rerun finishes the landing as it began.
+        await git(top, ["update-ref", "-d", refsOf(thread).landing]);
         if (snap.dropped.length > 0) io.stderr.write(`Left in the pylon, as links that point outside its worktree: ${snap.dropped.join(", ")}\n`);
         return {
           json: { thread, from: snap.path, to, branch, head: snap.git.head, dropped: snap.dropped, landed, kept },
