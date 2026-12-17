@@ -208,6 +208,11 @@ test("a message to a Claude worker handing back is refused with 409 and code han
 
   assert.ok(s.registry.threads.liftFence(s.thread.id));
   assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "are you there?", requestId: "msg:1" })).status, 202, "the same request goes once the fence lifts");
+
+  assert.ok(s.registry.threads.fenceWorker(s.thread.id, Date.now() + 60_000));
+  s.commands.length = 0;
+  const resent = await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "are you there?", requestId: "msg:1" });
+  assert.deepEqual([resent.status, resent.body.worker?.outcome, s.commands], [202, "sent", []], "a resend of a message typed before the fence says it was sent, and types nothing");
 });
 
 test("a Claude worker's message is typed once per request ID, a send that typed nothing can be sent again, and one that may have typed some cannot", async (t) => {

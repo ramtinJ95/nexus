@@ -18,24 +18,34 @@ import type { Registry } from "./registry.ts";
 import type { ThreadWorker } from "./thread-worker.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
+import { shellQuote } from "../foundation/shell.ts";
 
 type Fenced = Extract<ThreadWorker, { state: "handing-back" }>;
 
 /**
- * Kills every process but itself that runs the session or that it started, and prints how many: each whose command
- * line has `$1`, the session's ID, as an argument, as its agent's does, or whose environment holds exactly `$2`, the
- * session's `NAME=VALUE`, as each process the agent started does. A shell the session ran in the background, as
- * `nohup cmd &` does, is in a session of its own, so closing the session's terminal leaves it running. It reads the
- * pylon as it is, where the registry's sessions are as of the last snapshot. The values are compared in this shell,
- * so no process it starts names them.
+ * A script, run as root, that kills every process but itself that runs the session or that it started, and prints how
+ * many: each whose command line has `id`, the session's ID, as an argument, as its agent's does, or whose environment
+ * holds exactly `mark`, the session's `NAME=VALUE`, as each process the agent started does. A shell the session ran in
+ * the background, as `nohup cmd &` does, is in a session of its own, so closing the session's terminal leaves it
+ * running. It reads the pylon as it is, where the registry's sessions are as of the last snapshot. Both values are in
+ * the script's text, never an argument of its own, so it and sudo never match. A process whose command line is empty
+ * has no memory of its own to run anything in, as a kernel thread or one that exited has not. Any other process it
+ * cannot read or kill while it still runs, or a pylon without `tr`, makes it exit 3, since it cannot say the session
+ * is gone.
  */
-const sweep = [
-  "exec 2>/dev/null; n=0",
+const sweep = (id: string, mark: string) => [
+  `id=${shellQuote(id)} mark=${shellQuote(mark)} n=0 unknown=`,
+  'command -v tr >/dev/null || { echo "no tr to read processes with"; exit 3; }',
   'has() { while IFS= read -r line; do [ "$line" = "$1" ] && return 0; done; return 1; }',
   "for d in /proc/[0-9]*; do",
   '  p=${d#/proc/}; [ "$p" = "$$" ] && continue',
-  '  if tr "\\0" "\\n" < "$d/cmdline" | has "$1" || { [ -n "$2" ] && tr "\\0" "\\n" < "$d/environ" | has "$2"; }; then kill -KILL "$p" && n=$((n + 1)); fi',
+  '  if ! c=$(tr "\\0" "\\n" < "$d/cmdline" 2>/dev/null); then [ -d "$d" ] && unknown="$unknown $p"; continue; fi',
+  '  [ -n "$c" ] || continue',
+  '  if ! e=$(tr "\\0" "\\n" < "$d/environ" 2>/dev/null); then [ -d "$d" ] && unknown="$unknown $p"; continue; fi',
+  '  printf "%s\\n" "$c" | has "$id" || { [ -n "$mark" ] && printf "%s\\n" "$e" | has "$mark"; } || continue',
+  '  if kill -KILL "$p" 2>/dev/null; then n=$((n + 1)); elif [ -d "$d" ]; then unknown="$unknown $p"; fi',
   "done",
+  '[ -z "$unknown" ] || { echo "could not read or kill:$unknown"; exit 3; }',
   'echo "$n"',
 ].join("\n");
 
@@ -76,8 +86,11 @@ export function workerHandback({ registry, probes, wake, log }: {
       const running = runs(t, worker);
       for (const s of running) await ask({ kind: "close-session", terminal: s.terminal, session: { harness: s.harness, harnessSessionId: s.harnessSessionId, title: s.title } });
       const env = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses)[worker.harness]?.session?.sessionEnv;
-      const killed = swept(await ask({ kind: "exec", argv: ["sh", "-c", sweep, "sweep", worker.session, env === undefined ? "" : `${env}=${worker.session}`], cwd: "/", timeoutMs: 15_000 }));
-      return running.length === 0 && killed === 0;
+      const killed = swept(await ask({ kind: "exec", argv: ["sudo", "-n", "sh", "-c", sweep(worker.session, env === undefined ? "" : `${env}=${worker.session}`)], cwd: "/", timeoutMs: 15_000 }));
+      // A wake submitted before the fence may still bring the session back once it takes the session's lock.
+      const submitted = registry.threads.pylon(t.pylonId)?.submitted?.job;
+      const relaunching = submitted?.kind === "spawn" && submitted.relaunch !== false;
+      return running.length === 0 && killed === 0 && !relaunching;
     } catch (err) {
       log(`${t.id}: stopping its worker for a handback failed: ${(err as Error).message}`);
       return false;

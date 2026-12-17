@@ -10,6 +10,8 @@ import { claudeSession, node, observeRunning, sent, withClaude, withThread } fro
 import { workerAt } from "../../test-support/registry-kit.ts";
 import { workerHandback } from "../handback.ts";
 import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";
+import type { PylonRecord } from "../tick.ts";
+import type { JobId } from "../../foundation/ids.ts";
 
 const terminal: SessionRow = { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: claudeSession, status: "working", title: "Claude worker", message: null };
 
@@ -112,8 +114,9 @@ test("a begin stops the worker's session, and answers stopped only once a call o
   assert.deepEqual(s.commands.map(([, c]) => c), [
     { kind: "interrupt-worker", session: claudeSession },
     { kind: "close-session", terminal: "t1", session: { harness: "claude-code", harnessSessionId: claudeSession, title: "Claude worker" } },
-    { kind: "exec", argv: ["sh", "-c", sweep.argv[2], "sweep", claudeSession, `CLAUDE_CODE_SESSION_ID=${claudeSession}`], cwd: "/", timeoutMs: 15_000 },
+    { kind: "exec", argv: ["sudo", "-n", "sh", "-c", sweep.argv[4]], cwd: "/", timeoutMs: 15_000 },
   ], "only the worker's own terminal is closed");
+  assert.ok(sweep.argv[4]!.includes(`id='${claudeSession}' mark='CLAUDE_CODE_SESSION_ID=${claudeSession}'`), "the sweep names the session in its text");
 
   s.commands.length = 0;
   const second = await s.begin();
@@ -132,14 +135,24 @@ test("a begin stops the worker's session, and answers stopped only once a call o
   assert.match(s.logged.at(-1)!, /probe unreachable/);
 });
 
-test("the sweep a begin runs kills each process that runs the session or carries it in its environment, and no other", { skip: process.platform !== "linux" }, async (t) => {
-  const s = await claudeWorker(t);
-  const run = promisify(execFile);
+const run = promisify(execFile);
+/** Whether this machine runs the sweep as a pylon does, as root through sudo without a password. */
+const sudo = process.platform === "linux" && await run("sudo", ["-n", "true"]).then(() => true, () => false);
+
+/** Answers each sweep a begin asks for by running its script here with `shell`, through `prefix` in place of the pylon's sudo. */
+function sweepsHere(s: Awaited<ReturnType<typeof claudeWorker>>, prefix: string[], shell = "sh", env?: NodeJS.ProcessEnv) {
   s.probeAnswers(async (command) => {
     if (command.kind !== "exec") return s.answer(command);
-    const { stdout } = await run(command.argv[0]!, command.argv.slice(1), { cwd: command.cwd, timeout: command.timeoutMs });
-    return { kind: "exec", exitCode: 0, output: stdout, truncated: false };
+    assert.deepEqual(command.argv.slice(0, 4), ["sudo", "-n", "sh", "-c"]);
+    const argv = [...prefix, shell, ...command.argv.slice(3)];
+    const done = await run(argv[0]!, argv.slice(1), { cwd: command.cwd, timeout: command.timeoutMs, env }).catch((err: { code: number; stdout: string }) => err);
+    return { kind: "exec", exitCode: "code" in done ? done.code : 0, output: done.stdout, truncated: false };
   });
+}
+
+test("the sweep a begin runs kills each process that runs the session or carries it in its environment, and no other", { skip: !sudo }, async (t) => {
+  const s = await claudeWorker(t);
+  sweepsHere(s, ["sudo", "-n"]);
   const background = (args: string[], value: string) => {
     // node keeps every argument on its command line, where a shell's `-c` may exec its last command and drop them.
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300_000)", ...args], { detached: true, stdio: "ignore", env: { ...process.env, CLAUDE_CODE_SESSION_ID: value } });
@@ -153,8 +166,34 @@ test("the sweep a begin runs kills each process that runs the session or carries
   const kept = background(["claude", "--resume", `${claudeSession}0`, `--note=${claudeSession}`], `${claudeSession}0`);
   assert.equal((await s.begin()).body.stopped, false, "it killed the session's agent and the process the session left");
   await until("the session's processes are gone", () => left.signalCode === "SIGKILL" && agent.signalCode === "SIGKILL");
-  assert.equal((await s.begin()).body.stopped, true);
+  assert.equal((await s.begin()).body.stopped, true, s.logged.join("\n"));
   assert.equal(kept.exitCode === null && kept.signalCode === null, true, "a process of another session is left running");
+});
+
+test("a sweep that cannot read or kill a process that still runs, or has no tr to read with, stops nothing for sure", { skip: process.platform !== "linux" || process.getuid?.() === 0 }, async (t) => {
+  const s = await claudeWorker(t);
+  // Run as this user, the sweep cannot read the environment of init, which root runs.
+  sweepsHere(s, []);
+  assert.equal((await s.begin()).body.stopped, false);
+  assert.match(s.logged.at(-1)!, /its sweep of the session's processes exited 3: could not read or kill: (\d+ )*1( |$)/);
+  sweepsHere(s, [], "/bin/sh", { PATH: "/nonexistent" });
+  assert.equal((await s.begin()).body.stopped, false);
+  assert.match(s.logged.at(-1)!, /exited 3: no tr to read processes with$/);
+});
+
+test("a begin answers stopped only once no wake submitted before the fence can bring the session back", async (t) => {
+  const s = await claudeWorker(t);
+  const pylon = s.registry.threads.pylon(s.thread.pylonId)!;
+  const spawn = (relaunch?: false): PylonRecord["submitted"] => ({
+    jobId: "j1" as JobId, node, issuedAt: "2027-01-01T00:00:00.000Z", notAfter: "2027-01-01T00:00:30.000Z",
+    job: { kind: "spawn", pylonId: s.thread.pylonId, boot: { ...pylon.boot, source: pylon.firstBoot }, live: pylon.live, liveHash: pylon.liveHash, ...(relaunch === undefined ? {} : { relaunch }) },
+  });
+  s.registry.threads.savePylon({ ...pylon, submitted: spawn() });
+  assert.equal((await s.begin()).body.stopped, false, "the spawn relaunches the sessions it recorded");
+  s.registry.threads.savePylon({ ...pylon, submitted: spawn(false) });
+  assert.equal((await s.begin()).body.stopped, true, "a spawn that relaunches nothing cannot");
+  s.registry.threads.savePylon({ ...pylon, submitted: null });
+  assert.equal((await s.begin()).body.stopped, true);
 });
 
 test("a begin waits for a message already on its way to the session, which is typed before the stop", async (t) => {

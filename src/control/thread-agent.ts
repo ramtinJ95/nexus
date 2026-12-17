@@ -129,10 +129,11 @@ export function threadAgents(options: {
         if (text.length > maxPromptChars) throw new Refusal("invalid", `a message to ${name} is at most ${maxPromptChars} characters, and this one is ${text.length}`);
         // No retry of the message ends this wait, so the refusal carries no code a client would wait on.
         if (state === "seeding" && handoff !== undefined) throw new Refusal("conflict", waitsForSeed(t.id, handoff));
-        if (state === "handing-back") throw handingBack(t.id);
         if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
+        // A resend of a message sent before the fence answers what became of it, as typeOnce does.
         const stored = registry.threads.workerMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };
+        if (state === "handing-back") throw handingBack(t.id);
         const typed = await inPylon(t, (probe, pylonId) => sendToWorker(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
           if (err.code !== "unreachable") throw err;
           throw Object.assign(new Error(`${err.message}. The message may still reach ${name}, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
