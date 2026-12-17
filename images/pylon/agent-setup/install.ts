@@ -14,11 +14,15 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { basename, installedLayout, needsDotfiles, parseAgentSetup, type AgentSetup, type Commit, type Harness, type InstalledAgentSetup } from "./manifest.ts";
+import {
+  basename, installedLayout, needsDotfiles, parseAgentSetup, piSettingsKeys, pylonDefaults, pylonProvider,
+  type AgentSetup, type Commit, type Harness, type InstalledAgentSetup,
+} from "./manifest.ts";
 
 const home = homedir();
 const skillDirs: Record<Harness, string> = { claude: join(home, ".claude", "skills"), pi: join(home, ".agents", "skills") };
 const piAgent = join(home, ".pi", "agent");
+const piSettings = join(piAgent, "settings.json");
 const piExtensions = join(piAgent, "extensions");
 const piPackages = join(piAgent, "packages");
 const shepherdr = join(piAgent, "shepherdr");
@@ -35,7 +39,8 @@ const env = { ...process.env, CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTA
  *    keeps a dotfiles checkout.
  * 2. Claude: each marketplace fetched the same way into marketplaces/<name> beside this file and added as a
  *    local directory marketplace, which nothing in a pylon tries to update from GitHub. Then each plugin.
- * 3. pi: each package with `pi install`, in manifest order, because pi loads packages in that order.
+ * 3. pi: each package with `pi install`, in manifest order, because pi loads packages in that order. Then the
+ *    defaults, merged into the ~/.pi/agent/settings.json those installs wrote, as pylonDefaults gives them.
  * 4. Nexus's Claude hooks, merged into the ~/.claude/settings.json that the plugin installs wrote.
  * A plugin whose marketplace at its commit carries another version fails the check that follows, on the node.
  */
@@ -74,18 +79,20 @@ async function install(setup: AgentSetup): Promise<void> {
   for (const pkg of setup.pi.packages) {
     await run("pi", ["install", pkg.kind === "npm" ? `npm:${pkg.name}@${pkg.version}` : join(piPackages, basename(pkg.path))]);
   }
+  const defaults = pylonDefaults(setup.pi.defaults);
+  if (Object.keys(defaults).length > 0) await writeFile(piSettings, `${JSON.stringify({ ...(await readPiSettings()), ...defaults }, null, 2)}\n`);
   await installClaudeHooks();
 }
 
 /**
- * A captured shepherdr profile as a pylon runs it. A pylon's pi is signed in only as `openai`, with the harness's
- * ChatGPT login, while a Mac's profile may name `openai-codex`, the same models through the Codex client, which has
- * no login in a pylon. Any other profile comes back byte for byte.
+ * A captured shepherdr profile as a pylon runs it: its model's provider as pylonProvider maps it. Any other profile
+ * comes back byte for byte.
  */
 export function pylonProfile(json: string): string {
   const profile = JSON.parse(json) as { model?: unknown };
-  if (typeof profile.model !== "string" || !profile.model.startsWith("openai-codex/")) return json;
-  return `${JSON.stringify({ ...profile, model: `openai/${profile.model.slice("openai-codex/".length)}` }, null, "\t")}\n`;
+  const [provider, ...model] = typeof profile.model === "string" ? profile.model.split("/") : [];
+  if (provider === undefined || model.length === 0 || pylonProvider(provider) === provider) return json;
+  return `${JSON.stringify({ ...profile, model: [pylonProvider(provider), ...model].join("/") }, null, "\t")}\n`;
 }
 
 /**
@@ -131,6 +138,7 @@ export function installMismatches(expected: InstalledAgentSetup, actual: Install
     piExtensions: "pi extension",
     piPackages: "pi package",
     shepherdrProfiles: "shepherdr profile",
+    piDefaults: "pi default",
   };
   const lines = Object.entries(what).flatMap(([key, label]) => {
     const want = expected[key as keyof InstalledAgentSetup];
@@ -155,16 +163,21 @@ export function installMismatches(expected: InstalledAgentSetup, actual: Install
 async function observe(): Promise<InstalledAgentSetup> {
   const all = JSON.parse((await run("claude", ["plugin", "list", "--json"])).stdout) as { id: string; version: string; scope: string; enabled: boolean }[];
   const listed = all.filter((p) => !p.id.endsWith("@builtin"));
-  const settingsFile = join(piAgent, "settings.json");
-  const settings = existsSync(settingsFile) ? (JSON.parse(await readFile(settingsFile, "utf8")) as { packages?: string[] }) : {};
+  const settings = await readPiSettings();
+  const packages = (settings.packages ?? []) as string[];
   return {
     plugins: listed.filter((p) => p.scope === "user").map((p) => `${p.id} ${p.version} ${p.enabled ? "enabled" : "disabled"}`).sort(),
     claudeSkills: await skillNames(skillDirs.claude),
     piSkills: await skillNames(skillDirs.pi),
     piExtensions: existsSync(piExtensions) ? (await readdir(piExtensions)).sort() : [],
-    piPackages: await Promise.all((settings.packages ?? []).map((entry) => installedPackage(entry))),
+    piPackages: await Promise.all(packages.map((entry) => installedPackage(entry))),
     shepherdrProfiles: existsSync(shepherdrProfiles) ? (await readdir(shepherdrProfiles)).sort() : [],
+    piDefaults: Object.values(piSettingsKeys).flatMap((key) => (settings[key] === undefined ? [] : [`${key} ${String(settings[key])}`])),
   };
+}
+
+async function readPiSettings(): Promise<Record<string, unknown>> {
+  return existsSync(piSettings) ? (JSON.parse(await readFile(piSettings, "utf8")) as Record<string, unknown>) : {};
 }
 
 /** A skill directory without a SKILL.md is listed with that said, so it never matches an expected name. */
@@ -222,16 +235,20 @@ async function localPackageGaps(dir: string): Promise<string[]> {
 
 /**
  * `pi --offline -p` loads every extension and package before it needs a model. With no login it then stops at the
- * missing credential, so that message is the pass, and an extension that throws is named instead. Which message
- * depends on the default provider the packages set: an API key, or an OAuth login such as Codex's.
+ * missing credential, so a line with that message is the pass, unless a line names an extension that threw, which pi
+ * starts with `Error:` at load and `Extension error` in a handler. It runs the settings' default model by name, because
+ * pi with no credential for its default falls back to any model it can call, and pi-claude-delegation's need none, so
+ * pi would run a turn through Claude instead. Which message depends on the provider: an API key, or an OAuth login.
  */
 async function piLoadFailure(): Promise<readonly string[]> {
+  const { defaultProvider, defaultModel } = await readPiSettings();
+  const model = typeof defaultProvider === "string" && typeof defaultModel === "string" ? ["--model", `${defaultProvider}/${defaultModel}`] : [];
   const output = await new Promise<string>((done) => {
-    const child = execFile("pi", ["--offline", "-p", "hi"], { env, cwd: "/", timeout: 90_000 }, (_err, stdout, stderr) => done(`${stdout}${stderr}`));
+    const child = execFile("pi", ["--offline", ...model, "-p", "hi"], { env, cwd: "/", timeout: 90_000 }, (_err, stdout, stderr) => done(`${stdout}${stderr}`));
     // pi reads a piped stdin as more prompt, so an open one never ends.
     child.stdin?.end();
   });
-  if (/^(?:No API key found|Not logged in)/.test(output)) return [];
+  if (/^(?:No API key found|Not logged in)/m.test(output) && !/^(?:Error:|Extension error)/m.test(output)) return [];
   return [`pi does not start cleanly: ${output.trim().split("\n").slice(0, 5).join(" | ")}`];
 }
 

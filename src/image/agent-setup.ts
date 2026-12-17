@@ -1,24 +1,27 @@
 /**
- * The Mac side of the pylon's agent setup: reads this Mac's Claude Code plugins, skills, pi packages, pi
- * extensions and pi-shepherdr profiles and captures them into a manifest file (by default
- * images/pylon/agent-setup/manifest.json, or --out <path> outside the repository), which the image build installs.
- *   node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...
- * It reads ~/.claude, ~/.pi, ~/.agents and the dotfiles repo they link into, asks the remotes what they hold, and
- * writes nothing but the manifest. It leaves out Nexus's own clients, each entry of `leaveOut` in the CLI config,
- * cli.json, and each --leave-out. A thin reader (readMacSetup) collects plain facts and a pure planner
- * (planAgentSetup) holds every policy.
+ * The capture of the pylon's agent setup: reads the pi layer of the dotfiles repo at one commit, and Claude Code's
+ * plugins and skills from ~/.claude or, with --keep-claude, from the current manifest, and captures them into a
+ * manifest file (by default images/pylon/agent-setup/manifest.json, or --out <path> outside the repository), which
+ * the image build installs.
+ *   node src/image/agent-setup.ts --dotfiles <https url> --commit <sha> [--keep-claude] [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...
+ * It fetches the commit into a scratch repository it removes, asks npm's registry when each version of a pi package
+ * written with no version was published, reads ~/.claude and the dotfiles repo it links into, asks the remotes what
+ * they hold, and writes nothing but the manifest. It leaves out Nexus's own clients, each entry of `leaveOut` in the
+ * CLI config, cli.json, and each --leave-out. Thin readers (readPiSource, readClaudeHome) collect plain facts and a
+ * pure planner (planAgentSetup) holds every policy.
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify, parseArgs } from "node:util";
 import { z } from "zod";
 import {
-  agentSetupManifest, asCommit, asDotfilesPath, asHttpsUrl, formatAgentSetup, parseAgentSetup,
-  type AgentSetup, type Commit, type DotfilesPath, type Harness, type HttpsUrl, type PiPackage, type PluginId,
+  agentSetupManifest, asCommit, asDotfilesPath, asHttpsUrl, basename, formatAgentSetup, parseAgentSetup, piSettingsKeys, pylonProvider,
+  semverPattern, type AgentSetup, type Commit, type DotfilesPath, type HttpsUrl, type PiDefaults, type PiPackage,
+  type PluginId,
 } from "../../images/pylon/agent-setup/manifest.ts";
 import { output as execOutput } from "../foundation/exec.ts";
 import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
@@ -33,7 +36,7 @@ export type PluginFiles = ReadonlyMap<string, string>;
 /** How the reader showed that a commit is on its remote, or why it could not. */
 type OriginEvidence = { shown: true; by: string } | { shown: false; why: string };
 
-type MacMarketplace =
+type HomeMarketplace =
   | { name: string; github: null }
   | {
     name: string;
@@ -48,79 +51,105 @@ type MacMarketplace =
     plugins: ReadonlyMap<string, PluginFiles | null>;
   };
 
-/** What the reader saw on this Mac, before any policy. Every realPath has its symlinks resolved. */
-export interface MacSetup {
-  /** The repo ~/.claude links into. tracked: `git ls-files`. changed: `git status -uall`, untracked included. Both repo-relative. */
-  dotfiles: { root: string; url: HttpsUrl; commit: Commit; onOrigin: OriginEvidence; tracked: ReadonlySet<string>; changed: ReadonlySet<string> };
-  claude: {
-    /** installed_plugins.json with settings.json `enabledPlugins`. files: the installPath, hashed as git hashes blobs. */
+/** Where the dotfiles repo keeps ~/.pi/agent. */
+export const piLayer = "common-config/common-dotfiles/pi/.pi/agent";
+
+/** What the reader saw in the dotfiles repo's pi layer at the commit, before any policy. Every path is in the repo. */
+export interface PiSource {
+  /** The commit's committer date, ISO 8601. */
+  committedAt: string;
+  /** settings.json `packages`, as written. */
+  packages: readonly string[];
+  /**
+   * Each npm package an entry names with no version: each version npm's registry lists, to when it was published, or
+   * why the registry did not list them, which matters only if the package is not left out.
+   */
+  npmReleases: ReadonlyMap<string, ReadonlyMap<string, string> | { unlisted: string }>;
+  /**
+   * An entry that is a path relative to ~/.pi/agent, to its path in the repo, when it resolves from the layer to
+   * something in the layer at the commit whose links stay in the repo.
+   */
+  localPackages: ReadonlyMap<string, string>;
+  /**
+   * Entries of extensions/ that pi discovers: all but dot entries and node_modules. loads: pi's auto-discovery loads
+   * it, being a .ts or .js file, or a directory whose package.json `pi.extensions` names a file that exists, or one
+   * with an index.ts or index.js. inRepo: it and all under it, through any link, is in the repo with no loop, so the
+   * image build can copy it.
+   */
+  extensions: readonly { name: string; path: string; loads: boolean; inRepo: boolean }[];
+  /**
+   * Directories of shepherdr/profiles but dot entries, sorted, and entries that link outside the repo. files: every
+   * regular file under it, by POSIX path, as text. links: every link under it, by POSIX path, to its target as
+   * written, never followed, since the image build copies the link, not what it reaches. inRepo: the entry, through
+   * any link, is in the repo; when it is not, files and links are empty.
+   */
+  shepherdrProfiles: readonly { name: string; path: string; files: ReadonlyMap<string, string>; links: ReadonlyMap<string, string>; inRepo: boolean }[];
+  /** settings.json's value under each of piSettingsKeys, as written. */
+  defaults: Partial<Record<keyof PiDefaults, unknown>>;
+  /**
+   * When the kept manifest's skills are pinned to another commit of the repo: that commit, and each skill's path to its
+   * git tree there (`kept`) and at this commit (`now`), null where it is no directory with a SKILL.md.
+   */
+  keptSkills?: { commit: Commit; trees: ReadonlyMap<string, { kept: string | null; now: string | null }> };
+}
+
+/** Where the Claude part comes from: ~/.claude, or with --keep-claude the current manifest's Claude part. */
+export type ClaudeSource =
+  | {
+    kind: "home";
+    /** The repo ~/.claude links into. tracked: `git ls-files`. changed: `git status -uall`, untracked included. Both repo-relative. */
+    dotfiles: { root: string; url: HttpsUrl; commit: Commit; tracked: ReadonlySet<string>; changed: ReadonlySet<string> };
+    /** installed_plugins.json with settings.json `enabledPlugins`. files: the installPath, hashed as git hashes blobs. Every realPath has its symlinks resolved. */
     plugins: readonly { id: string; version: string; enabled: boolean; files: PluginFiles }[];
     /** The marketplaces of the installed plugins, from known_marketplaces.json and each clone. */
-    marketplaces: readonly MacMarketplace[];
-    /** Entries of ~/.claude/skills that hold a SKILL.md. synced/ and dot entries hold none at top level. */
+    marketplaces: readonly HomeMarketplace[];
+    /** Entries of ~/.claude/skills that hold a SKILL.md, links resolved. synced/ and dot entries hold none at top level. */
     skills: readonly { name: string; realPath: string }[];
-    /** skillOverrides entries set to "off": not a capability on this Mac, so not shipped to Claude Code. */
+    /** skillOverrides entries set to "off": not a capability here, so not shipped to Claude Code. */
     skillsOff: ReadonlySet<string>;
-  };
-  pi: {
-    /** ~/.pi/agent/settings.json `packages`, as written. */
-    packages: readonly string[];
-    /** npm package name to the version under ~/.pi/agent/npm/node_modules. */
-    npmVersions: ReadonlyMap<string, string>;
-    /** A settings entry that is a local path, to its real path. */
-    localPackages: ReadonlyMap<string, string>;
-    /**
-     * Entries of ~/.pi/agent/extensions that pi discovers: all but dot entries and node_modules. loads: pi's
-     * auto-discovery loads it, being a .ts or .js file, or a directory whose package.json `pi.extensions` names a file
-     * that exists, or one with an index.ts or index.js.
-     */
-    extensions: readonly { name: string; realPath: string; loads: boolean }[];
-    /**
-     * ~/.pi/agent/skills and ~/.agents/skills entries that hold a SKILL.md, each realPath once, where pi finds it first,
-     * ~/.pi/agent/skills before ~/.agents/skills. loads: no `-` entry of skillSettings names that place the way pi
-     * matches one: as the directory or its SKILL.md, links unresolved, absolute or relative to its root's parent,
-     * ~/.pi/agent or ~/.agents.
-     */
-    skills: readonly { name: string; realPath: string; loads: boolean }[];
-    /** settings.json `skills`, as written. */
-    skillSettings: readonly string[];
-    /**
-     * Directories of ~/.pi/agent/shepherdr/profiles but dot entries, sorted, the directory's own link resolved. files:
-     * every regular file under it, by POSIX path, as text. links: every link under it, by POSIX path, to its target as
-     * written, never followed, since the image build copies the link from the dotfiles checkout, not what it reaches here.
-     */
-    shepherdrProfiles: readonly { name: string; realPath: string; files: ReadonlyMap<string, string>; links: ReadonlyMap<string, string> }[];
-  };
-  /** For the version skew note only. */
-  versions: { claudeCode: string; pi: string };
+    /** For the version skew note only. */
+    claudeCode: string;
+  }
+  | { kind: "kept"; file: string; setup: AgentSetup };
+
+export interface SetupSource {
+  /** --dotfiles and --commit: the one dotfiles commit the manifest pins, which the pi part was read from. */
+  dotfiles: { url: HttpsUrl; commit: Commit };
+  pi: PiSource;
+  claude: ClaudeSource;
 }
 
 export type Capture =
-  | { kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; notes: readonly string[] }
+  | {
+    kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; byDate: readonly string[]; notes: readonly string[];
+    /** Kept skills carried from the kept manifest's commit to the pi part's, and those whose files differ between the two. */
+    skillsMoved?: { from: Commit; changed: readonly string[] };
+  }
   | { kind: "refused"; problems: readonly string[] };
 
 /**
- * Pure. Ships every enabled plugin, pi package, loading pi extension, skill and shepherdr profile that `rules` does
- * not leave out.
+ * Pure. Ships every enabled plugin, Claude Code skill, pi package, loading pi extension and shepherdr profile, and the
+ * pi defaults, that `rules` does not leave out.
  * Refuses, listing every problem rather than the first, when an item would ship but:
- * - its real path is outside the dotfiles repo, or any file under it is uncommitted or changed there, or the
- *   dotfiles HEAD is not shown to be on origin. The build fetches the public repo, so only pushed, committed
- *   bytes can reach it;
+ * - it is a Claude Code skill whose real path is outside the dotfiles repo ~/.claude links into, or any file under it
+ *   is uncommitted or changed there. The build fetches the public repo, so only committed bytes can reach it;
+ * - the Claude Code skills come from another dotfiles repo or commit than the pi part: the manifest pins one;
  * - its marketplace is not a GitHub repo, or its HEAD is not shown to be on GitHub, or the plugin's installed copy
  *   differs from its directory at the marketplace's HEAD (Claude's .in_use and .orphaned_at markers aside): the fix
- *   is `claude plugin update <id>` on the Mac, then capture again;
- * - it is a pi package source other than npm: or a local path that exists, or an npm package with no installed version;
- * - it is a pi `skills` setting other than a `-path` exclusion, which the capture does not reproduce;
+ *   is `claude plugin update <id>`, then capture again;
+ * - it is a pi package source other than npm: or a path relative to ~/.pi/agent that the layer holds, or an npm
+ *   package whose version is not exact, or one written with no version that npm had no release of when the commit was
+ *   made. With no version, the newest release then ships, which a rerun picks again;
  * - it is a shepherdr profile that names something outside it or unknown to pi-shepherdr (profileProblems);
  * - its name differs from its directory's name, which is the name the image installs it under;
  * - two shipped skills, extensions or local packages share a name, or anything else the manifest parser refuses.
  * An extension entry that is also a local package ships once, as the package. Any other entry pi loads nothing from is
- * not a capability on this Mac, so it comes back as a leave-out saying so. A skill goes to Claude Code when
- * ~/.claude/skills has it and skillOverrides does not turn it off, and to pi when pi loads it from ~/.pi/agent/skills or
- * ~/.agents/skills. A pi-package leave-out npm:<name> matches that package whatever version its entry pins. A leave-out
- * that matches nothing comes back as a note, so a stale entry is visible without blocking a capture.
+ * no capability, so it comes back as a leave-out saying so. With --keep-claude the current manifest's plugins and its
+ * skills for Claude Code ship as they are, less what `rules` leaves out. A pi-package leave-out npm:<name> matches that
+ * package whatever version its entry pins. A leave-out that matches nothing comes back as a note, so a stale entry is
+ * visible without blocking a capture.
  */
-export function planAgentSetup(mac: MacSetup, rules: readonly LeaveOut[]): Capture {
+export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]): Capture {
   const problems: string[] = [];
   const matched = new Set<LeaveOut>();
   const leftOut = (kind: LeaveOutKind, name: string): boolean => {
@@ -128,26 +157,12 @@ export function planAgentSetup(mac: MacSetup, rules: readonly LeaveOut[]): Captu
     if (rule !== undefined) matched.add(rule);
     return rule !== undefined;
   };
-  const { dotfiles } = mac;
-  let fromDotfiles = false;
-  /**
-   * The item's path in the dotfiles repo, or null after recording why it cannot ship from there. A skill or an
-   * extension installs under its directory's name, so that name must be the one it has on this Mac.
-   */
-  const inDotfiles = (kind: LeaveOutKind, name: string, realPath: string, installedByName: boolean): DotfilesPath | null => {
-    fromDotfiles = true;
-    const what = leaveOutKinds[kind];
-    const rel = relative(dotfiles.root, realPath).split(sep).join("/");
-    if (rel === "" || rel === ".." || rel.startsWith("../")) {
-      problems.push(`${what} ${name}: ${realPath} is outside ${dotfiles.root}`);
-      return null;
-    }
-    const under = (path: string) => path === rel || path.startsWith(`${rel}/`);
-    if (![...dotfiles.tracked].some(under)) problems.push(`${what} ${name}: ${rel} is not committed in ${dotfiles.root}`);
-    else if ([...dotfiles.changed].some(under)) problems.push(`${what} ${name}: ${rel} has uncommitted changes in ${dotfiles.root}`);
-    if (installedByName && posix.basename(rel) !== name) problems.push(`${what} ${name}: it is ${rel}, which the image would install as ${posix.basename(rel)}`);
+  const { dotfiles, claude, pi } = source;
+  const short = dotfiles.commit.slice(0, 7);
+  /** The item's path as the manifest names it, or null after recording why it cannot. */
+  const repoPath = (kind: LeaveOutKind, name: string, path: string): DotfilesPath | null => {
     try {
-      return asDotfilesPath(rel, `${what} ${name}`);
+      return asDotfilesPath(path, `${leaveOutKinds[kind]} ${name}`);
     } catch (err) {
       problems.push((err as Error).message);
       return null;
@@ -156,99 +171,135 @@ export function planAgentSetup(mac: MacSetup, rules: readonly LeaveOut[]): Captu
 
   const plugins: { id: PluginId; version: string }[] = [];
   const marketplaces = new Map<string, AgentSetup["claude"]["marketplaces"][number]>();
-  for (const plugin of mac.claude.plugins) {
-    if (!plugin.enabled || leftOut("claude-plugin", plugin.id)) continue;
-    const at = plugin.id.lastIndexOf("@");
-    const [name, marketplaceName] = [plugin.id.slice(0, at), plugin.id.slice(at + 1)];
-    const marketplace = mac.claude.marketplaces.find((m) => m.name === marketplaceName);
-    if (marketplace === undefined) {
-      problems.push(`claude plugin ${plugin.id}: this Mac knows no marketplace ${marketplaceName}`);
-      continue;
-    }
-    if (marketplace.github === null) {
-      problems.push(`claude plugin ${plugin.id}: its marketplace ${marketplaceName} is not a GitHub repo, so the image build cannot fetch it`);
-      continue;
-    }
-    const short = marketplace.head.slice(0, 7);
-    const atHead = marketplace.plugins.get(name);
-    if (atHead === undefined) problems.push(`claude plugin ${plugin.id}: marketplace ${marketplaceName} at ${short} does not list it`);
-    else if (atHead === null) problems.push(`claude plugin ${plugin.id}: marketplace ${marketplaceName} lists it with a source outside the marketplace repo`);
-    else if (!samePluginFiles(plugin.files, atHead)) {
-      problems.push(`claude plugin ${plugin.id}: the installed copy differs from marketplace ${marketplaceName} at ${short}. Run \`claude plugin update ${plugin.id}\`, then capture again`);
-    } else plugins.push({ id: plugin.id as PluginId, version: plugin.version });
-    if (!marketplaces.has(marketplaceName)) {
-      if (!marketplace.onOrigin.shown) {
-        problems.push(`marketplace ${marketplaceName}: HEAD ${short} is not shown to be on GitHub (${marketplace.onOrigin.why}). Run \`claude plugin marketplace update ${marketplaceName}\`, then capture again`);
-      }
-      marketplaces.set(marketplaceName, { name: marketplaceName, url: `https://github.com/${marketplace.github}`, commit: marketplace.head });
-    }
-  }
-
-  for (const entry of mac.pi.skillSettings) {
-    if (!entry.startsWith("-")) problems.push(`pi skills setting ${JSON.stringify(entry)}: only -path exclusions are captured`);
-  }
-  const skillHarnesses = new Map<string, { names: Set<string>; for: Set<Harness> }>();
-  const addSkill = (harness: Harness, { name, realPath }: { name: string; realPath: string }) => {
-    const entry = skillHarnesses.get(realPath) ?? { names: new Set<string>(), for: new Set<Harness>() };
-    entry.names.add(name);
-    entry.for.add(harness);
-    skillHarnesses.set(realPath, entry);
-  };
-  for (const skill of mac.claude.skills) if (!mac.claude.skillsOff.has(skill.name)) addSkill("claude", skill);
-  for (const skill of mac.pi.skills) if (skill.loads) addSkill("pi", skill);
   const skills: AgentSetup["skills"][number][] = [];
-  for (const [realPath, { names, for: harnesses }] of skillHarnesses) {
-    const kept = [...names].filter((name) => !leftOut("skill", name));
-    if (kept.length === 0) continue;
-    const paths = kept.map((name) => inDotfiles("skill", name, realPath, true));
-    const [path] = paths;
-    if (path != null && !paths.includes(null)) skills.push({ path, for: [...harnesses] });
+  let skillsFrom: { where: string; url: HttpsUrl; commit: Commit } | undefined;
+  if (claude.kind === "kept") {
+    const { setup, file } = claude;
+    for (const plugin of setup.claude.plugins) {
+      if (leftOut("claude-plugin", plugin.id)) continue;
+      plugins.push(plugin);
+      const name = plugin.id.slice(plugin.id.lastIndexOf("@") + 1);
+      marketplaces.set(name, setup.claude.marketplaces.find((m) => m.name === name)!);
+    }
+    for (const skill of setup.skills) {
+      if (!leftOut("skill", basename(skill.path))) skills.push(skill);
+    }
+    if (setup.dotfiles !== undefined) skillsFrom = { where: file, ...setup.dotfiles };
+  } else {
+    for (const plugin of claude.plugins) {
+      if (!plugin.enabled || leftOut("claude-plugin", plugin.id)) continue;
+      const at = plugin.id.lastIndexOf("@");
+      const [name, marketplaceName] = [plugin.id.slice(0, at), plugin.id.slice(at + 1)];
+      const marketplace = claude.marketplaces.find((m) => m.name === marketplaceName);
+      if (marketplace === undefined) {
+        problems.push(`claude plugin ${plugin.id}: ~/.claude knows no marketplace ${marketplaceName}`);
+        continue;
+      }
+      if (marketplace.github === null) {
+        problems.push(`claude plugin ${plugin.id}: its marketplace ${marketplaceName} is not a GitHub repo, so the image build cannot fetch it`);
+        continue;
+      }
+      const head = marketplace.head.slice(0, 7);
+      const atHead = marketplace.plugins.get(name);
+      if (atHead === undefined) problems.push(`claude plugin ${plugin.id}: marketplace ${marketplaceName} at ${head} does not list it`);
+      else if (atHead === null) problems.push(`claude plugin ${plugin.id}: marketplace ${marketplaceName} lists it with a source outside the marketplace repo`);
+      else if (!samePluginFiles(plugin.files, atHead)) {
+        problems.push(`claude plugin ${plugin.id}: the installed copy differs from marketplace ${marketplaceName} at ${head}. Run \`claude plugin update ${plugin.id}\`, then capture again`);
+      } else plugins.push({ id: plugin.id as PluginId, version: plugin.version });
+      if (!marketplaces.has(marketplaceName)) {
+        if (!marketplace.onOrigin.shown) {
+          problems.push(`marketplace ${marketplaceName}: HEAD ${head} is not shown to be on GitHub (${marketplace.onOrigin.why}). Run \`claude plugin marketplace update ${marketplaceName}\`, then capture again`);
+        }
+        marketplaces.set(marketplaceName, { name: marketplaceName, url: `https://github.com/${marketplace.github}`, commit: marketplace.head });
+      }
+    }
+    const { root, tracked, changed } = claude.dotfiles;
+    for (const { name, realPath } of claude.skills) {
+      if (claude.skillsOff.has(name) || leftOut("skill", name)) continue;
+      const rel = relative(root, realPath).split(sep).join("/");
+      if (rel === "" || rel === ".." || rel.startsWith("../")) {
+        problems.push(`skill ${name}: ${realPath} is outside ${root}`);
+        continue;
+      }
+      const under = (path: string) => path === rel || path.startsWith(`${rel}/`);
+      if (![...tracked].some(under)) problems.push(`skill ${name}: ${rel} is not committed in ${root}`);
+      else if ([...changed].some(under)) problems.push(`skill ${name}: ${rel} has uncommitted changes in ${root}`);
+      if (posix.basename(rel) !== name) problems.push(`skill ${name}: it is ${rel}, which the image would install as ${posix.basename(rel)}`);
+      const path = repoPath("skill", name, rel);
+      if (path !== null) skills.push({ path, for: ["claude"] });
+    }
+    skillsFrom = { where: root, url: claude.dotfiles.url, commit: claude.dotfiles.commit };
+  }
+  let skillsMoved: { from: Commit; changed: string[] } | undefined;
+  if (skills.length > 0 && skillsFrom !== undefined && skillsFrom.url === dotfiles.url && skillsFrom.commit === pi.keptSkills?.commit) {
+    // Kept skills move to the pi part's commit, as the manifest pins one. Each must be there; a changed one is named.
+    skillsMoved = { from: skillsFrom.commit, changed: [] };
+    for (const skill of skills) {
+      const tree = pi.keptSkills.trees.get(skill.path);
+      if (tree?.now == null) problems.push(`skill ${basename(skill.path)}: ${skill.path} is no skill, a directory with a SKILL.md, in ${dotfiles.url} at ${short}, where the pi part comes from. Leave it out, or capture at ${skillsFrom.commit.slice(0, 7)}`);
+      else if (tree.now !== tree.kept) skillsMoved.changed.push(basename(skill.path));
+    }
+  } else if (skills.length > 0 && skillsFrom !== undefined && (skillsFrom.url !== dotfiles.url || skillsFrom.commit !== dotfiles.commit)) {
+    problems.push(`claude skills: they come from ${skillsFrom.url} at ${skillsFrom.commit.slice(0, 7)} (${skillsFrom.where}) and the pi part from ${dotfiles.url} at ${short}, but the manifest pins one dotfiles commit. Capture at the same commit, or leave the skills out`);
   }
 
   const packages: PiPackage[] = [];
-  for (const entry of mac.pi.packages) {
-    const name = npmName(entry);
-    if (leftOut("pi-package", name === null ? entry : `npm:${name}`)) continue;
-    const local = mac.pi.localPackages.get(entry);
-    if (name !== null) {
-      const version = mac.pi.npmVersions.get(name);
-      if (version === undefined) problems.push(`pi package ${entry}: no version of ${name} is installed under ~/.pi/agent/npm`);
-      else packages.push({ kind: "npm", name, version });
+  const byDate: string[] = [];
+  for (const entry of pi.packages) {
+    const npm = npmEntry(entry);
+    if (leftOut("pi-package", npm === null ? entry : `npm:${npm.name}`)) continue;
+    const local = pi.localPackages.get(entry);
+    if (npm !== null) {
+      const releases = npm.version === null ? pi.npmReleases.get(npm.name) ?? new Map<string, string>() : new Map<string, string>();
+      const version = "unlisted" in releases ? undefined : npm.version ?? versionAt(releases, pi.committedAt);
+      if ("unlisted" in releases) problems.push(`pi package ${entry}: npm's registry did not list the releases of ${npm.name} (${releases.unlisted})`);
+      else if (version == null) problems.push(`pi package ${entry}: npm has no release of ${npm.name} published by ${pi.committedAt}, when ${short} was committed`);
+      else if (!semverPattern.test(version)) problems.push(`pi package ${entry}: ${version} is not an exact version. Pin one, or write none for the newest release when the commit was made`);
+      else {
+        packages.push({ kind: "npm", name: npm.name, version });
+        if (npm.version === null) byDate.push(`${npm.name} ${version}`);
+      }
     } else if (local !== undefined) {
-      const path = inDotfiles("pi-package", entry, local, false);
+      const path = repoPath("pi-package", entry, local);
       if (path !== null) packages.push({ kind: "local", path });
-    } else problems.push(`pi package ${entry}: only npm: packages and local paths that exist are captured`);
+    } else problems.push(`pi package ${entry}: only npm: packages and paths relative to ~/.pi/agent that ${piLayer} holds at ${short} are captured`);
   }
 
-  const localPaths = new Set(mac.pi.localPackages.values());
+  const localPaths = new Set(pi.localPackages.values());
   const extensions: DotfilesPath[] = [];
   const loadNothing: LeaveOut[] = [];
-  for (const extension of mac.pi.extensions) {
-    if (localPaths.has(extension.realPath) || leftOut("pi-extension", extension.name)) continue;
+  for (const extension of pi.extensions) {
+    if (localPaths.has(extension.path) || leftOut("pi-extension", extension.name)) continue;
+    if (!extension.inRepo) {
+      problems.push(`pi extension ${extension.name}: ${extension.path} links outside the dotfiles repo, so the image build cannot copy it`);
+      continue;
+    }
     if (!extension.loads) {
       loadNothing.push({ kind: "pi-extension", name: extension.name, why: loadsNothing });
       continue;
     }
-    const path = inDotfiles("pi-extension", extension.name, extension.realPath, true);
+    const path = repoPath("pi-extension", extension.name, extension.path);
     if (path !== null) extensions.push(path);
   }
 
   const shepherdrProfiles: DotfilesPath[] = [];
-  for (const profile of mac.pi.shepherdrProfiles) {
+  for (const profile of pi.shepherdrProfiles) {
     if (leftOut("shepherdr-profile", profile.name)) continue;
-    const path = inDotfiles("shepherdr-profile", profile.name, profile.realPath, true);
+    if (!profile.inRepo) {
+      problems.push(`shepherdr profile ${profile.name}: ${profile.path} links outside the dotfiles repo, so the image build cannot copy it`);
+      continue;
+    }
+    const path = repoPath("shepherdr-profile", profile.name, profile.path);
     const defects = profileProblems(profile.name, profile.files, profile.links);
     problems.push(...defects);
     if (path !== null && defects.length === 0) shepherdrProfiles.push(path);
   }
 
-  if (fromDotfiles && !dotfiles.onOrigin.shown) {
-    problems.push(`dotfiles: HEAD ${dotfiles.commit.slice(0, 7)} is not shown to be on ${dotfiles.url} (${dotfiles.onOrigin.why}), so the image build may not fetch it. Push it, or fetch so this clone knows origin's branches`);
-  }
   const candidate: AgentSetup = {
     dotfiles: { url: dotfiles.url, commit: dotfiles.commit },
     claude: { marketplaces: [...marketplaces.values()], plugins },
-    pi: { packages, extensions, shepherdrProfiles },
+    // The parser below refuses a default that is not one pi takes.
+    pi: { packages, extensions, shepherdrProfiles, defaults: pi.defaults as PiDefaults },
     skills,
   };
   let setup: AgentSetup | undefined;
@@ -262,15 +313,31 @@ export function planAgentSetup(mac: MacSetup, rules: readonly LeaveOut[]): Captu
     kind: "captured",
     setup,
     leftOut: [...rules.filter((rule) => matched.has(rule)), ...loadNothing],
-    notes: rules.filter((rule) => !matched.has(rule)).map((rule) => `leave-out ${rule.kind}:${rule.name} matches nothing on this Mac`),
+    byDate,
+    notes: rules.filter((rule) => !matched.has(rule)).map((rule) => `leave-out ${rule.kind}:${rule.name} matches nothing to capture`),
+    ...(skillsMoved === undefined ? {} : { skillsMoved }),
   };
 }
 
 const loadsNothing = "pi loads nothing from it: it is not a .ts or .js file, nor a directory with a package.json pi.extensions file, index.ts or index.js";
 
-/** The package name of an npm: settings entry, whatever version it pins, as pi parses it; null for any other entry. */
-function npmName(entry: string): string | null {
-  return /^npm:\s*(@?[^@]+)/.exec(entry)?.[1]?.trim() ?? null;
+/** The package name of an npm: settings entry and the version it pins, if any, as pi parses it; null for any other entry. */
+function npmEntry(entry: string): { name: string; version: string | null } | null {
+  const match = /^npm:\s*(@?[^@]+)(?:@(.*))?$/.exec(entry.trim());
+  return match === null ? null : { name: match[1]!.trim(), version: match[2]?.trim() ?? null };
+}
+
+/**
+ * The newest release of a package published at `at` or before, given each version to when it was published, or null
+ * when there is none. A prerelease is no release. The same versions and date give the same answer on every rerun.
+ * It is the highest version, not npm's `latest` tag at that date, since the registry keeps no history of its tags, so
+ * a release a maintainer published under another tag, above `latest`, is the one picked.
+ */
+export function versionAt(published: ReadonlyMap<string, string>, at: string): string | null {
+  const parts = (version: string) => version.split(".").map(Number) as [number, number, number];
+  const releases = [...published].filter(([version, time]) => /^\d+\.\d+\.\d+$/.test(version) && Date.parse(time) <= Date.parse(at)).map(([version]) => parts(version));
+  releases.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+  return releases[0]?.join(".") ?? null;
 }
 
 const profileFields = new Set(["accepts", "blocking", "description", "model", "pi_args", "prepare", "prompt", "share_context", "thinking"]);
@@ -338,8 +405,8 @@ function samePluginFiles(installed: PluginFiles, atHead: PluginFiles): boolean {
   return files.length === atHead.size && files.every(([path, blob]) => atHead.get(path) === blob);
 }
 
-// The reader. Everything below only reads: git runs without optional locks, and nothing runs that updates a
-// marketplace, a plugin or a remote-tracking branch.
+// The readers. Everything below only reads, but for the scratch repository readPiSource fetches into and removes:
+// git runs without optional locks, and nothing runs that updates a marketplace, a plugin or a remote-tracking branch.
 
 const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
 const execFileAsync = promisify(execFile);
@@ -424,7 +491,8 @@ const claudeSettingsSchema = z.object({
   enabledPlugins: z.record(z.string(), z.boolean()).default({}),
   skillOverrides: z.record(z.string(), z.string()).default({}),
 });
-const piSettingsSchema = z.object({ packages: z.array(z.string()).default([]), skills: z.array(z.string()).default([]) });
+const piSettingsSchema = z.object({ packages: z.array(z.string()).default([]) }).catchall(z.unknown());
+const packumentSchema = z.object({ versions: z.record(z.string(), z.unknown()), time: z.record(z.string(), z.unknown()) });
 
 const readConfig = async <T>(path: string, schema: z.ZodType<T>): Promise<T> => parseJson(schema, await readFile(path, "utf8"), path);
 
@@ -448,11 +516,11 @@ async function profileTree(dir: string, prefix = "", tree = { files: new Map<str
 }
 
 /**
- * The shell: reads the Mac (git, Claude Code's and pi's JSON files, realpaths). It reads Claude Code's plugin files
- * rather than running `claude plugin list`, because a Claude Code start may update a marketplace with autoUpdate on.
- * Throws on a missing input.
+ * The Claude part of the reader: ~/.claude under `home` (git, Claude Code's JSON files, realpaths). It reads Claude
+ * Code's plugin files rather than running `claude plugin list`, because a Claude Code start may update a marketplace
+ * with autoUpdate on. Throws on a missing input.
  */
-async function readMacSetup(home: string): Promise<MacSetup> {
+async function readClaudeHome(home: string): Promise<ClaudeSource> {
   const claudeDir = join(home, ".claude");
   const root = (await git(await realpath(claudeDir), "rev-parse", "--show-toplevel")).trim();
   const url = httpsRemote((await git(root, "remote", "get-url", "origin")).trim());
@@ -475,10 +543,10 @@ async function readMacSetup(home: string): Promise<MacSetup> {
     }))));
   const known = await readConfig(join(claudeDir, "plugins", "known_marketplaces.json"), knownMarketplacesSchema);
   const marketplaceNames = [...new Set(plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))].sort();
-  const marketplaces = await Promise.all(marketplaceNames.flatMap((name): Promise<MacMarketplace>[] => {
+  const marketplaces = await Promise.all(marketplaceNames.flatMap((name): Promise<HomeMarketplace>[] => {
     const entry = known[name];
     if (entry === undefined) return [];
-    return [(async (): Promise<MacMarketplace> => {
+    return [(async (): Promise<HomeMarketplace> => {
       if (entry.source.source !== "github" || entry.source.repo === undefined) return { name, github: null };
       const dir = entry.installLocation;
       const head = asCommit((await git(dir, "rev-parse", "HEAD")).trim(), `marketplace ${name} HEAD`);
@@ -491,18 +559,22 @@ async function readMacSetup(home: string): Promise<MacSetup> {
     })()];
   }));
 
-  const version = async (command: string) => (await output(command, ["--version"])).trim().split(" ")[0]!;
   return {
-    dotfiles: { root, url, commit, onOrigin: await onOrigin(root, url, commit), tracked, changed },
-    claude: {
-      plugins: plugins.sort((a, b) => (a.id < b.id ? -1 : 1)),
-      marketplaces,
-      skills: await skillsIn(join(claudeDir, "skills")),
-      skillsOff: new Set(Object.entries(claudeSettings.skillOverrides).filter(([, v]) => v === "off").map(([k]) => k)),
-    },
-    pi: await readPiSetup(home),
-    versions: { claudeCode: await version("claude"), pi: await version("pi") },
+    kind: "home",
+    dotfiles: { root, url, commit, tracked, changed },
+    plugins: plugins.sort((a, b) => (a.id < b.id ? -1 : 1)),
+    marketplaces,
+    skills: await skillsIn(join(claudeDir, "skills")),
+    skillsOff: new Set(Object.entries(claudeSettings.skillOverrides).filter(([, v]) => v === "off").map(([k]) => k)),
+    claudeCode: (await output("claude", ["--version"])).trim().split(" ")[0]!,
   };
+}
+
+/** The current manifest, whose Claude part --keep-claude keeps: --out's file when it exists, else the recipe's. */
+async function readKeptClaude(recipe: ImageRecipe, out: string | undefined): Promise<ClaudeSource> {
+  if (out !== undefined && existsSync(out)) return { kind: "kept", file: out, setup: parseAgentSetup(await readFile(out, "utf8")) };
+  const file = relative(process.cwd(), join(pylonRecipeDir, agentSetupManifest));
+  return { kind: "kept", file, setup: parseAgentSetup(recipe.files.find((f) => f.path === agentSetupManifest)!.content) };
 }
 
 const piManifestSchema = z.object({ pi: z.object({ extensions: z.array(z.string()).catch([]) }) });
@@ -516,57 +588,101 @@ async function directoryLoads(dir: string): Promise<boolean> {
   return entries.some((entry) => existsSync(resolve(dir, entry))) || existsSync(join(dir, "index.ts")) || existsSync(join(dir, "index.js"));
 }
 
-/** The pi part of the reader. It reads only files under `home`: pi's settings, its npm installs and what it discovers. */
-export async function readPiSetup(home: string): Promise<MacSetup["pi"]> {
-  const piAgent = join(home, ".pi", "agent");
-  const piSettings = await readConfig(join(piAgent, "settings.json"), piSettingsSchema);
-  /** A settings path as pi resolves it: ~ is the home, and a relative path is under ~/.pi/agent. */
-  const settingPath = (path: string) => resolve(piAgent, path.trim().replace(/^~(?=\/|$)/, home));
-  const npmVersions = new Map<string, string>();
-  const localPackages = new Map<string, string>();
-  for (const entry of piSettings.packages) {
-    const name = npmName(entry);
-    if (name !== null) {
-      const packageJson = join(piAgent, "npm", "node_modules", name, "package.json");
-      if (existsSync(packageJson)) npmVersions.set(name, (await readConfig(packageJson, z.object({ version: z.string() }))).version);
-    } else if (!/^[a-z+]+:/.test(entry) && existsSync(settingPath(entry))) {
-      localPackages.set(entry, await realpath(settingPath(entry)));
+/**
+ * The pi part of the reader: fetches `commit` from `url` into a scratch repository, as the image build does, reads
+ * the pi layer there, and asks `releases` about each npm package an entry names with no version. Removes the scratch
+ * repository. Throws when the fetch or a read fails.
+ */
+export async function readPiSource(url: string, commit: Commit, releases = npmReleases, keptSkills?: { commit: Commit; paths: readonly string[] }): Promise<PiSource> {
+  const dir = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
+  try {
+    await git(dir, "init", "-q");
+    await git(dir, "fetch", "-q", "--depth", "1", url, commit);
+    await git(dir, "checkout", "-q", "--detach", "FETCH_HEAD");
+    const head = (await git(dir, "rev-parse", "HEAD")).trim();
+    if (head !== commit) throw new Error(`${url} at ${commit} checked out ${head}`);
+    const layer = join(dir, piLayer);
+    const repo = await realpath(dir);
+    /**
+     * Whether `path` and everything under it, through any link, is in the repo, as the image build's dereferencing
+     * copy needs. A link that loops back to a directory above it fails too, since that copy would never end.
+     */
+    const inRepo = async (path: string, above: readonly string[] = []): Promise<boolean> => {
+      const real = await realpath(path).catch(() => null);
+      if (real === null || !real.startsWith(`${repo}${sep}`) || above.includes(real)) return false;
+      if (!(await stat(real)).isDirectory()) return true;
+      for (const name of await readdir(real)) {
+        if (!(await inRepo(join(real, name), [...above, real]))) return false;
+      }
+      return true;
+    };
+    const settings = await readConfig(join(layer, "settings.json"), piSettingsSchema);
+    const unversioned = settings.packages.flatMap((entry) => {
+      const npm = npmEntry(entry);
+      return npm !== null && npm.version === null ? [npm.name] : [];
+    });
+    const localPackages = new Map<string, string>();
+    for (const entry of settings.packages) {
+      // pi resolves a relative path from ~/.pi/agent, which the layer is.
+      const path = posix.join(piLayer, entry.trim());
+      if (!/^(?:[a-z+]+:|[~/])/.test(entry.trim()) && path.startsWith(`${piLayer}/`) && await inRepo(join(dir, path))) localPackages.set(entry, path);
     }
+    const extensionsDir = join(layer, "extensions");
+    const discovered = (existsSync(extensionsDir) ? await readdir(extensionsDir) : []).filter((name) => !name.startsWith(".") && name !== "node_modules");
+    const extensions = await Promise.all(discovered.sort().map(async (name) => {
+      const full = join(extensionsDir, name);
+      const path = `${piLayer}/extensions/${name}`;
+      if (!(await inRepo(full))) return { name, path, loads: false, inRepo: false };
+      return { name, path, loads: (await stat(full)).isDirectory() ? await directoryLoads(full) : /\.[tj]s$/.test(name), inRepo: true };
+    }));
+    const profilesDir = join(layer, "shepherdr", "profiles");
+    const profileNames = existsSync(profilesDir) ? (await readdir(profilesDir)).filter((name) => !name.startsWith(".")).sort() : [];
+    const shepherdrProfiles = (await Promise.all(profileNames.map(async (name) => {
+      const full = join(profilesDir, name);
+      const path = `${piLayer}/shepherdr/profiles/${name}`;
+      // Only the entry itself: profileProblems judges each link under it.
+      const real = await realpath(full).catch(() => null);
+      if (real === null || !real.startsWith(`${repo}${sep}`)) return [{ name, path, files: new Map<string, string>(), links: new Map<string, string>(), inRepo: false }];
+      return (await stat(full)).isDirectory() ? [{ name, path, ...(await profileTree(full)), inRepo: true }] : [];
+    }))).flat();
+    return {
+      committedAt: (await git(dir, "show", "-s", "--format=%cI", "HEAD")).trim(),
+      packages: settings.packages,
+      npmReleases: new Map(await Promise.all(unversioned.map(async (name) => [name, await releases(name).catch((err: Error) => ({ unlisted: err.message }))] as const))),
+      localPackages,
+      extensions,
+      shepherdrProfiles,
+      defaults: Object.fromEntries(Object.entries(piSettingsKeys).flatMap(([key, setting]) => (settings[setting] === undefined ? [] : [[key, settings[setting]]]))),
+      ...(keptSkills === undefined ? {} : { keptSkills: { commit: keptSkills.commit, trees: await skillTrees(dir, url, commit, keptSkills) } }),
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
-  const extensionsDir = join(piAgent, "extensions");
-  const discovered = (existsSync(extensionsDir) ? await readdir(extensionsDir) : []).filter((name) => !name.startsWith(".") && name !== "node_modules");
-  const extensions = await Promise.all(discovered.sort().map(async (name) => {
-    const realPath = await realpath(join(extensionsDir, name));
-    return { name, realPath, loads: (await stat(realPath)).isDirectory() ? await directoryLoads(realPath) : /\.[tj]s$/.test(name) };
-  }));
-  const excluded = piSettings.skills.filter((entry) => entry.startsWith("-")).map((entry) => {
-    const path = entry.slice(1).replace(/^\.\//, "");
-    return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
-  });
-  const piSkills = (await Promise.all([piAgent, join(home, ".agents")].map(async (root) =>
-    (await skillsIn(join(root, "skills"))).map((skill) => {
-      const dir = join(root, "skills", skill.name);
-      const forms = [dir, join(dir, "SKILL.md")].flatMap((path) => [path, relative(root, path)]);
-      return { ...skill, loads: !excluded.some((path) => forms.includes(path)) };
-    }))))
-    .flat()
-    .filter((skill, i, all) => all.findIndex((s) => s.realPath === skill.realPath) === i);
-  const profilesDir = join(piAgent, "shepherdr", "profiles");
-  const profileNames = existsSync(profilesDir) ? (await readdir(profilesDir)).filter((name) => !name.startsWith(".")).sort() : [];
-  const shepherdrProfiles = (await Promise.all(profileNames.map(async (name) => {
-    const realPath = await realpath(join(profilesDir, name));
-    return (await stat(realPath)).isDirectory() ? [{ name, realPath, ...(await profileTree(realPath)) }] : [];
-  }))).flat();
+}
 
-  return {
-    packages: piSettings.packages,
-    npmVersions,
-    localPackages,
-    extensions,
-    skills: piSkills,
-    skillSettings: piSettings.skills,
-    shepherdrProfiles,
+/**
+ * Each of `kept.paths` to its git tree at `kept.commit`, which this fetches beside `commit`, and at `commit`: null where
+ * it is no skill there, a directory with a SKILL.md file, which the image's install check asks of each.
+ */
+async function skillTrees(dir: string, url: string, commit: Commit, kept: { commit: Commit; paths: readonly string[] }) {
+  await git(dir, "fetch", "-q", "--depth", "1", url, kept.commit);
+  const tree = async (at: Commit, path: string) => {
+    const hasSkill = /^\d+ blob [0-9a-f]+\t/.test(await git(dir, "ls-tree", at, "--", `${path}/SKILL.md`));
+    return hasSkill ? /^\d+ tree ([0-9a-f]+)\t/.exec(await git(dir, "ls-tree", at, "--", path))?.[1] ?? null : null;
   };
+  return new Map(await Promise.all(kept.paths.map(async (path) => [path, { kept: await tree(kept.commit, path), now: await tree(commit, path) }] as const)));
+}
+
+/** Each version npm's registry lists for `name`, to when it was published. */
+async function npmReleases(name: string): Promise<ReadonlyMap<string, string>> {
+  const url = `https://registry.npmjs.org/${name.replace("/", "%2F")}`;
+  const response = await fetch(url, { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  const { versions, time } = parseJson(packumentSchema, await response.text(), url);
+  return new Map(Object.keys(versions).flatMap((version) => {
+    const published = time[version];
+    return typeof published === "string" ? [[version, published]] : [];
+  }));
 }
 
 /** `<kind>:<name>`, split at the first colon, since pi package names such as npm:x carry their own. */
@@ -580,20 +696,31 @@ export function parseLeaveOut(flag: string): LeaveOut {
 }
 
 /** The lines after the first: what ships, what is left out and why, and anything worth a look. */
-export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, mac: MacSetup, pins: ImageRecipe["pins"]): string {
+export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, source: SetupSource, pins: ImageRecipe["pins"]): string {
   const { setup } = capture;
-  const evidence = mac.dotfiles.onOrigin.shown ? `, on origin by ${mac.dotfiles.onOrigin.by}` : "";
-  const forHarness = (h: Harness) => setup.skills.filter((s) => s.for.includes(h)).length;
+  const { claude, pi } = source;
+  const at = `${source.dotfiles.url} at ${source.dotfiles.commit.slice(0, 7)}`;
   const notes = [
     ...capture.notes,
-    ...(mac.versions.claudeCode === pins.claudeCode ? [] : [`this Mac runs Claude Code ${mac.versions.claudeCode} and the image pins ${pins.claudeCode} (pins.json is yours to change)`]),
-    ...(mac.versions.pi === pins.pi ? [] : [`this Mac runs pi ${mac.versions.pi} and the image pins ${pins.pi} (pins.json is yours to change)`]),
+    ...(claude.kind === "kept" || claude.claudeCode === pins.claudeCode ? [] : [`this machine runs Claude Code ${claude.claudeCode} and the image pins ${pins.claudeCode} (pins.json is yours to change)`]),
+  ];
+  const { provider, model, thinkingLevel } = setup.pi.defaults;
+  const defaults = [
+    ...(provider === undefined ? [] : [`provider ${provider}${pylonProvider(provider) === provider ? "" : ` (${pylonProvider(provider)} in a pylon)`}`]),
+    ...(model === undefined ? [] : [`model ${model}`]),
+    ...(thinkingLevel === undefined ? [] : [`thinking level ${thinkingLevel}`]),
   ];
   const rows: [string, readonly string[]][] = [
-    ...(setup.dotfiles === undefined ? [] : [["dotfiles", [`${setup.dotfiles.url} at ${setup.dotfiles.commit.slice(0, 7)}${evidence}`]] as [string, readonly string[]]]),
-    ["claude", setup.claude.plugins.map((p) => `${p.id} ${p.version}`)],
-    ["skills", [`${setup.skills.length}: ${forHarness("claude")} for Claude Code, ${forHarness("pi")} for pi`]],
-    ["pi", [`${setup.pi.packages.length} packages, ${setup.pi.extensions.length} extensions, ${setup.pi.shepherdrProfiles.length} shepherdr profiles`]],
+    ["claude", [claude.kind === "kept" ? `kept from ${claude.file}` : "read from ~/.claude", ...setup.claude.plugins.map((p) => `${p.id} ${p.version}`)]],
+    ["skills", [
+      `${setup.skills.filter((s) => s.for.includes("claude")).length} for Claude Code, ${setup.skills.filter((s) => s.for.includes("pi")).length} for pi`,
+      ...(capture.skillsMoved === undefined ? [] : [
+        `moved from ${capture.skillsMoved.from.slice(0, 7)} to ${source.dotfiles.commit.slice(0, 7)}: ${capture.skillsMoved.changed.length === 0 ? "none changed" : `changed ${capture.skillsMoved.changed.join(", ")}`}`,
+      ]),
+    ]],
+    ["pi", [`${at}: ${setup.pi.packages.length} packages, ${setup.pi.extensions.length} extensions, ${setup.pi.shepherdrProfiles.length} shepherdr profiles`]],
+    ["defaults", [defaults.length === 0 ? "none" : defaults.join(", ")]],
+    ["npm", capture.byDate.length === 0 ? [] : [`the newest release by ${pi.committedAt}, when the commit was made:`, ...capture.byDate]],
     ["left out", capture.leftOut.map((rule) => `${leaveOutKinds[rule.kind]} ${rule.name}: ${rule.why}`)],
     ["note", notes],
   ];
@@ -601,6 +728,9 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
 }
 
 export interface AgentSetupArgs {
+  dotfiles: HttpsUrl;
+  commit: Commit;
+  keepClaude: boolean;
   dryRun: boolean;
   out?: string;
   leaveOut: LeaveOut[];
@@ -610,16 +740,23 @@ export function parseAgentSetupArgs(argv: readonly string[]): AgentSetupArgs {
   const { values } = parseArgs({
     args: [...argv],
     options: {
+      "dotfiles": { type: "string" },
+      "commit": { type: "string" },
+      "keep-claude": { type: "boolean" },
       "dry-run": { type: "boolean" },
       "out": { type: "string" },
       "leave-out": { type: "string", multiple: true },
     },
     strict: true,
   });
+  if (values.dotfiles === undefined || values.commit === undefined) throw new Error("--dotfiles and --commit name the dotfiles repo and the commit to capture");
   if (values.out !== undefined && values.out.trim() === "") {
     throw new Error("--out takes a file path, such as /etc/nexus/agent-setup.json");
   }
   return {
+    dotfiles: httpsRemote(values.dotfiles),
+    commit: asCommit(values.commit, "--commit"),
+    keepClaude: values["keep-claude"] === true,
     dryRun: values["dry-run"] === true,
     ...(values.out === undefined ? {} : { out: values.out }),
     leaveOut: (values["leave-out"] ?? []).map(parseLeaveOut),
@@ -679,7 +816,7 @@ if (import.meta.main) {
   try {
     args = parseAgentSetupArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(`${(err as Error).message}\nusage: node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...`);
+    console.error(`${(err as Error).message}\nusage: node src/image/agent-setup.ts --dotfiles <https url> --commit <sha> [--keep-claude] [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...`);
     process.exit(64);
   }
   let rules: readonly LeaveOut[];
@@ -689,16 +826,25 @@ if (import.meta.main) {
     console.error((err as Error).message);
     process.exit(64);
   }
-  const mac = await readMacSetup(homedir());
-  const capture = planAgentSetup(mac, rules);
+  const recipe = await loadImageRecipe();
+  const claude = args.keepClaude ? await readKeptClaude(recipe, args.out) : await readClaudeHome(homedir());
+  const kept = claude.kind === "kept" ? claude.setup : undefined;
+  const carried = kept?.dotfiles !== undefined && kept.dotfiles.url === args.dotfiles && kept.dotfiles.commit !== args.commit && kept.skills.length > 0
+    ? { commit: kept.dotfiles.commit, paths: kept.skills.map((skill) => skill.path) }
+    : undefined;
+  const source: SetupSource = {
+    dotfiles: { url: args.dotfiles, commit: args.commit },
+    pi: await readPiSource(args.dotfiles, args.commit, undefined, carried),
+    claude,
+  };
+  const capture = planAgentSetup(source, rules);
   if (capture.kind === "refused") {
     process.stderr.write(`${capture.problems.map((p) => `  ${p}\n`).join("")}Wrote nothing: ${capture.problems.length} problems above.\n`);
     process.exit(1);
   }
-  const recipe = await loadImageRecipe();
   const manifest = formatAgentSetup(capture.setup);
   const result = await writeCapturedSetup(manifest, recipe, { ...(args.out === undefined ? {} : { out: args.out }), dryRun: args.dryRun });
   process.stdout.write(result.message);
-  process.stdout.write(captureSummary(capture, mac, recipe.pins));
+  process.stdout.write(captureSummary(capture, source, recipe.pins));
 }
 

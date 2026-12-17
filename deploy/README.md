@@ -320,7 +320,7 @@ Existing single-person installs without `people` in `control.json` keep running 
 
    If the new release fails its health check after it has migrated the registry, the deployer refuses to roll back and leaves `control-current` on the new release, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) describes. If it fails before migrating the registry, the deployer rolls back as usual. Once the registry is migrated, a control plane from before this release refuses to open it because schema version 61 is newer than its 60 (`src/control/db.ts`); going back requires restoring the backup taken before the upgrade, as [Restore a backup](#restore-a-backup) describes. Backups taken after the upgrade record `people` and `setups` folders in `manifest.json`, which an older release's manifest parser refuses, so keep the pre-upgrade backup until you are sure you will stay forward. Installs already on `multiplayer` apply entry 61 as a no-op.
 
-2. **Deploy, then rebuild and roll out the pylon image.** The pylon image recipe (`images/pylon/`) changes in this release, including updated pins, added tooling, and an empty default `images/pylon/agent-setup/manifest.json`. After `nexus deploy main --wait` reports healthy (and after adding `agentSetupFile` below, if you use one), rebuild and roll out the image:
+2. **Deploy, then rebuild and roll out the pylon image.** The pylon image recipe (`images/pylon/`) changes in this release, including updated pins, added tooling, and a default `images/pylon/agent-setup/manifest.json` that bakes no Claude Code plugins or skills. After `nexus deploy main --wait` reports healthy (and after adding `agentSetupFile` below, if you use one), rebuild and roll out the image:
 
    ```sh
    nexus image build --wait
@@ -330,7 +330,7 @@ Existing single-person installs without `people` in `control.json` keep running 
 3. **Migrate setup that was previously hard-coded in the repository.** Two personal settings moved out of the source tree:
 
    - **Claude worker first-prompt prefix:** no default skill prefix is hard-coded. Set your own for each harness with `nexus setup sync --prompt-prefix claude-code=/<skill>` (which also syncs your Claude and Codex config files, Antigravity's answers to its first-run screens, plugins, and skills to new pylons; pass `--prompt-prefix ""` to clear them). See [`setup sync`](../docs/cli.md#commands) and [Event stream and Claude workers](../docs/cli.md#event-stream-and-claude-workers).
-   - **External agent-setup image manifest:** `images/pylon/agent-setup/manifest.json` in the repository is now empty by default. If your install bakes pi packages, pi extensions, or pi-shepherdr profiles into the pylon image, capture an external manifest and point `agentSetupFile` in `/etc/nexus/control.json` at it, following the required order in [Build the pylon image](#build-the-pylon-image): deploy this release first while `agentSetupFile` is still absent from `control.json`, then add `agentSetupFile`, restart `nexus-control`, and build and roll out the image. Adding `agentSetupFile` before deploying prevents the older control plane from starting.
+   - **External agent-setup image manifest:** `images/pylon/agent-setup/manifest.json` in the repository bakes no Claude Code plugins or skills, and bakes the pi packages, extensions, shepherdr profiles and default model of the operator's dotfiles at one commit (see [Build the pylon image](#build-the-pylon-image)). If your install bakes a different pi setup, or none, capture an external manifest and point `agentSetupFile` in `/etc/nexus/control.json` at it, following the required order in [Build the pylon image](#build-the-pylon-image): deploy this release first while `agentSetupFile` is still absent from `control.json`, then add `agentSetupFile`, restart `nexus-control`, and build and roll out the image. Adding `agentSetupFile` before deploying prevents the older control plane from starting.
 
 ### The deployer's identity
 
@@ -745,22 +745,22 @@ The registry and the conversations come back as they were at the backup, so what
 
 ## Build the pylon image
 
-The repository ships an empty `images/pylon/agent-setup/manifest.json` by default, so a fresh install builds a clean base image with no personal setup baked in. Each person delivers their own Claude Code plugins and skills at pylon boot with `nexus setup sync`, without rebuilding the image.
+The repository's `images/pylon/agent-setup/manifest.json` bakes no Claude Code plugins or skills, so each person delivers their own at pylon boot with `nexus setup sync`, without rebuilding the image. It does bake the pi packages, extensions, shepherdr profiles and default model of the operator's dotfiles at one commit, because `nexus setup sync` carries none of pi's setup. An install that wants a clean pi, or another one, builds from an external manifest as below.
 
-Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), and pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons) — can be baked into an install's image through an external manifest file outside the repository.
+Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons), and pi's default provider, model and thinking level (whose `openai-codex` provider the image rewrites the same way) — can be baked into an install's image through an external manifest file outside the repository.
 
-To capture one on a Mac without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
+The capture reads the pi part from the pi layer of the public dotfiles repo, `common-config/common-dotfiles/pi/.pi/agent`, at the commit `--commit` names, and the Claude Code plugins and skills from `~/.claude`, or with `--keep-claude` from the current manifest. A pi package written with no version ships as the newest release npm had when that commit was made, so a rerun picks the same one. To capture a manifest without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
 
 ```sh
-node src/image/agent-setup.ts --out /path/to/agent-setup.json --dry-run
-node src/image/agent-setup.ts --out /path/to/agent-setup.json
+node src/image/agent-setup.ts --dotfiles https://github.com/<you>/dotfiles --commit <sha> --out /path/to/agent-setup.json --dry-run
+node src/image/agent-setup.ts --dotfiles https://github.com/<you>/dotfiles --commit <sha> --out /path/to/agent-setup.json
 ```
 
-The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
+The capture also takes pi-shepherdr's agent profiles from the layer's `shepherdr/profiles/`. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
 
-The capture prints what ships and what it leaves out. When something cannot ship, such as a skill not committed and pushed in the dotfiles repo or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
+The capture prints what ships and what it leaves out. When something cannot ship, such as a Claude Code skill not committed at that dotfiles commit, a pi package pinned to a version range, or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
 
-The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When the Mac runs another version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
+The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When it reads `~/.claude` on a machine that runs another Claude Code version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
 
 To use an external manifest, follow this order (required on an existing install running a release from before `agentSetupFile` existed):
 
@@ -776,7 +776,7 @@ nexus image rollout <image ID> --wait
 
 Do not add `agentSetupFile` to `/etc/nexus/control.json` before deploying a release that supports it: on an older release, the strict config parser rejects the unknown key (`Unrecognized key: "agentSetupFile"`) and `nexus-control` refuses to start, which also takes away the API that `nexus deploy` needs. If that happens, remove `agentSetupFile` from `/etc/nexus/control.json`, run `sudo systemctl start nexus-control`, deploy a release that supports the field with `nexus deploy main --wait`, and then add `agentSetupFile` back and restart `nexus-control`.
 
-After `nexus-control` is running with `agentSetupFile` configured, `nexus image build` reads the file on each build, so later manifest updates need no release deploy or control-plane restart (deploy with `nexus deploy main --wait` only when `images/pylon/` or `pins.json` changes). If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the empty manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's empty manifest.
+After `nexus-control` is running with `agentSetupFile` configured, `nexus image build` reads the file on each build, so later manifest updates need no release deploy or control-plane restart (deploy with `nexus deploy main --wait` only when `images/pylon/` or `pins.json` changes). If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the repository's manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's `images/pylon/agent-setup/manifest.json`, with the operator's pi setup described above.
 
 An external manifest keeps a setup out of the public repository, not confidential inside the cluster: its content is baked into the image at `/opt/nexus/agent-setup/manifest.json` — so every node that holds the image and every pylon booted from it can read the sources it names — and a build failure's log can show its path, package names, and repository URLs; a file under `/etc/nexus` is covered by the scheduled backup, and a file elsewhere is not.
 
