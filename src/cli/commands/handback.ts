@@ -20,7 +20,7 @@ import { settings } from "../config.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { pipe } from "../exec.ts";
 import { git, gitOr, settledTop, thisHost } from "../handoff-git.ts";
-import { fetchedOf, fetchSnapshot, land, occupied, realDir, refsOf, refuseNewWork, snapshotLine, snapshotScript, stateOf } from "../handback-git.ts";
+import { fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, occupied, realDir, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf } from "../handback-git.ts";
 import { origin, repoKey } from "../refs.ts";
 import { pollUntil, waitPollMs } from "../wait.ts";
 
@@ -94,7 +94,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       const branchGiven = str(v, "branch");
       // Every refusal this machine can make comes before the thread is touched.
       const top = await settledTop(cwd, "handback");
-      if (branchGiven !== undefined && await gitOr(top, ["check-ref-format", "--branch", branchGiven], null) === null) throw new UsageError(`--branch ${branchGiven} is not a branch name git takes`);
+      // check-ref-format expands a shorthand such as @{-1}, which would name another branch than the one checked.
+      if (branchGiven !== undefined && await gitOr(top, ["check-ref-format", "--branch", branchGiven], null) !== branchGiven) throw new UsageError(`--branch ${branchGiven} is not a branch name git takes as it is written`);
       const shown = await request(api, threadRoutes.show, { thread });
       const t = shown.thread;
       const project = (await request(api, projectRoutes.list, {})).find((p) => p.id === t.project);
@@ -115,44 +116,63 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       if (worker === undefined) throw new UsageError(`thread ${thread} has no worker, so it has no work to hand back`);
       const given = str(v, "worktree");
       const dir = given === undefined ? top : await realDir(resolve(cwd, given));
-      const resuming = fetched?.landing != null;
+      // A landing that did not finish is finished where it began, on its branch, and nowhere else.
+      const begun = await landingOf(top, thread);
+      if (begun !== null && begun.dir !== dir) throw new UsageError(`a handback of ${thread} began landing in ${begun.dir} and did not finish, so it lands there and nowhere else. Run nexus handback ${begun.dir === top ? "in it without --worktree" : `with --worktree ${begun.dir}`} to finish it`);
+      if (begun !== null && branchGiven !== undefined && branchGiven !== begun.branch) throw new UsageError(`a handback of ${thread} began landing on branch ${begun.branch} and did not finish, so it lands on that branch. Run nexus handback without --branch to finish it`);
       const fresh = given !== undefined && !await occupied(dir);
       if (given !== undefined && !fresh) {
         const [own, common, ours] = await Promise.all([gitOr(dir, ["rev-parse", "--show-toplevel"], null), gitOr(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], null), git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"])]);
         if (own === null || await realDir(own) !== dir || common === null || await realDir(common) !== await realDir(ours)) {
           throw new UsageError(`--worktree ${given} is a folder that is not empty and not a worktree of ${top}. Name a new folder`);
         }
+        await settledTop(dir, "handback");
       }
       const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
       try {
-        const state = fresh || resuming ? null : await stateOf(dir, scratch);
-        if (state !== null) await refuseNewWork(dir, state, worker.handoff?.git, fetched);
-        const note = (text: string) => io.stderr.write(`${text}\n`);
+        /** The landing folder's state, refused when it has work of its own. */
+        const measured = async () => {
+          const state = await stateOf(dir, scratch);
+          await refuseNewWork(dir, state, worker.handoff?.git, fetched);
+          return state;
+        };
+        if (!fresh && begun === null) await measured();
 
-        let snap: HandbackSnapshot;
-        let branch: string;
-        let landed: "now" | "before";
         // A begin refused fenced nothing, so there is no fence to lift.
-        await fence(api, io, thread).catch(async (err: unknown) => {
+        const fenced = await fence(api, io, thread).catch(async (err: unknown) => {
           if (err instanceof CliError && err.status === 409) throw err;
           throw await lifted(api, top, thread, dir, err);
         });
+        let snap: HandbackSnapshot;
+        let branch: string;
+        let landed: "now" | "before" = "now";
         try {
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
-          branch = branchGiven ?? snap.branch;
-          const there = state !== null && state.head === snap.git.head && state.index === snap.git.index && state.worktree === snap.git.worktree
-            && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch;
-          landed = there ? "before" : "now";
-          if (!there) await land(top, dir, thread, branch, snap, state?.worktree ?? null);
+          if (begun !== null) {
+            branch = begun.branch;
+            await land(top, thread, snap, begun, true, scratch);
+          } else {
+            branch = branchGiven ?? snap.branch;
+            // Measured again, as the person may have changed the folder while the work moved.
+            const state = fresh ? null : await measured();
+            if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
+            else await land(top, thread, snap, { dir, branch, ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+          }
         } catch (err) {
           throw await lifted(api, top, thread, dir, err);
         }
 
         const to = { host: thisHost(), path: dir };
         const kept = v.keep === true;
-        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to } });
-        if (snap.dropped.length > 0) note(`Left in the pylon, as links that point outside its worktree: ${snap.dropped.join(", ")}`);
+        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to } }).catch((err: unknown) => {
+          const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
+          const until = new Date(fenced.until).toLocaleString();
+          throw new CliError(failure.kind, `${failure.message}\nThe work landed in ${dir}, and the worker of ${thread} stays fenced until ${until}. ${kept
+            ? `\`nexus handback --cancel ${thread}\` lets it go on`
+            : `Run nexus handback again to archive the thread, or \`nexus handback --cancel ${thread}\` to let its worker go on`}`, failure.status, failure.code);
+        });
+        if (snap.dropped.length > 0) io.stderr.write(`Left in the pylon, as links that point outside its worktree: ${snap.dropped.join(", ")}\n`);
         return {
           json: { thread, from: snap.path, to, branch, head: snap.git.head, dropped: snap.dropped, landed, kept },
           text: [
@@ -174,7 +194,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
  */
 async function lifted(api: Api, top: string, thread: string, dir: string, err: unknown): Promise<CliError> {
   const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
-  const make = (text: string) => new CliError(failure.kind, `${failure.message}${/[.:]$/.test(failure.message) ? "" : "."}\n${text}`, failure.status, failure.code);
+  const said = failure.message.trimEnd();
+  const make = (text: string) => new CliError(failure.kind, `${said}${/[.:]$/.test(said) ? "" : "."}\n${text}`, failure.status, failure.code);
   if (await gitOr(top, ["rev-parse", "--verify", "--quiet", refsOf(thread).landing], null) !== null) {
     return make(`A landing in ${dir} began, so the worker of ${thread} stays fenced. Run nexus handback again to finish it, or \`nexus handback --cancel ${thread}\` to let the worker go on`);
   }

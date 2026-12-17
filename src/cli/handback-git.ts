@@ -5,7 +5,7 @@
  * does only what is left, so a run after one that died converges.
  */
 import { execFile } from "node:child_process";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { readdir, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
@@ -83,7 +83,7 @@ branch=$(git symbolic-ref --quiet --short HEAD) || refuse "HEAD is detached in $
 subs=$(git status --porcelain=v2 --ignore-submodules=none --untracked-files=no | awk '($1 == "1" || $1 == "2" || $1 == "u") && $3 ~ /^S/ { n = $1 == "1" ? 9 : $1 == "2" ? 10 : 11; p = $n; for (i = n + 1; i <= NF; i++) p = p " " $i; print "  " p }')
 [ -z "$subs" ] || refuse "a handback carries no submodule's own work, and these submodules of $chosen have changes or are at another commit than HEAD names. Commit, push and record them, or reset them, then hand back again:
 $subs"
-nested=$(git ls-files --others --exclude-standard | sed -n 's|^\\(.*\\)/$|  \\1|p')
+nested=$(git ls-files -z --others --exclude-standard | tr '\\0' '\\n' | sed -n 's|^\\(.*\\)/$|  \\1|p')
 [ -z "$nested" ] || refuse "a handback carries no repository inside the worktree, and these untracked folders of $chosen are repositories. Move them out, or ignore them, then hand back again:
 $nested"
 head=$(git rev-parse HEAD)
@@ -125,11 +125,11 @@ export const refsOf = (thread: string) => {
 };
 
 /** What an earlier handback of `thread` fetched here, as objects, or null when none did. */
-export async function fetchedOf(top: string, thread: string): Promise<(Handoff["git"] & { landing: string | null }) | null> {
+export async function fetchedOf(top: string, thread: string): Promise<Handoff["git"] | null> {
   const refs = refsOf(thread);
   const at = (ref: string) => gitOr(top, ["rev-parse", "--verify", "--quiet", ref], null);
-  const [head, index, worktree, landing] = await Promise.all([at(`${refs.head}^{commit}`), at(`${refs.index}^{tree}`), at(`${refs.worktree}^{tree}`), at(refs.landing)]);
-  return head === null || index === null || worktree === null ? null : { head, index, worktree, landing };
+  const [head, index, worktree] = await Promise.all([at(`${refs.head}^{commit}`), at(`${refs.index}^{tree}`), at(`${refs.worktree}^{tree}`)]);
+  return head === null || index === null || worktree === null ? null : { head, index, worktree };
 }
 
 /**
@@ -155,7 +155,7 @@ export async function stateOf(dir: string, scratch: string): Promise<Handoff["gi
   return { head, ...await treesOf(dir, scratch, "handback") };
 }
 
-const sameState = (a: Handoff["git"], b: Handoff["git"] | null | undefined) => b != null && a.head === b.head && a.index === b.index && a.worktree === b.worktree;
+export const sameState = (a: Handoff["git"], b: Handoff["git"] | null | undefined) => b != null && a.head === b.head && a.index === b.index && a.worktree === b.worktree;
 
 /**
  * Refuses a checkout a handback would overwrite work in. One may be landed in when nothing in it is new: it is clean,
@@ -195,32 +195,37 @@ async function refuseBranch(top: string, dir: string, branch: string, head: stri
   if (!ancestor) throw new UsageError(`branch ${branch} here is at ${tip.slice(0, 12)}, which is not in the history of the thread's ${head.slice(0, 12)}, so moving it would drop commits. --branch NAME lands the work on another branch`);
 }
 
+/** The paths in `dir` git ignores, as `git ls-files --others --ignored --directory` lists them, a folder it ignores whole with a slash at its end. */
+export async function ignoredIn(dir: string): Promise<string[]> {
+  return (await run("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: dir, maxBuffer: 64 << 20 })).stdout.split("\0").filter((path) => path !== "");
+}
+
 /**
- * Refuses the paths the landing's working tree adds to `dir`'s own, `from`, that are already there, as ignored files
- * are, since the landing would overwrite them.
+ * Refuses a landing that would write over a path `dir` ignores: the commit's checkout and the working tree's move write
+ * each path of `trees`, and with it each folder around one, so an ignored path that is one of them, is inside one, or
+ * holds one is lost.
  */
-async function refuseCollisions(dir: string, from: string, to: string): Promise<void> {
-  const changed = async (filter: string) => (await run("git", ["diff-tree", "-r", "-z", "--name-only", "--no-renames", `--diff-filter=${filter}`, from, to], { cwd: dir, maxBuffer: 64 << 20 })).stdout.split("\0").filter((path) => path !== "");
-  const [added, deleted] = await Promise.all([changed("A"), changed("D").then((paths) => new Set(paths))]);
-  const exists = (path: string) => lstat(join(dir, path)).then((s) => s, () => null);
-  const taken: string[] = [];
-  for (const path of added) {
-    if (await exists(path) !== null) taken.push(path);
-    else {
-      // A file in the way of a folder the landing makes is overwritten too, unless the landing deletes it.
+async function refuseIgnored(top: string, dir: string, ignored: readonly string[], trees: readonly string[]): Promise<void> {
+  if (ignored.length === 0) return;
+  const written = new Set<string>();
+  for (const tree of trees) {
+    for (const path of (await run("git", ["ls-tree", "-r", "-z", "--name-only", tree], { cwd: top, maxBuffer: 256 << 20 })).stdout.split("\0")) {
+      if (path === "") continue;
       const parts = path.split("/");
-      for (let i = 1; i < parts.length; i++) {
-        const above = parts.slice(0, i).join("/");
-        const found = await exists(above);
-        if (found === null) break;
-        if (!found.isDirectory() && !deleted.has(above)) { taken.push(above); break; }
-      }
+      for (let i = 1; i <= parts.length; i++) written.add(parts.slice(0, i).join("/"));
     }
   }
+  const taken = ignored.filter((entry) => {
+    const parts = entry.replace(/\/$/, "").split("/");
+    return parts.some((_, i) => written.has(parts.slice(0, i + 1).join("/")));
+  });
   if (taken.length === 0) return;
-  const shown = [...new Set(taken)];
-  throw new UsageError(`the thread's work adds ${shown.length === 1 ? "a path" : `${shown.length} paths`} that ${dir} already has outside what git tracks, as an ignored file or folder, and landing would overwrite ${shown.length === 1 ? "it" : "them"}: ${shown.slice(0, 10).join(", ")}${shown.length > 10 ? ", ..." : ""}. Move ${shown.length === 1 ? "it" : "them"} aside, or give --worktree DIR to land in a new worktree`);
+  const one = taken.length === 1;
+  throw new UsageError(`the thread's work writes ${one ? "a path" : `${taken.length} paths`} that ${dir} ignores and has, and landing would overwrite or delete ${one ? "it" : "them"}: ${taken.slice(0, 10).join(", ")}${taken.length > 10 ? ", ..." : ""}. Move ${one ? "it" : "them"} aside, or give --worktree DIR to land in a new worktree`);
 }
+
+/** An ignored path as a pattern of `git clean -e` that names it alone, anchored at the top. */
+const exactPattern = (path: string) => `/${path.replace(/[\\*?[]/g, "\\$&").replace(/ +$/, (spaces) => spaces.replaceAll(" ", "\\ "))}`;
 
 /** Whether `dir` exists and holds anything. */
 export const occupied = (dir: string) => readdir(dir).then((names) => names.length > 0, (err: NodeJS.ErrnoException) => {
@@ -229,20 +234,42 @@ export const occupied = (dir: string) => readdir(dir).then((names) => names.leng
 });
 
 /**
- * Lands the fetched snapshot in `dir` on `branch`. With no landing in progress it refuses first, with nothing changed:
- * a branch it cannot move, and paths it would overwrite, against `own`, the tree of `dir`'s working tree, or null for a
- * worktree it makes. Then it writes the `landing` ref, makes the worktree if `dir` is empty, puts the branch at the
- * commit, and the working tree and the index at their trees, as the pylon's seed does for a handoff, and deletes the
- * ref last. With the ref there, a run that died is finished: the branch is left where it is if it is checked out at the
- * commit, and the two tree moves, which converge from any point, run again.
+ * What the `landing` ref records while a landing is in progress: where it lands, on which branch, and the paths that
+ * folder ignored before it began, which the landing keeps even where the thread's `.gitignore` no longer ignores them.
  */
-export async function land(top: string, dir: string, thread: string, branch: string, snap: HandbackSnapshot, own: string | null): Promise<void> {
+export interface Landing { dir: string; branch: string; ignored: string[] }
+
+/** The landing of `thread` in progress in the repository at `top`, or null when none is. */
+export async function landingOf(top: string, thread: string): Promise<Landing | null> {
+  const ref = refsOf(thread).landing;
+  if (await gitOr(top, ["rev-parse", "--verify", "--quiet", ref], null) === null) return null;
+  const text = await git(top, ["cat-file", "blob", ref]).catch(() => "");
+  try {
+    const landing = JSON.parse(text) as Landing;
+    if (typeof landing.dir === "string" && typeof landing.branch === "string" && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
+  } catch { /* told below */ }
+  throw new CliError("failed", `${ref} holds no landing this nexus wrote. Delete it with git update-ref -d ${ref}, then run nexus handback again`);
+}
+
+/**
+ * Lands the fetched snapshot as `landing` says: in its folder, on its branch. With no landing in progress it refuses
+ * first, with nothing changed: a branch it cannot move, and an ignored path it would write over. Then it writes the
+ * `landing` ref, which records `landing`, makes the worktree if its folder is empty, puts the branch at the commit, and
+ * the working tree and the index at their trees, as the pylon's seed does for a handoff, and deletes the ref last.
+ * With the ref there, `resumed` is true and a run that died is finished: the branch is left where it is if it is
+ * checked out at the commit, and the two tree moves, which converge from any point, run again. `scratch` is a folder of
+ * the caller's.
+ */
+export async function land(top: string, thread: string, snap: HandbackSnapshot, landing: Landing, resumed: boolean, scratch: string): Promise<void> {
   const refs = refsOf(thread);
+  const { dir, branch, ignored } = landing;
   const { head, index, worktree } = snap.git;
-  if (await gitOr(top, ["rev-parse", "--verify", "--quiet", refs.landing], null) === null) {
+  if (!resumed) {
     await refuseBranch(top, dir, branch, head);
-    if (own !== null) await refuseCollisions(dir, own, worktree);
-    await git(top, ["update-ref", refs.landing, head]);
+    await refuseIgnored(top, dir, ignored, [head, worktree]);
+    const record = join(scratch, "landing.json");
+    await writeFile(record, JSON.stringify(landing));
+    await git(top, ["update-ref", refs.landing, await git(top, ["hash-object", "-w", record])]);
   }
   if (!await occupied(dir)) await git(top, ["worktree", "add", "--quiet", "--detach", dir, head]);
   // git in a folder that is not a checkout's top works on the checkout around it, which is not the one to land in.
@@ -254,7 +281,8 @@ export async function land(top: string, dir: string, thread: string, branch: str
     await git(dir, ["checkout", "--quiet", "--force", "-B", branch, head]);
   }
   await git(dir, ["read-tree", "--reset", "-u", worktree]);
-  await git(dir, ["clean", "-fdq"]);
+  // The thread's .gitignore may not ignore what this folder's did, and what it ignored is not the thread's to delete.
+  await git(dir, ["clean", "-fdq", ...ignored.flatMap((path) => ["-e", exactPattern(path)])]);
   await git(dir, ["read-tree", index]);
   await git(top, ["update-ref", "-d", refs.landing]);
 }

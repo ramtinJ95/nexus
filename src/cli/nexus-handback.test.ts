@@ -8,8 +8,8 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
@@ -49,10 +49,12 @@ async function handbackSetup(t: TestContext) {
   ].join("\n"));
   await chmod(join(shims, "git"), 0o755);
   let crashAtSnapshot = false;
+  let snapshotting = async () => {};
   const execs: string[] = [];
   s.probePipes(async (argv) => {
     const line = argv[2]!;
     execs.push(line);
+    if (line.startsWith("script=$(cat)")) await snapshotting();
     if (crashAtSnapshot && line.startsWith("script=$(cat)")) {
       crashAtSnapshot = false;
       process.kill(Number(await readFile(pidFile, "utf8")), "SIGKILL");
@@ -70,6 +72,8 @@ async function handbackSetup(t: TestContext) {
   });
   return {
     s, ends, thread, execs,
+    /** Runs `then` as each snapshot reaches the pylon, before it runs. */
+    onSnapshot(then: () => Promise<void>) { snapshotting = then; },
     /** `nexus handback` in `cwd`, the laptop checkout unless given, killed where `crash` says. */
     handback: (args: readonly string[] = [], crash: { before?: string; after?: string; snapshot?: true } = {}, cwd = ends.laptop.repo) => {
       crashAtSnapshot = crash.snapshot === true;
@@ -145,15 +149,17 @@ test("a handback lands back in the checkout the thread was handed off from, as i
   assert.equal(existsSync(join(laptop.repo, "notes.txt")), false, "the thread's state is what lands, and it had no notes.txt");
 });
 
-/** The tree of a checkout's working tree with its untracked files that are not ignored, as a handoff writes it. */
+/** The tree of a checkout's working tree with its untracked files that are not ignored, written outside its objects, as a handoff writes it. */
 async function worktreeTree(repo: string): Promise<string> {
-  const scratch = join(repo, ".git", "scratch-index");
-  await run("cp", [join(repo, ".git", "index"), scratch]);
-  const env = { ...process.env, GIT_INDEX_FILE: scratch };
-  await run("git", ["add", "--all"], { cwd: repo, env });
-  const tree = (await run("git", ["write-tree"], { cwd: repo, env })).stdout.trim();
-  await rm(scratch);
-  return tree;
+  const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-tree-"));
+  try {
+    await run("cp", [join(repo, ".git", "index"), join(scratch, "index")]);
+    const env = { ...process.env, GIT_INDEX_FILE: join(scratch, "index"), GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: join(repo, ".git", "objects") };
+    await run("git", ["add", "--all"], { cwd: repo, env });
+    return (await run("git", ["write-tree"], { cwd: repo, env })).stdout.trim();
+  } finally {
+    await rm(scratch, { recursive: true });
+  }
 }
 
 test("a handback refuses, before it touches the thread, a checkout of another repository, one with changes, one mid-merge, a folder that is no worktree, a bad branch name, and an archived thread it never landed", async (t) => {
@@ -176,7 +182,8 @@ test("a handback refuses, before it touches the thread, a checkout of another re
   await mkdir(join(h.ends.root, "busy"));
   await writeFile(join(h.ends.root, "busy", "x"), "x\n");
   await refused(["--worktree", join(h.ends.root, "busy")], `--worktree ${join(h.ends.root, "busy")} is a folder that is not empty and not a worktree of ${repo}\\. Name a new folder`);
-  await refused(["--branch", "bad..name"], "--branch bad\\.\\.name is not a branch name git takes");
+  await refused(["--branch", "bad..name"], "--branch bad\\.\\.name is not a branch name git takes as it is written");
+  await refused(["--branch", "@{-1}"], "--branch @\\{-1\\} is not a branch name git takes as it is written");
   await refused([], `${join(h.ends.root, "busy")} is not in a git checkout\\. Run nexus handback in a checkout of the repository the work goes to`, join(h.ends.root, "busy"));
   assert.deepEqual([h.kinds(), h.execs], [[], []], "nothing reached the pylon");
   assert.equal(h.worker().state, "started");
@@ -259,7 +266,7 @@ test("a handback refuses a branch it cannot move and a path it would overwrite, 
   // An untracked file of the pylon's that the laptop has, and ignores.
   await writeFile(join(repo, ".git", "info", "exclude"), "untracked.txt\n");
   await writeFile(join(repo, "untracked.txt"), "the laptop's own\n");
-  await refusedHere(`the thread's work adds a path that ${repo} already has outside what git tracks, as an ignored file or folder, and landing would overwrite it: untracked\\.txt\\. Move it aside, or give --worktree DIR to land in a new worktree`);
+  await refusedHere(`the thread's work writes a path that ${repo} ignores and has, and landing would overwrite or delete it: untracked\\.txt\\. Move it aside, or give --worktree DIR to land in a new worktree`);
 
   const landed = await h.handback(["--branch", "from-thread"]);
   assert.equal(landed.code, 64, "the collision holds under another branch name too");
@@ -324,4 +331,65 @@ test("--cancel lifts the fence a dead run left, and the worker goes on", async (
   const both = await h.s.spawned(["handback", "--cancel", "--keep", h.thread.id], {}, h.ends.laptop.repo);
   assert.equal(both.code, 64);
   assert.match(both.stderr, /--cancel lifts a fence and copies nothing, so it takes no other flag/);
+});
+
+test("a handback keeps what the checkout ignored: a path the thread writes over is refused, and one the thread's .gitignore no longer ignores stays", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo, git } = h.ends.laptop;
+  const p = h.ends.pylon.git;
+  // The thread commits secret.txt, then deletes it: the commit's checkout would write over the laptop's own.
+  await writeFile(join(h.ends.pylon.repo, "secret.txt"), "the thread's\n");
+  await p("add", "secret.txt");
+  await p("commit", "--quiet", "-m", "a secret");
+  await p("rm", "--quiet", "--cached", "secret.txt");
+  await rm(join(h.ends.pylon.repo, "secret.txt"));
+  await writeFile(join(repo, ".git", "info", "exclude"), "secret.txt\n");
+  await writeFile(join(repo, "secret.txt"), "the laptop's own\n");
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`the thread's work writes a path that ${repo} ignores and has, and landing would overwrite or delete it: secret\\.txt\\.`));
+  await p("reset", "--quiet", "--hard", "HEAD~1");
+  await writeFile(join(h.ends.pylon.repo, "staged.txt"), "staged\n");
+  await p("add", "staged.txt");
+
+  // The thread's .gitignore stops ignoring *.log, and the laptop has a log of its own.
+  await writeFile(join(h.ends.pylon.repo, ".gitignore"), "node_modules/\n");
+  await writeFile(join(repo, "local.log"), "the laptop's log\n");
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(await readFile(join(repo, "local.log"), "utf8"), "the laptop's log\n", "what the checkout ignored before is not the landing's to clean");
+  assert.equal(await readFile(join(repo, "secret.txt"), "utf8"), "the laptop's own\n");
+  assert.equal(await git("rev-parse", "HEAD"), await p("rev-parse", "HEAD"));
+});
+
+test("a landing that died is finished only where it began, on the branch it began on", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo, git } = h.ends.laptop;
+  const dir = join(h.ends.root, "landed");
+  await writeFile(join(repo, "mine.txt"), "work of the laptop's own\n");
+  const killed = await h.handback(["--worktree", dir], { after: "update-ref refs/" });
+  assert.equal(killed.code, null, killed.stderr);
+  const elsewhere = await h.handback();
+  assert.equal(elsewhere.code, 64);
+  assert.match(elsewhere.stderr, new RegExp(`a handback of ${h.thread.id} began landing in ${dir} and did not finish, so it lands there and nowhere else\\. Run nexus handback with --worktree ${dir} to finish it`));
+  const renamed = await h.handback(["--worktree", dir, "--branch", "other"]);
+  assert.equal(renamed.code, 64);
+  assert.match(renamed.stderr, /began landing on branch feature and did not finish, so it lands on that branch\. Run nexus handback without --branch to finish it/);
+  assert.equal(await git("status", "--porcelain"), "?? mine.txt", "the checkout it runs in is as it was");
+  const done = await h.handback(["--worktree", dir]);
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(dir), await factsOf(h.ends.pylon.repo));
+});
+
+test("a change made in the checkout while the work moved stops the landing, and the fence lifts", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo, git } = h.ends.laptop;
+  // The person saves a file while the pylon takes its snapshot.
+  h.onSnapshot(() => writeFile(join(repo, "README.md"), "saved meanwhile\n"));
+  const r = await h.handback();
+  assert.equal(r.code, 64, r.stderr);
+  assert.match(r.stderr, new RegExp(`${repo} has changes of its own`));
+  assert.match(r.stderr, new RegExp(`The fence of ${h.thread.id} is lifted, and its worker goes on\\.`));
+  assert.equal(await readFile(join(repo, "README.md"), "utf8"), "saved meanwhile\n");
+  assert.equal(await git("symbolic-ref", "--short", "HEAD"), "main");
 });
