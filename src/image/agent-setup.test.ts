@@ -190,7 +190,7 @@ const notesAtHead = blobs({ ".claude-plugin/plugin.json": "1", "hooks/hooks.json
 const nexusAtHead = blobs({ ".claude-plugin/plugin.json": "4" });
 const pstackAtHead = blobs({ "plugin.json": "5", "skills/how/SKILL.md": "6" });
 const skill = (dir: string, name: string) => ({ name, realPath: `${root}/${dir}/${name}` });
-const extension = (name: string, loads: boolean) => ({ name, path: `${extensions}/${name}`, loads });
+const extension = (name: string, loads: boolean) => ({ name, path: `${extensions}/${name}`, loads, inRepo: true });
 const shown = { shown: true, by: "git ls-remote" } as const;
 type Home = Extract<ClaudeSource, { kind: "home" }>;
 
@@ -209,7 +209,7 @@ function thisSource(): SetupSource & { claude: Home } {
         extension("atuin.ts", true), extension("herdr-agent-state.ts", true), extension("pi-better-openai-lite", false),
         extension("pi-vim", true), extension("pi-visualize-code-changes", false), extension("silly-messages.ts", true),
       ],
-      shepherdrProfiles: [{ name: "reviewer", path: `${profiles}/reviewer`, files: reviewer, links: new Map() }],
+      shepherdrProfiles: [{ name: "reviewer", path: `${profiles}/reviewer`, files: reviewer, links: new Map(), inRepo: true }],
       defaults: { provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high" },
     },
     claude: {
@@ -405,7 +405,7 @@ test("a committed Claude Code skill with uncommitted changes, or one outside the
 });
 
 const withProfile = (source: SetupSource, name: string, files: Record<string, string>, links: Record<string, string> = {}): SetupSource => withPi(source, {
-  shepherdrProfiles: [...source.pi.shepherdrProfiles, { name, path: `${profiles}/${name}`, files: new Map(Object.entries(files)), links: new Map(Object.entries(links)) }],
+  shepherdrProfiles: [...source.pi.shepherdrProfiles, { name, path: `${profiles}/${name}`, files: new Map(Object.entries(files)), links: new Map(Object.entries(links)), inRepo: true }],
 });
 
 test("a shepherdr profile that names something that cannot ship is refused, every defect named, and --leave-out shepherdr-profile lets the rest ship", () => {
@@ -626,7 +626,7 @@ test("the pi reader fetches the commit, reads the layer's packages, defaults and
   assert.deepEqual(pi.shepherdrProfiles, [{
     name: "reviewer", path: `${profiles}/reviewer`,
     files: new Map([["lib/util.mjs", "export {};"], ["profile.json", '{"prompt":"prompt.md"}'], ["prompt.md", "Review."]]),
-    links: new Map([["loop", "."], ["private.md", "/Users/me/private/prompt.md"]]),
+    links: new Map([["loop", "."], ["private.md", "/Users/me/private/prompt.md"]]), inRepo: true,
   }]);
   const { setup } = captured(planLayer({ ...pi, shepherdrProfiles: [] }, repo.commit));
   assert.deepEqual(setup.pi.packages, [{ kind: "npm", name: "@me/pi-ask", version: "0.0.16" }, { kind: "npm", name: "@me/pi-pinned", version: "2.0.1" }]);
@@ -919,4 +919,42 @@ test("writeCapturedSetup writes outside the repository with --out, respects --dr
   assert.equal(updated.after, dryUpdate.after);
   assert.equal(await readFile(out, "utf8"), second);
   assert.match(updated.message, new RegExp(`is now ${updated.after} \\(was ${created.after}\\)`));
+});
+
+test("a pi extension, local package or shepherdr profile that links outside the dotfiles repo is refused, since the image build copies from the repo alone", async (t) => {
+  const host = await tempDir("agent-setup-host-", t);
+  await writeFile(join(host, "index.ts"), "");
+  const repo = await dotfilesRepo(t, {
+    "settings.json": JSON.stringify({ packages: ["pkgs/linked", "pkgs/inside"] }),
+    "pkgs/linked": { link: host },
+    "pkgs/real/index.ts": "",
+    "pkgs/inside": { link: "real" },
+    "extensions/host-tool": { link: host },
+    "extensions/gone.ts": { link: "/nonexistent/gone.ts" },
+    "extensions/one.ts": "",
+    "shepherdr/profiles/host-profile": { link: host },
+    "shepherdr/profiles/gone": { link: "/nonexistent/profile" },
+    "shepherdr/profiles/reviewer/profile.json": "{}",
+  });
+  const pi = await readPiSource(repo.url, repo.commit, registry({}));
+  assert.deepEqual(problemsOf(planLayer(pi, repo.commit)), [
+    `pi package pkgs/linked: only npm: packages and paths relative to ~/.pi/agent that ${piLayer} holds at ${repo.commit.slice(0, 7)} are captured`,
+    `pi extension gone.ts: ${extensions}/gone.ts links outside the dotfiles repo, so the image build cannot copy it`,
+    `pi extension host-tool: ${extensions}/host-tool links outside the dotfiles repo, so the image build cannot copy it`,
+    `shepherdr profile gone: ${profiles}/gone links outside the dotfiles repo, so the image build cannot copy it`,
+    `shepherdr profile host-profile: ${profiles}/host-profile links outside the dotfiles repo, so the image build cannot copy it`,
+  ]);
+  const outside = ["pi-package:pkgs/linked", "pi-extension:gone.ts", "pi-extension:host-tool", "shepherdr-profile:gone", "shepherdr-profile:host-profile"];
+  const { setup } = captured(planLayer(pi, repo.commit, outside.map(parseLeaveOut)));
+  assert.deepEqual(setup.pi.packages, [{ kind: "local", path: `${piLayer}/pkgs/inside` }]);
+  assert.deepEqual(setup.pi.extensions, [`${extensions}/one.ts`]);
+  assert.deepEqual(setup.pi.shepherdrProfiles, [`${profiles}/reviewer`]);
+});
+
+test("a package npm's registry does not list is a problem only when it is not left out", async (t) => {
+  const repo = await dotfilesRepo(t, { "settings.json": JSON.stringify({ packages: ["npm:@me/private", "npm:@me/pi-ask"] }) });
+  const pi = await readPiSource(repo.url, repo.commit, registry({ "@me/pi-ask": { "0.0.16": "2026-12-01T00:00:00.000Z" } }));
+  assert.deepEqual(problemsOf(planLayer(pi, repo.commit)), ["pi package npm:@me/private: npm's registry did not list the releases of @me/private (npm has no @me/private)"]);
+  const { setup } = captured(planLayer(pi, repo.commit, [parseLeaveOut("pi-package:npm:@me/private")]));
+  assert.deepEqual(setup.pi.packages, [{ kind: "npm", name: "@me/pi-ask", version: "0.0.16" }]);
 });

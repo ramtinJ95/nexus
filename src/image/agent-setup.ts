@@ -60,25 +60,29 @@ export interface PiSource {
   committedAt: string;
   /** settings.json `packages`, as written. */
   packages: readonly string[];
-  /** Each npm package an entry names with no version: each version npm's registry lists, to when it was published. */
-  npmReleases: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /**
+   * Each npm package an entry names with no version: each version npm's registry lists, to when it was published, or
+   * why the registry did not list them, which matters only if the package is not left out.
+   */
+  npmReleases: ReadonlyMap<string, ReadonlyMap<string, string> | { unlisted: string }>;
   /**
    * An entry that is a path relative to ~/.pi/agent, to its path in the repo, when it resolves from the layer to
-   * something in the layer at the commit.
+   * something in the layer at the commit whose links stay in the repo.
    */
   localPackages: ReadonlyMap<string, string>;
   /**
    * Entries of extensions/ that pi discovers: all but dot entries and node_modules. loads: pi's auto-discovery loads
    * it, being a .ts or .js file, or a directory whose package.json `pi.extensions` names a file that exists, or one
-   * with an index.ts or index.js.
+   * with an index.ts or index.js. inRepo: it, through any link, is in the repo, so the image build can copy it.
    */
-  extensions: readonly { name: string; path: string; loads: boolean }[];
+  extensions: readonly { name: string; path: string; loads: boolean; inRepo: boolean }[];
   /**
-   * Directories of shepherdr/profiles but dot entries, sorted. files: every regular file under it, by POSIX path, as
-   * text. links: every link under it, by POSIX path, to its target as written, never followed, since the image build
-   * copies the link, not what it reaches.
+   * Directories of shepherdr/profiles but dot entries, sorted, and entries that link outside the repo. files: every
+   * regular file under it, by POSIX path, as text. links: every link under it, by POSIX path, to its target as
+   * written, never followed, since the image build copies the link, not what it reaches. inRepo: the entry, through
+   * any link, is in the repo; when it is not, files and links are empty.
    */
-  shepherdrProfiles: readonly { name: string; path: string; files: ReadonlyMap<string, string>; links: ReadonlyMap<string, string> }[];
+  shepherdrProfiles: readonly { name: string; path: string; files: ReadonlyMap<string, string>; links: ReadonlyMap<string, string>; inRepo: boolean }[];
   /** settings.json's value under each of piSettingsKeys, as written. */
   defaults: Partial<Record<keyof PiDefaults, unknown>>;
 }
@@ -227,8 +231,10 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
     if (leftOut("pi-package", npm === null ? entry : `npm:${npm.name}`)) continue;
     const local = pi.localPackages.get(entry);
     if (npm !== null) {
-      const version = npm.version ?? versionAt(pi.npmReleases.get(npm.name) ?? new Map(), pi.committedAt);
-      if (version === null) problems.push(`pi package ${entry}: npm has no release of ${npm.name} published by ${pi.committedAt}, when ${short} was committed`);
+      const releases = npm.version === null ? pi.npmReleases.get(npm.name) ?? new Map<string, string>() : new Map<string, string>();
+      const version = "unlisted" in releases ? undefined : npm.version ?? versionAt(releases, pi.committedAt);
+      if ("unlisted" in releases) problems.push(`pi package ${entry}: npm's registry did not list the releases of ${npm.name} (${releases.unlisted})`);
+      else if (version == null) problems.push(`pi package ${entry}: npm has no release of ${npm.name} published by ${pi.committedAt}, when ${short} was committed`);
       else if (!semverPattern.test(version)) problems.push(`pi package ${entry}: ${version} is not an exact version. Pin one, or write none for the newest release when the commit was made`);
       else {
         packages.push({ kind: "npm", name: npm.name, version });
@@ -245,6 +251,10 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
   const loadNothing: LeaveOut[] = [];
   for (const extension of pi.extensions) {
     if (localPaths.has(extension.path) || leftOut("pi-extension", extension.name)) continue;
+    if (!extension.inRepo) {
+      problems.push(`pi extension ${extension.name}: ${extension.path} links outside the dotfiles repo, so the image build cannot copy it`);
+      continue;
+    }
     if (!extension.loads) {
       loadNothing.push({ kind: "pi-extension", name: extension.name, why: loadsNothing });
       continue;
@@ -256,6 +266,10 @@ export function planAgentSetup(source: SetupSource, rules: readonly LeaveOut[]):
   const shepherdrProfiles: DotfilesPath[] = [];
   for (const profile of pi.shepherdrProfiles) {
     if (leftOut("shepherdr-profile", profile.name)) continue;
+    if (!profile.inRepo) {
+      problems.push(`shepherdr profile ${profile.name}: ${profile.path} links outside the dotfiles repo, so the image build cannot copy it`);
+      continue;
+    }
     const path = repoPath("shepherdr-profile", profile.name, profile.path);
     const defects = profileProblems(profile.name, profile.files, profile.links);
     problems.push(...defects);
@@ -555,7 +569,7 @@ async function directoryLoads(dir: string): Promise<boolean> {
 /**
  * The pi part of the reader: fetches `commit` from `url` into a scratch repository, as the image build does, reads
  * the pi layer there, and asks `releases` about each npm package an entry names with no version. Removes the scratch
- * repository. Throws when the fetch, a read or `releases` fails.
+ * repository. Throws when the fetch or a read fails.
  */
 export async function readPiSource(url: string, commit: Commit, releases = npmReleases): Promise<PiSource> {
   const dir = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
@@ -566,6 +580,12 @@ export async function readPiSource(url: string, commit: Commit, releases = npmRe
     const head = (await git(dir, "rev-parse", "HEAD")).trim();
     if (head !== commit) throw new Error(`${url} at ${commit} checked out ${head}`);
     const layer = join(dir, piLayer);
+    const repo = await realpath(dir);
+    /** Whether `path`, through any link, is something in the repo, as the image build's dereferencing copy needs. */
+    const inRepo = async (path: string) => {
+      const real = await realpath(path).catch(() => null);
+      return real !== null && real.startsWith(`${repo}${sep}`);
+    };
     const settings = await readConfig(join(layer, "settings.json"), piSettingsSchema);
     const unversioned = settings.packages.flatMap((entry) => {
       const npm = npmEntry(entry);
@@ -575,24 +595,28 @@ export async function readPiSource(url: string, commit: Commit, releases = npmRe
     for (const entry of settings.packages) {
       // pi resolves a relative path from ~/.pi/agent, which the layer is.
       const path = posix.join(piLayer, entry.trim());
-      if (!/^(?:[a-z+]+:|[~/])/.test(entry.trim()) && path.startsWith(`${piLayer}/`) && existsSync(join(dir, path))) localPackages.set(entry, path);
+      if (!/^(?:[a-z+]+:|[~/])/.test(entry.trim()) && path.startsWith(`${piLayer}/`) && await inRepo(join(dir, path))) localPackages.set(entry, path);
     }
     const extensionsDir = join(layer, "extensions");
     const discovered = (existsSync(extensionsDir) ? await readdir(extensionsDir) : []).filter((name) => !name.startsWith(".") && name !== "node_modules");
     const extensions = await Promise.all(discovered.sort().map(async (name) => {
       const full = join(extensionsDir, name);
-      return { name, path: `${piLayer}/extensions/${name}`, loads: (await stat(full)).isDirectory() ? await directoryLoads(full) : /\.[tj]s$/.test(name) };
+      const path = `${piLayer}/extensions/${name}`;
+      if (!(await inRepo(full))) return { name, path, loads: false, inRepo: false };
+      return { name, path, loads: (await stat(full)).isDirectory() ? await directoryLoads(full) : /\.[tj]s$/.test(name), inRepo: true };
     }));
     const profilesDir = join(layer, "shepherdr", "profiles");
     const profileNames = existsSync(profilesDir) ? (await readdir(profilesDir)).filter((name) => !name.startsWith(".")).sort() : [];
     const shepherdrProfiles = (await Promise.all(profileNames.map(async (name) => {
       const full = join(profilesDir, name);
-      return (await stat(full)).isDirectory() ? [{ name, path: `${piLayer}/shepherdr/profiles/${name}`, ...(await profileTree(full)) }] : [];
+      const path = `${piLayer}/shepherdr/profiles/${name}`;
+      if (!(await inRepo(full))) return [{ name, path, files: new Map<string, string>(), links: new Map<string, string>(), inRepo: false }];
+      return (await stat(full)).isDirectory() ? [{ name, path, ...(await profileTree(full)), inRepo: true }] : [];
     }))).flat();
     return {
       committedAt: (await git(dir, "show", "-s", "--format=%cI", "HEAD")).trim(),
       packages: settings.packages,
-      npmReleases: new Map(await Promise.all(unversioned.map(async (name) => [name, await releases(name)] as const))),
+      npmReleases: new Map(await Promise.all(unversioned.map(async (name) => [name, await releases(name).catch((err: Error) => ({ unlisted: err.message }))] as const))),
       localPackages,
       extensions,
       shepherdrProfiles,
