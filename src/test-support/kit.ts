@@ -4,7 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import fs, { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
@@ -18,6 +18,14 @@ import type { NodeCapacity, NodeObservation, PylonObservation } from "../protoco
 
 /** Whether `tar` is GNU tar, which artifact archives need for byte-stable output. */
 export const gnuTar = spawnSync("tar", ["--version"], { encoding: "utf8" }).stdout?.includes("GNU tar") === true;
+
+/** The processes whose HOME is `home`, such as a bridge or an outbox sender a test started detached. Linux only. */
+export function runningUnder(home: string): string[] {
+  if (process.platform !== "linux") return [];
+  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && (() => {
+    try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`HOME=${home}`); } catch { return false; }
+  })());
+}
 
 /** Waits for the check. The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
 export async function until(what: string, check: () => boolean | Promise<boolean>, timeoutMs = 60_000): Promise<void> {

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { tempDir, until } from "../test-support/kit.ts";
+import { runningUnder, tempDir, until } from "../test-support/kit.ts";
 
 const adapter = fileURLToPath(new URL("../../images/pylon/nexus-pi-acp.mjs", import.meta.url));
 const bridge = fileURLToPath(new URL("../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
@@ -158,10 +158,16 @@ test("with no sign-in, session/new fails and says so", async (t) => {
 });
 
 test("under the bridge, a Pi worker that names a model starts, its first reply entry is the model's, and a failed call is an error notice with Pi's text", { skip: process.platform !== "linux" && "the bridge listens on a Linux abstract socket" }, async (t) => {
-  const pi = await piHome(t);
+  // Registered first, so a failed teardown after it cannot leave the server holding the test process open.
   const server = createServer((req, res) => { req.resume(); req.on("end", () => res.end("{}")); }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });
+  const pi = await piHome(t);
+  // Registered after piHome's teardown, so it runs once that has ended the Pi under the bridge.
+  t.after(async () => {
+    await until("nothing the test started runs under its home", () => runningUnder(pi.home).length === 0, 5_000);
+    assert.equal(existsSync(pi.home), false);
+  });
   const env = { ...pi.env, NEXUS_API: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
   const workers = join(pi.home, "workers");
   const log = join(workers, "s-1.jsonl");
