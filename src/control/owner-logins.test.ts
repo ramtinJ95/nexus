@@ -56,7 +56,7 @@ test("an admin's edit of a shared project changes no host that receives an engin
   assert.deepEqual(boot.network.secrets, [
     { name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"], owner: true },
     { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true },
-    { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"], owner: true },
+    { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com", "chatgpt.com"], owner: true },
   ], "bob's tokens go only to their own hosts, whatever the project grants");
   assert.deepEqual(githubGuardOf(boot), { githubGuard: { defaultBranch: "main" } }, "bob's pylon boots behind the GitHub guard, with the project's default branch");
   assert.deepEqual(boot.gitIdentity, bobIdentity, "bob's commits are authored as the account of his GitHub login, not as the project says");

@@ -3,7 +3,7 @@
  * starts each from its launcher (probe/guest/launchers.ts), which holds the behaviour that cannot be data, such as a
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
-import { antigravityTokenGrant, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
+import { antigravityTokenGrant, chatgptAuthClaim as authClaim, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
 import type { BuildPins } from "./images.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 import { checkoutDir, helpersDir } from "../../images/pylon/nexus-contract.ts";
@@ -132,13 +132,15 @@ export const hookSessionId = `$(if command -v jq >/dev/null 2>&1; then jq -r .se
 const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
 
 /**
- * Sets pi's `openai` entry in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT sign-in whose access
- * token is the chatgpt login's placeholder, which the host swaps for the real token toward api.openai.com only. With no
- * refresh token and an expiry in 2100, pi never tries a refresh. It then trusts the checkout in ~/.pi/agent/trust.json,
- * so a pi that starts there asks nothing first.
+ * Sets pi's `openai` and `openai-codex` entries in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT
+ * sign-in whose access token is the chatgpt login's placeholder, which the host swaps for the real token toward the
+ * grant's hosts only. The placeholder is a JWT whose account claim is another placeholder (src/pylon-vm/chatgpt-login.ts),
+ * which `openai-codex` also records as its accountId. With no refresh token and an expiry in 2100, pi never tries a
+ * refresh. A placeholder that names no account leaves `openai-codex` out and fails the step, saying so. It then trusts
+ * the checkout in ~/.pi/agent/trust.json, so a pi that starts there asks nothing first.
  */
 const piChatgptLogin = [
-  "import json,os,sys",
+  "import base64,json,os,sys",
   "d=os.path.join(os.environ['HOME'],'.pi','agent')",
   "f=os.path.join(d,'auth.json')",
   `a=os.environ.get(${JSON.stringify(chatgptTokenGrant.name)})`,
@@ -163,9 +165,19 @@ const piChatgptLogin = [
   " os.chmod(tmp,0o600)",
   " os.replace(tmp,f)",
   "auth=load(f)",
+  "def account(t):",
+  " try:",
+  "  p=t.split('.')[1]",
+  `  v=json.loads(base64.urlsafe_b64decode(p+'='*(-len(p)%4)))[${JSON.stringify(authClaim)}]['chatgpt_account_id']`,
+  "  return v if isinstance(v,str) and v else None",
+  " except Exception: return None",
   "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':4102444800000}",
+  "acct=account(a)",
+  "if acct: auth['openai-codex']={'type':'oauth','access':a,'refresh':'','expires':4102444800000,'accountId':acct}",
   "put(f,auth)",
   `print("pi: signed in to ChatGPT as its openai provider")`,
+  "if acct: print('pi: signed in to ChatGPT as its openai-codex provider')",
+  `else: print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is no JWT that names a ChatGPT account, so openai-codex is not signed in`)})`,
   `c=os.path.realpath(${JSON.stringify(checkoutDir)})`,
   "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
   ` print("pi: refusing to trust root or HOME")`,
@@ -176,6 +188,7 @@ const piChatgptLogin = [
   " trust[c]=True",
   " put(t,trust)",
   `print("pi: trusts the checkout")`,
+  "sys.exit(0 if acct else 1)",
 ].join("\n");
 
 /**
@@ -229,8 +242,8 @@ export const agyLogin = `python3 -S -c ${q(agyLoginScript)} ${q(checkoutDir)}`;
  * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
  * is quoted or commented. Codex then reads a file that changed and holds the person's own TOML, and one it refuses is
  * put back as it was. Codex takes the chatgpt
- * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
- * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ * login's placeholder as an API key and sends it to the grant's first host, api.openai.com. The host swaps it for the
+ * real token toward the grant's hosts alone, so Codex never signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
  */
 const codexLogin = String.raw`
 const fs = require("node:fs");

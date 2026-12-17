@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { tempDir } from "../../test-support/kit.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { codexModel, harnessLoginCommand } from "../../protocol/harnesses.ts";
+import { tokenPlaceholder } from "../../pylon-vm/chatgpt-login.ts";
 
 const run = promisify(execFile);
 
@@ -49,7 +50,7 @@ test("pi's boot login trusts the checkout in trust.json, keeps every other decis
   const file = join(home, ".pi", "agent", "trust.json");
   await mkdir(join(home, ".pi", "agent"), { recursive: true });
   await writeFile(file, JSON.stringify({ "/elsewhere": false, [checkoutDir]: false }));
-  const login = () => run("bash", ["-c", harnessLoginCommand("pi")!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const login = () => run("bash", ["-c", harnessLoginCommand("pi")!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: tokenPlaceholder("nexus-chatgpt-account-0123") } });
   assert.match((await login()).stdout, /pi: trusts the checkout/);
   const once = await readFile(file, "utf8");
   assert.deepEqual(JSON.parse(once), { "/elsewhere": false, [checkoutDir]: true }, "the checkout is trusted and another path's decision stays");
