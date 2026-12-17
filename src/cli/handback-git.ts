@@ -5,7 +5,7 @@
  * does only what is left, so a run after one that died converges.
  */
 import { execFile } from "node:child_process";
-import { readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
@@ -206,14 +206,18 @@ export async function untrackedIn(dir: string): Promise<string[]> {
   return (await run("git", ["ls-files", "-z", "--others", "--exclude-standard"], { cwd: dir, maxBuffer: 64 << 20 })).stdout.split("\0").filter((path) => path !== "");
 }
 
+/** How git in `top` compares paths: in lower case when it ignores case, as one on macOS does, since its disk does. */
+async function keyIn(top: string): Promise<(path: string) => string> {
+  const folded = await gitOr(top, ["config", "--bool", "core.ignorecase"], "false") === "true";
+  return (path) => folded ? path.toLowerCase() : path;
+}
+
 /**
  * The files of `trees` with the objects they hold there, the folders around them, which a landing writes and makes,
- * and how to compare a path to them: in lower case in a checkout whose git ignores case, as one on macOS does, since
- * its disk does.
+ * and how to compare a path to them, as keyIn says.
  */
 async function writtenBy(top: string, trees: readonly string[]) {
-  const folded = await gitOr(top, ["config", "--bool", "core.ignorecase"], "false") === "true";
-  const key = (path: string) => folded ? path.toLowerCase() : path;
+  const key = await keyIn(top);
   const files = new Map<string, Set<string>>();
   const made = new Set<string>();
   for (const tree of trees) {
@@ -249,40 +253,77 @@ async function refuseIgnored(top: string, dir: string, ignored: readonly string[
   throw new UsageError(`the thread's work writes ${one ? "a path" : `${taken.length} paths`} that ${dir} ignores and has, and landing would overwrite or delete ${one ? "it" : "them"}: ${listed(taken)}. Move ${one ? "it" : "them"} aside, or give --worktree DIR to land in a new worktree`);
 }
 
-/** The objects `paths` in `dir` hold, as git would store them, by path. */
-async function objectsIn(dir: string, paths: readonly string[], scratch: string): Promise<Map<string, string>> {
-  const objects = new Map<string, string>();
+/**
+ * The objects the files `paths` in `dir` hold, as git would store them, by path. They are written under `scratch`, not
+ * into the repository, as they may be what it ignores.
+ */
+export async function objectsIn(dir: string, paths: readonly string[], scratch: string): Promise<Record<string, string>> {
+  const objects: Record<string, string> = {};
   if (paths.length === 0) return objects;
-  const index = join(scratch, "appeared.index");
-  await rm(index, { force: true });
-  const env = { ...process.env, GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: "1" };
-  await run("git", ["add", "--force", "--", ...paths], { cwd: dir, env, maxBuffer: 64 << 20 });
-  for (const entry of (await run("git", ["ls-files", "-s", "-z"], { cwd: dir, env, maxBuffer: 64 << 20 })).stdout.split("\0")) {
+  const at = await mkdtemp(join(scratch, "objects-"));
+  await mkdir(join(at, "objects"));
+  // A file of paths, as a command line has room for only so many.
+  await writeFile(join(at, "paths"), paths.join("\0"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(at, "index"), GIT_OBJECT_DIRECTORY: join(at, "objects"), GIT_LITERAL_PATHSPECS: "1" };
+  await run("git", ["add", "--force", `--pathspec-from-file=${join(at, "paths")}`, "--pathspec-file-nul"], { cwd: dir, env, maxBuffer: 64 << 20 });
+  for (const entry of (await run("git", ["ls-files", "-s", "-z"], { cwd: dir, env, maxBuffer: 256 << 20 })).stdout.split("\0")) {
     const tab = entry.indexOf("\t");
-    if (tab > 0) objects.set(entry.slice(tab + 1), entry.slice(0, tab).split(" ")[1]!);
+    if (tab > 0) objects[entry.slice(tab + 1)] = entry.slice(0, tab).split(" ")[1]!;
   }
   return objects;
 }
 
+/** Whether `path`, compared as `key` does, is one of `kept`, the paths a landing's folder ignored, or under one. */
+const keptBy = (kept: readonly string[], key: (path: string) => string) => {
+  const entries = kept.map((entry) => key(entry.replace(/\/$/, "")));
+  return (path: string) => {
+    const at = key(path.replace(/\/$/, ""));
+    return entries.some((entry) => at === entry || at.startsWith(`${entry}/`));
+  };
+};
+
 /**
- * Refuses to finish a landing over files that appeared in its folder since it began, as after a crash and a cancel,
- * which its tree moves and its clean would overwrite or delete: any file not tracked there, ignored or not, that was
- * not untracked when it began, is not under a path it ignored then, and does not hold what `trees` put at its path.
+ * Refuses to finish a landing over files that appeared or changed in its folder since it began, as after a crash and a
+ * cancel, which its tree moves and its clean would overwrite or delete: any file not tracked there, ignored or not and
+ * not under a path it ignored then, that holds neither what `trees` put at its path nor what it held when the landing
+ * began. A folder git ignores whole is not looked into, so one that appeared is refused as it is.
  */
 async function refuseAppeared(top: string, landing: Landing, trees: readonly string[], scratch: string): Promise<void> {
   const { key, files } = await writtenBy(top, trees);
-  const known = new Set(landing.untracked.map(key));
-  const kept = landing.ignored.map((entry) => key(entry.replace(/\/$/, "")));
-  const ignoredNow = (await run("git", ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], { cwd: landing.dir, maxBuffer: 256 << 20 })).stdout.split("\0");
-  const unknown = [...await untrackedIn(landing.dir), ...ignoredNow].filter((path) => {
-    const at = key(path);
-    return path !== "" && !known.has(at) && !kept.some((entry) => at === entry || at.startsWith(`${entry}/`));
+  const before = new Map(Object.entries(landing.untracked).map(([path, object]) => [key(path), object]));
+  const kept = keptBy(landing.ignored, key);
+  const unknown = [...await untrackedIn(landing.dir), ...await ignoredIn(landing.dir)].filter((path) => !kept(path));
+  const objects = await objectsIn(landing.dir, unknown.filter((path) => !path.endsWith("/")), scratch);
+  const appeared = unknown.filter((path) => {
+    const object = objects[path];
+    return object === undefined || !(files.get(key(path))?.has(object) || before.get(key(path)) === object);
   });
-  const objects = await objectsIn(landing.dir, unknown.filter((path) => files.has(key(path))), scratch);
-  const appeared = unknown.filter((path) => !files.get(key(path))?.has(objects.get(path) ?? ""));
   if (appeared.length === 0) return;
   const one = appeared.length === 1;
-  throw new UsageError(`${one ? "a file" : `${appeared.length} files`} appeared in ${landing.dir} since a handback began landing there, and finishing it would overwrite or delete ${one ? "it" : "them"}: ${listed(appeared)}. Move ${one ? "it" : "them"} aside, then run nexus handback again`);
+  throw new UsageError(`${one ? "a file" : `${appeared.length} files`} appeared or changed in ${landing.dir} since a handback began landing there, and finishing it would overwrite or delete ${one ? "it" : "them"}: ${listed(appeared)}. Move ${one ? "it" : "them"} aside, then run nexus handback again`);
+}
+
+/**
+ * Whether the landing's folder holds what it lands: its branch at the commit, the index, and in its working tree the
+ * files of the working tree's tree and no other file git does not ignore, beside the paths it kept.
+ */
+export async function landedIn(landing: Landing, scratch: string): Promise<boolean> {
+  const { dir, branch, git: state } = landing;
+  if (!await occupied(dir) || await gitOr(dir, ["rev-parse", "--show-toplevel"], null) === null) return false;
+  if (await gitOr(dir, ["symbolic-ref", "--quiet", "HEAD"], null) !== `refs/heads/${branch}` || await git(dir, ["rev-parse", "HEAD"]) !== state.head) return false;
+  if (await gitOr(dir, ["write-tree"], null) !== state.index) return false;
+  // An index of the working tree's tree, which git compares to the files there by content.
+  const at = await mkdtemp(join(scratch, "landed-"));
+  const env = { ...process.env, GIT_INDEX_FILE: join(at, "index") };
+  await run("git", ["read-tree", state.worktree], { cwd: dir, env });
+  await run("git", ["update-index", "-q", "--refresh"], { cwd: dir, env }).catch(() => undefined);
+  const same = await run("git", ["diff-files", "--quiet"], { cwd: dir, env }).then(() => true, (err: { code?: unknown }) => {
+    if (err.code === 1) return false;
+    throw err;
+  });
+  if (!same) return false;
+  const kept = keptBy(landing.ignored, await keyIn(dir));
+  return (await run("git", ["ls-files", "-z", "--others", "--exclude-standard"], { cwd: dir, env, maxBuffer: 64 << 20 })).stdout.split("\0").every((path) => path === "" || kept(path));
 }
 
 /** An ignored path as a pattern of `git clean -e` that names it alone, anchored at the top. */
@@ -296,10 +337,10 @@ export const occupied = (dir: string) => readdir(dir).then((names) => names.leng
 
 /**
  * What the `landing` ref records from the landing's start until the thread is archived: where it lands, on which
- * branch, the snapshot's state it lands, the untracked paths the folder had, and the paths it ignored, which the
+ * branch, the snapshot's state it lands, the untracked files the folder had with the objects they held, and the paths it ignored, which the
  * landing keeps even where the thread's `.gitignore` no longer ignores them.
  */
-export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: string[]; ignored: string[] }
+export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: Record<string, string>; ignored: string[] }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */
 export async function landingOf(top: string, thread: string): Promise<Landing | null> {
@@ -310,7 +351,8 @@ export async function landingOf(top: string, thread: string): Promise<Landing | 
     const landing = JSON.parse(text) as Landing;
     const ids = landing.git === null || typeof landing.git !== "object" ? [] : [landing.git.head, landing.git.index, landing.git.worktree];
     if (typeof landing.dir === "string" && typeof landing.branch === "string" && ids.every((id) => typeof id === "string") && ids.length === 3
-      && [landing.untracked, landing.ignored].every((paths) => Array.isArray(paths) && paths.every((path) => typeof path === "string"))) return landing;
+      && typeof landing.untracked === "object" && landing.untracked !== null && !Array.isArray(landing.untracked) && Object.values(landing.untracked).every((object) => typeof object === "string")
+      && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
   } catch { /* told below */ }
   throw new CliError("failed", `${ref} holds no landing this nexus wrote. Delete it with git update-ref -d ${ref}, then run nexus handback again`);
 }

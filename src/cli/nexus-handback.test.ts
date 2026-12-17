@@ -26,6 +26,9 @@ const host = hostname().replace(/[^A-Za-z0-9._-]/g, "-");
 const realGit = (await run("sh", ["-c", "command -v git"])).stdout.trim();
 
 /** A thread whose Claude worker runs in a pylon whose checkout is `ends.pylon`, and a laptop checkout to hand it back to. */
+/** Where a run is killed: before or after the CLI's git call whose words match, or as its snapshot reaches the pylon. */
+type Crash = { before?: string; after?: string; snapshot?: true };
+
 async function handbackSetup(t: TestContext) {
   const s = await setup(t);
   const ends = await handbackEnds(t);
@@ -77,9 +80,9 @@ async function handbackSetup(t: TestContext) {
     /** Runs `then` as each snapshot reaches the pylon, before it runs. */
     onSnapshot(then: () => Promise<void>) { snapshotting = then; },
     /** `nexus handback` in `cwd`, the laptop checkout unless given, killed where `crash` says. */
-    handback: (args: readonly string[] = [], crash: { before?: string; after?: string; snapshot?: true } = {}, cwd = ends.laptop.repo) => {
+    handback: (args: readonly string[] = [], crash: Crash = {}, cwd = ends.laptop.repo, id: string = thread.id) => {
       crashAtSnapshot = crash.snapshot === true;
-      return s.spawned(["handback", thread.id, ...args], {
+      return s.spawned(["handback", id, ...args], {
         PATH: `${shims}:${process.env.PATH}`, ...crash.before === undefined ? {} : { CRASH_BEFORE: crash.before }, ...crash.after === undefined ? {} : { CRASH_AFTER: crash.after },
       }, cwd);
     },
@@ -145,7 +148,16 @@ test("a handback lands back in the checkout the thread was handed off from, as i
   assert.match(dirty.stderr, new RegExp(`${laptop.repo} has changes of its own \\(git status lists them\\), and a handback overwrites only a checkout with nothing new in it: a clean one, or the one the thread was handed off from as it was then\\. Commit or stash them, or give --worktree DIR to land in a new worktree`));
   assert.deepEqual(h.kinds(), [], "nothing reached the pylon");
 
-  const done = await h.s.spawned(["handback", id], {}, laptop.repo);
+  // Killed as it lands, the person edits notes.txt, which the landing would delete: a rerun keeps the edit.
+  const killed = await h.handback([], { after: "^checkout --quiet --force -B" }, laptop.repo, id);
+  assert.equal(killed.code, null, killed.stderr);
+  await writeFile(join(laptop.repo, "notes.txt"), "edited after the crash\n");
+  const edited = await h.handback([], {}, laptop.repo, id);
+  assert.equal(edited.code, 64, edited.stderr);
+  assert.match(edited.stderr, new RegExp(`a file appeared or changed in ${laptop.repo} since a handback began landing there, and finishing it would overwrite or delete it: notes\\.txt\\.`));
+  await writeFile(join(laptop.repo, "notes.txt"), "the laptop's\n");
+
+  const done = await h.handback([], {}, laptop.repo, id);
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(await factsOf(laptop.repo), await factsOf(h.ends.pylon.repo));
   assert.equal(existsSync(join(laptop.repo, "notes.txt")), false, "the thread's state is what lands, and it had no notes.txt");
@@ -305,7 +317,7 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
 });
 
 test("a handback killed after any step is finished by the next run, which lands the same state", async (t) => {
-  const crashes: [string, { before?: string; after?: string; snapshot?: true }][] = [
+  const crashes: [string, Crash][] = [
     ["the fence", { snapshot: true }], ["the snapshot", { before: "^fetch " }], ["the fetch", { after: "^fetch " }],
     ["the landing ref", { after: "^update-ref refs/" }], ["the checkout", { after: "^checkout --quiet --force -B" }], ["the working tree", { after: "^read-tree --reset -u" }],
     ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }], ["the end", { before: "^update-ref -d" }], ["the landing", { after: "^update-ref -d" }],
@@ -366,8 +378,8 @@ test("a handback keeps what the checkout ignored: a path the thread writes over 
   await writeFile(join(repo, "local.log"), "the laptop's log\n");
   // An ignored file beside files the thread changes is no path the landing writes.
   await writeFile(join(repo, "src", "local.log"), "beside src/app.ts\n");
-  // Killed after the landing, before the end: the rerun finishes, though local.log is now untracked here.
-  const killed = await h.handback([], { after: "^read-tree [0-9a-f]{40}$" });
+  // Killed after the end, before the landing ref went: the rerun sees the landing finished, though local.log is now untracked here.
+  const killed = await h.handback([], { before: "^update-ref -d" });
   assert.equal(killed.code, null, killed.stderr);
   const done = await h.handback();
   assert.equal(done.code, 0, done.stderr);
@@ -452,7 +464,7 @@ test("a resumed landing refuses to delete files that appeared since it began, an
   await writeFile(join(repo, "mine.txt"), "written after the cancel\n");
   const refused = await h.handback();
   assert.equal(refused.code, 64, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`a file appeared in ${repo} since a handback began landing there, and finishing it would overwrite or delete it: mine\\.txt\\. Move it aside, then run nexus handback again`));
+  assert.match(refused.stderr, new RegExp(`a file appeared or changed in ${repo} since a handback began landing there, and finishing it would overwrite or delete it: mine\\.txt\\. Move it aside, then run nexus handback again`));
   assert.equal(await readFile(join(repo, "mine.txt"), "utf8"), "written after the cancel\n");
   await rm(join(repo, "mine.txt"));
   // A file at a path the thread writes, which the landing had not written yet, is the person's too.
@@ -461,8 +473,10 @@ test("a resumed landing refuses to delete files that appeared since it began, an
   await writeFile(join(repo, "late.log"), "written after the cancel\n");
   const both = await h.handback();
   assert.equal(both.code, 64, both.stderr);
-  assert.match(both.stderr, new RegExp(`2 files appeared in ${repo} since a handback began landing there, and finishing it would overwrite or delete them: untracked\\.txt, late\\.log\\.`));
+  assert.match(both.stderr, new RegExp(`2 files appeared or changed in ${repo} since a handback began landing there, and finishing it would overwrite or delete them: untracked\\.txt, late\\.log\\.`));
   assert.equal(await readFile(join(repo, "untracked.txt"), "utf8"), "the laptop's own\n");
+  const mine = await h.ends.laptop.git("hash-object", "untracked.txt");
+  await assert.rejects(h.ends.laptop.git("cat-file", "-e", mine), "what was looked at is not written into the repository");
   await rm(join(repo, "untracked.txt"));
   await rm(join(repo, "late.log"));
   const done = await h.handback();

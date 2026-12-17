@@ -20,7 +20,7 @@ import { settings } from "../config.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { pipe } from "../exec.ts";
 import { git, gitOr, settledTop, thisHost } from "../handoff-git.ts";
-import { fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, occupied, realDir, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
+import { fetchedOf, fetchSnapshot, ignoredIn, land, landedIn, landingOf, objectsIn, occupied, realDir, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
 import { origin, repoKey } from "../refs.ts";
 import { pollUntil, waitPollMs } from "../wait.ts";
 
@@ -78,9 +78,7 @@ async function finishedLanding(top: string, thread: string): Promise<void> {
   if (begun === null) return;
   const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
   try {
-    // A folder that is gone or cannot be measured is one the landing is not known to have finished in.
-    const state = await occupied(begun.dir) ? await stateOf(begun.dir, scratch).catch(() => null) : null;
-    if (state === null || !sameState(state, begun.git) || await gitOr(begun.dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) !== begun.branch) {
+    if (!await landedIn(begun, scratch)) {
       throw new UsageError(`thread ${thread} is archived, and the handback that began landing it in ${begun.dir} did not finish there, or ${begun.dir} has changed since. Look it over: \`nexus unarchive ${thread}\` then nexus handback finishes the landing, or \`git update-ref -d ${refsOf(thread).landing}\` keeps ${begun.dir} as it is`);
     }
   } finally {
@@ -189,7 +187,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
             else {
               if (fresh && await occupied(dir)) throw new UsageError(`${dir} was empty when the handback began, and something was put in it while the work moved. Name a new folder`);
-              await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? [] : await untrackedIn(dir), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+              await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? {} : await objectsIn(dir, await untrackedIn(dir), scratch), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
             }
           }
         } catch (err) {
