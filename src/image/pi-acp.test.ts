@@ -7,13 +7,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runningUnder, tempDir, until } from "../test-support/kit.ts";
+import { runningUnder, until } from "../test-support/kit.ts";
 
 const adapter = fileURLToPath(new URL("../../images/pylon/nexus-pi-acp.mjs", import.meta.url));
 const bridge = fileURLToPath(new URL("../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
@@ -21,17 +22,25 @@ const fakePi = fileURLToPath(new URL("../test-support/fake-pi-rpc.mjs", import.m
 
 type Message = { id?: number; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
 
-/** A home whose PATH runs the stand-in as `pi`, and a checkout folder in it. Ends every Pi it started. */
+/** A home whose PATH runs the stand-in as `pi`, and a checkout folder in it. Ends every Pi it started, then removes it. */
 async function piHome(t: TestContext) {
-  const home = await tempDir("nexus-pi-acp-", t);
+  const home = await mkdtemp(join(tmpdir(), "nexus-pi-acp-"));
   const bin = join(home, "bin");
   const cwd = join(home, "repo");
   await mkdir(bin);
   await mkdir(cwd);
   await symlink(fakePi, join(bin, "pi"));
-  t.after(() => {
+  t.after(async () => {
     const pids = join(home, "fake-pi.pids");
     for (const pid of existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n") : []) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+    // A bridge over a Pi outlives the test that started it, and its last event starts an outbox sender, both under the
+    // home, so they end before it goes and cannot write it again.
+    await until("nothing the test started runs under its home", () => {
+      const left = runningUnder(home);
+      for (const pid of left) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+      return left.length === 0;
+    }, 5_000);
+    await rm(home, { recursive: true, force: true });
   });
   return { home, cwd, env: { HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` } };
 }

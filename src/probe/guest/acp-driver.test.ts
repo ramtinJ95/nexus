@@ -22,7 +22,7 @@ import { unusedGuest } from "../../test-support/fake-guest.ts";
 import type { WorkerEntry } from "../../contract/worker-entry.ts";
 import { personWrote, type Conversation, type Message } from "../../control/agent-conversation.ts";
 import { tokenBlocks } from "../../control/agent-protocol.ts";
-import { until } from "../../test-support/kit.ts";
+import { runningUnder, until } from "../../test-support/kit.ts";
 import { acpDriver } from "./acp-driver.ts";
 
 const bridge = fileURLToPath(new URL("../../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
@@ -49,11 +49,6 @@ const bridgeUp = (workers: string, id: string): Promise<boolean> => new Promise(
   socket.once("error", () => resolve(false));
 });
 
-/** The processes whose HOME is `home`, such as an outbox sender a bridge started. */
-const runningUnder = (home: string): string[] => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && (() => {
-  try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`HOME=${home}`); } catch { return false; }
-})());
-
 /** A pylon with one ACP worker session: the driver, the guest it runs in, and what the bridge and the agent left. */
 async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const home = await mkdtemp(join(tmpdir(), "nexus-acp-"));
@@ -78,10 +73,13 @@ async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
     if (existsSync(workers)) for (const name of readdirSync(workers)) if (name.endsWith(".jsonl") || name.endsWith(".json")) sessions.add(name.replace(/\.jsonl?$/, ""));
     // Each bridge ends once its agent has, freeing its abstract socket, and removing the home it ran under, which a test may
     // move out of `home`, stops the outbox sender it started. Removed any earlier, the bridge's last event writes it again.
-    await until("bridges exit", async () => pids.every((pid) => !alive(pid)) && (await Promise.all([...sessions].map((id) => bridgeUp(workers, id)))).every((up) => !up), 5_000).catch(() => {});
-    server.closeAllConnections();
-    server.close();
-    for (const dir of new Set([home, environment.HOME ?? home])) await rm(dir, { recursive: true, force: true, maxRetries: 10 });
+    try {
+      await until("bridges exit", async () => pids.every((pid) => !alive(pid)) && (await Promise.all([...sessions].map((id) => bridgeUp(workers, id)))).every((up) => !up), 5_000);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      for (const dir of new Set([home, environment.HOME ?? home])) await rm(dir, { recursive: true, force: true, maxRetries: 10 });
+    }
   });
   const guest: Guest = {
     exec: (argv, { timeoutMs }) => new Promise((resolve) => {
