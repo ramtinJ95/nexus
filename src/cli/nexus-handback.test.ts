@@ -211,7 +211,7 @@ test("a handback refuses, before it touches the thread, a checkout of another re
   assert.equal(h.worker().state, "started");
 
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
-  await refused([], `thread ${h.thread.id} is archived, and its work was not handed back here\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`);
+  await refused([], `thread ${h.thread.id} is archived, and no handback here archived it\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`);
 });
 
 test("a handback the pylon's worktree refuses lifts the fence, and the worker goes on: a detached HEAD, a merge, a changed submodule, a nested repository, and worktrees with no plain pick", async (t) => {
@@ -325,9 +325,26 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
 
   // The thread goes on after --keep, and is archived by hand: what --keep copied is not the work handed back.
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
+  const notHere = `thread ${h.thread.id} is archived, and no handback here archived it: what refs/nexus/handback/${h.thread.id} holds is from a handback that left the thread open, as one with --keep, or that it went on after\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`;
   const archived = await h.handback(["--worktree", dir]);
   assert.equal(archived.code, 64, archived.stderr);
-  assert.match(archived.stderr, new RegExp(`thread ${h.thread.id} is archived, and its work was not handed back here: refs/nexus/handback/${h.thread.id} holds only a copy a handback with --keep left, and the thread went on after it\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`));
+  assert.match(archived.stderr, new RegExp(notHere));
+
+  // Brought back, it is handed back with nothing left to move, by a run killed after its end: the rerun knows the end was its own.
+  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+  const killed = await h.handback(["--worktree", dir], { before: "^update-ref refs/[^ ]+/ended " });
+  assert.equal(killed.code, null, killed.stderr);
+  assert.equal(h.status(), "archived");
+  const done2 = await h.handback(["--worktree", dir]);
+  assert.equal(done2.code, 0, done2.stderr);
+  assert.match(done2.stdout, new RegExp(`^Thread ${h.thread.id} was handed back already`));
+
+  // Brought back again and archived by hand, the end recorded here is of another archive.
+  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+  assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
+  const stale = await h.handback(["--worktree", dir]);
+  assert.equal(stale.code, 64, stale.stderr);
+  assert.match(stale.stderr, new RegExp(notHere));
 });
 
 test("a handback killed after any step is finished by the next run, which lands the same state", async (t) => {
@@ -561,7 +578,7 @@ test("a rerun after a crash finishes over ignored files whose folder the landing
   assert.equal(await readFile(join(repo, "cache", "x"), "utf8"), "the laptop's cache\n");
 });
 
-test("the fence is renewed while the work moves, past the end it had, and a renewal refused stops the landing", async (t) => {
+test("the fence is renewed while the work moves, past the end it had, and a fence lifted meanwhile stops the landing and is not set again", async (t) => {
   // The control plane's clock runs a fence short of this one, so each fence ends, as this clock sees it, 3 s after it is set or renewed.
   const clock = () => Date.now() - fenceMs + 3_000;
   const h = await handbackSetup(t, clock);
@@ -578,15 +595,32 @@ test("the fence is renewed while the work moves, past the end it had, and a rene
   assert.ok(h.kinds().filter((kind) => kind === "open-session").length === 0, "the fence never lifted, so the worker's session never came back");
 
   const other = await handbackSetup(t, () => Date.now() - fenceMs + 3_000);
+  // A cancel from another terminal while the work moves: the next renewal sees the fence lifted, and sets none.
   other.onFetch(async () => {
-    assert.equal((await other.s.nexus(["archive", other.thread.id])).code, 0);
+    assert.equal((await other.s.spawned(["handback", "--cancel", other.thread.id], {}, other.ends.laptop.repo)).code, 0);
     await new Promise((done) => setTimeout(done, 3_000));
   });
   const refused = await other.handback();
   assert.equal(refused.code, 1, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`renewing the handback fence of ${other.thread.id} failed, so its worker may run again, and the work is not landed: thread ${other.thread.id} is archived`));
+  assert.match(refused.stderr, new RegExp(`the handback fence of ${other.thread.id} no longer holds, so its worker may have changed the work, and it is not landed: its fence was lifted, by a cancel or as its end passed`));
+  assert.equal(other.worker().state, "started", "no renewal fenced the worker again");
   assert.equal(await other.ends.laptop.git("symbolic-ref", "--short", "HEAD"), "main", "nothing landed");
   assert.equal(await other.ends.laptop.git("for-each-ref", `refs/nexus/handback/${other.thread.id}/landing`), "");
+});
+
+test("a --keep run killed after its cancel is finished by a rerun, over what the checkout ignored", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo } = h.ends.laptop;
+  await writeFile(join(h.ends.pylon.repo, ".gitignore"), "node_modules/\n");
+  await writeFile(join(repo, "local.log"), "the laptop's log\n");
+  const killed = await h.handback(["--keep"], { before: "^update-ref -d refs/[^ ]+/landing$" });
+  assert.equal(killed.code, null, killed.stderr);
+  assert.equal(h.worker().state, "started", "the cancel was made");
+  const done = await h.handback(["--keep"]);
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(await readFile(join(repo, "local.log"), "utf8"), "the laptop's log\n");
+  assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "");
+  assert.equal(h.status(), "active");
 });
 
 test("a branch that shares its name with a tag in the pylon lands as that branch", async (t) => {

@@ -344,23 +344,48 @@ export const occupied = (dir: string) => readdir(dir).then((names) => names.leng
 
 /**
  * What the `landing` ref records from the landing's start until the thread is archived: where it lands, on which
- * branch, the snapshot's state it lands, the untracked files the folder had with the objects they held, and the paths it ignored, which the
- * landing keeps even where the thread's `.gitignore` no longer ignores them.
+ * branch, the snapshot's state it lands, the untracked files the folder had with the objects they held, the paths it
+ * ignored, which the landing keeps even where the thread's `.gitignore` no longer ignores them, and whether the run
+ * ends with --keep, which leaves the thread open and so archives none.
  */
-export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: Record<string, string>; ignored: string[] }
+export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: Record<string, string>; ignored: string[]; keep: boolean }
+
+/** Points `ref` at a blob of `value` as JSON. */
+export async function record(top: string, ref: string, value: unknown, scratch: string): Promise<void> {
+  const file = join(await mkdtemp(join(scratch, "record-")), "value.json");
+  await writeFile(file, JSON.stringify(value));
+  await git(top, ["update-ref", ref, await git(top, ["hash-object", "-w", file])]);
+}
+
+/** What the blob `ref` points at holds, as JSON, or null when there is no `ref`. */
+async function recorded(top: string, ref: string): Promise<unknown> {
+  if (await gitOr(top, ["rev-parse", "--verify", "--quiet", ref], null) === null) return null;
+  const text = await git(top, ["cat-file", "blob", ref]).catch(() => "");
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The handback of `thread` that ended here: the commit it landed, and when the archive its end made was, which is the
+ * thread's `archivedAt` only while that archive lasts. Null when none ended here.
+ */
+export async function endedOf(top: string, thread: string): Promise<{ head: string; archivedAt: number } | null> {
+  const ended = await recorded(top, refsOf(thread).ended) as { head?: unknown; archivedAt?: unknown } | null | undefined;
+  return ended != null && typeof ended.head === "string" && typeof ended.archivedAt === "number" ? { head: ended.head, archivedAt: ended.archivedAt } : null;
+}
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */
 export async function landingOf(top: string, thread: string): Promise<Landing | null> {
   const ref = refsOf(thread).landing;
-  if (await gitOr(top, ["rev-parse", "--verify", "--quiet", ref], null) === null) return null;
-  const text = await git(top, ["cat-file", "blob", ref]).catch(() => "");
-  try {
-    const landing = JSON.parse(text) as Landing;
-    const ids = landing.git === null || typeof landing.git !== "object" ? [] : [landing.git.head, landing.git.index, landing.git.worktree];
-    if (typeof landing.dir === "string" && typeof landing.branch === "string" && ids.every((id) => typeof id === "string") && ids.length === 3
-      && typeof landing.untracked === "object" && landing.untracked !== null && !Array.isArray(landing.untracked) && Object.values(landing.untracked).every((object) => typeof object === "string")
-      && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
-  } catch { /* told below */ }
+  const landing = await recorded(top, ref) as Landing | null | undefined;
+  if (landing === null) return null;
+  const ids = landing === undefined || landing.git === null || typeof landing.git !== "object" ? [] : [landing.git.head, landing.git.index, landing.git.worktree];
+  if (landing !== undefined && typeof landing.dir === "string" && typeof landing.branch === "string" && ids.every((id) => typeof id === "string") && ids.length === 3
+    && typeof landing.untracked === "object" && landing.untracked !== null && !Array.isArray(landing.untracked) && Object.values(landing.untracked).every((object) => typeof object === "string")
+    && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string") && typeof landing.keep === "boolean") return landing;
   throw new CliError("failed", `${ref} holds no landing this nexus wrote. Delete it with git update-ref -d ${ref}, then run nexus handback again`);
 }
 
@@ -379,9 +404,7 @@ export async function land(top: string, thread: string, landing: Landing, resume
   if (!resumed) {
     await refuseBranch(top, dir, branch, head);
     await refuseIgnored(top, dir, ignored, [head, worktree]);
-    const record = join(scratch, "landing.json");
-    await writeFile(record, JSON.stringify(landing));
-    await git(top, ["update-ref", refsOf(thread).landing, await git(top, ["hash-object", "-w", record])]);
+    await record(top, refsOf(thread).landing, landing, scratch);
   }
   if (!await occupied(dir)) await git(top, ["worktree", "add", "--quiet", "--detach", dir, head]);
   // git in a folder that is not a checkout's top works on the checkout around it, which is not the one to land in.
