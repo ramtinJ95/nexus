@@ -173,7 +173,7 @@ const nodeBoundary = { prefix, etc, units: unitDir, run: command, checkout: chec
 /** `worker` is what the role's reports say ran the poll, and `now` the clock a retry waits on. */
 type NodeBoundary = Omit<typeof nodeBoundary, "registry"> & { registry?: RegistrySchema; worker?: string | undefined; now?: () => number };
 
-const restoreSteps = `deploy/README.md's "A failed deploy past a registry migration"`;
+const restoreSteps = `deploy/README.md's "A failed deploy past a registry or harness migration"`;
 const applies = (versions: SchemaVersions) => versions.release === null ? "has no src/control/schema.ts to say which migrations it applies" : `applies ${releaseMigrations(versions)}`;
 
 function controlHealth(view: ReleaseView): ReleaseHealth {
