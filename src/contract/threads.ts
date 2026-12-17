@@ -341,7 +341,7 @@ export interface ThreadDetail {
   planning: boolean;
   /** The command that opens Herdr Core's picker of the pylon's terminals from a shell in the pylon. */
   attach: string;
-  /** Null for a thread that has no conversation. A parked task holds the run until it is retried. */
+  /** Null for a thread that has no conversation. `parkedTasks` is 1 once the restart limit ended the run, until `nexus retry` continues it or a new message starts another. */
   agent: { parkedTasks: number } | null;
   said: ThreadSaid;
 }

@@ -109,7 +109,7 @@ Global flags work before or after any command name. Precedence per setting is Fl
 | `3` | `refused` | 403/415 — device not admitted, or missing `person` / `deployer` role |
 | `4` | `not-found` | 404 — unknown thread, project, question, file, or session |
 | `5` | `conflict` | 409 — state conflict (archived, paused pylon for `exec`/`abort`, `blocked` Claude dialog, stale `--since`, etc.) |
-| `10` | — | `watch --until-idle` / `--watch`: parked tasks (`nexus retry`) |
+| `10` | — | `watch --until-idle` / `--watch`: the restart limit ended the run (`nexus retry` continues it) |
 | `11` | — | `watch --until-idle` / `--watch`: failed/archived/deleted, or unresumed dead turn |
 | `12` | — | `watch --until-idle` / `--watch`: waits on person (question, Claude prompt, decision, usage limit, unresumed death) |
 | `64` | `invalid` | Bad flags/args, bad config, non-TTY on human-gated command, or 400/413 |
