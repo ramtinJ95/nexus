@@ -15,7 +15,7 @@
   "harness": {
     "storage": "/var/lib/nexus-control/harness.sqlite",
     "credentials": "/var/lib/nexus-control/harness-credentials.json",
-    "model": { "provider": "openai", "modelId": "gpt-6-astra" }
+    "model": { "provider": "openai", "modelId": "gpt-6.3-astra" }
   },
   "previewPorts": { "first": 10200, "last": 10999 },
   "guideFile": "/etc/nexus/pylon-guide.md",

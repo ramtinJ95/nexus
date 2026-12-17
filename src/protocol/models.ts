@@ -8,7 +8,7 @@
 export const defaultClaudeModel = "claude-opus-5-5";
 
 /** The harness model a new control.json names. */
-export const defaultHarnessModel = { provider: "openai", modelId: "gpt-6-astra" } as const;
+export const defaultHarnessModel = { provider: "openai", modelId: "gpt-6.3-astra" } as const;
 
 /**
  * The entry of `denied` that denies `model`, if any. A model is denied when its ID, with or without a leading

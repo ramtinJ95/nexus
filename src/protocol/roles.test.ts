@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { defaultClaudeModel, defaultHarnessModel } from "./models.ts";
+import { defaultClaudeModel } from "./models.ts";
 import { familyIn, resolveRoles, sharedRoles, soloRoles, type Agent, type ResolvedSeat, type RolesLayer, type Runnable } from "./roles.ts";
 import { harnesses, withBuiltIns } from "./harnesses.ts";
 
@@ -16,6 +16,7 @@ const agentOf = { harness: "nexus", claude: "claude-code", worker: "claude-code"
 const seen = (seat: ResolvedSeat | null) => seat === null ? null : "why" in seat ? "refused" : `${seat.agent} on ${seat.model}`;
 
 test("the default seats resolve to what trunk launched for each start of R0's matrix", async () => {
+  const harnessModel = "gpt-6-astra";
   const snapshot = JSON.parse(await readFile(new URL("../control/launch-plan.snapshot.json", import.meta.url), "utf8")) as Record<string, Recorded>;
   const rows = Object.entries(snapshot);
   assert.equal(rows.length, 37);
@@ -23,7 +24,7 @@ test("the default seats resolve to what trunk launched for each start of R0's ma
     const facts = label.split(", ");
     const shared = facts.includes("shared");
     const grant = facts.includes("claude grant");
-    const nexus = shared ? { why: "shared" } : { model: defaultHarnessModel.modelId };
+    const nexus = shared ? { why: "shared" } : { model: harnessModel };
     const claude = grant ? { model: defaultClaudeModel } : { why: "no Claude login" };
     const roles = shared ? sharedRoles : soloRoles;
     const requested = row.start.body.claude === undefined ? undefined : { agent: "claude-code" as const };
@@ -32,7 +33,7 @@ test("the default seats resolve to what trunk launched for each start of R0's ma
     const seats = resolveRoles(roles, reviewable, requested);
     const started = resolveRoles(roles, startable, requested);
 
-    assert.equal(seen(started.builder), row.start.status === 201 ? `${agentOf[row.start.agent!]} on ${row.start.agent === "claude" ? defaultClaudeModel : defaultHarnessModel.modelId}` : "refused", `${label}: builder`);
+    assert.equal(seen(started.builder), row.start.status === 201 ? `${agentOf[row.start.agent!]} on ${row.start.agent === "claude" ? defaultClaudeModel : harnessModel}` : "refused", `${label}: builder`);
     if (row.reviewer != null) {
       assert.equal(seen(seats.reviewer), "refused" in row.reviewer ? "refused" : `${agentOf[row.reviewer.kind]} on ${row.reviewer.model}`, `${label}: reviewer`);
     }
