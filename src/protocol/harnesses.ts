@@ -4,7 +4,6 @@
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
 import { antigravityTokenGrant, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
-import { defaultHarnessModel } from "./models.ts";
 import type { BuildPins } from "./images.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 import { checkoutDir, helpersDir } from "../../images/pylon/nexus-contract.ts";
@@ -117,8 +116,8 @@ const claudeSessionLabel = "claude.session_id";
 const codexSessionLabel = "codex.session_id";
 /** The model provider a pylon's Codex runs, which its boot login writes into ~/.codex/config.toml. */
 export const codexProvider = "nexus-chatgpt";
-/** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
-export const codexModel = defaultHarnessModel.modelId;
+/** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. It is chosen apart from the harness's. */
+export const codexModel = "gpt-6-astra";
 
 /**
  * The session ID in the JSON a SessionStart hook reads on its stdin, as a shell substitution: jq where the image has it,
