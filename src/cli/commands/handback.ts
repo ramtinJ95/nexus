@@ -88,7 +88,12 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       if (v.cancel === true) {
         if (v.path !== undefined || v.worktree !== undefined || v.branch !== undefined || v.keep !== undefined) throw new UsageError("--cancel lifts a fence and copies nothing, so it takes no other flag");
         const lifted = await request(api, handbackRoutes.handback, { thread, body: { phase: "cancel" } });
-        return { json: lifted, text: `The handback fence of ${thread} is lifted, and its worker resumes.` };
+        const top = await gitOr((io.cwd ?? process.cwd)(), ["rev-parse", "--show-toplevel"], null);
+        const begun = top === null || top === "" ? null : await landingOf(top, thread);
+        return { json: lifted, text: [
+          `The handback fence of ${thread} is lifted, and its worker resumes.`,
+          ...begun === null ? [] : [`A landing of it in ${begun.dir} did not finish, and ${begun.dir} holds part of it. nexus handback finishes it there while the thread is as it was, and refuses once the thread has changed`],
+        ].join("\n") };
       }
       const cwd = (io.cwd ?? process.cwd)();
       const branchGiven = str(v, "branch");
@@ -150,6 +155,9 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
           if (begun !== null) {
+            if (!sameState(begun.git, snap.git)) {
+              throw new UsageError(`a handback of ${thread} began landing another state of the thread in ${dir}, and the thread has changed since, as after its fence was lifted. ${dir} holds part of that landing: look it over, then delete ${refsOf(thread).landing} with git update-ref -d, and run nexus handback again`);
+            }
             branch = begun.branch;
             await land(top, thread, snap, begun, true, scratch);
           } else {
@@ -157,7 +165,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             // Measured again, as the person may have changed the folder while the work moved.
             const state = fresh ? null : await measured();
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"], null) === branch) landed = "before";
-            else await land(top, thread, snap, { dir, branch, ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
+            else await land(top, thread, snap, { dir, branch, git: snap.git, ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
           }
         } catch (err) {
           throw await lifted(api, top, thread, dir, err);

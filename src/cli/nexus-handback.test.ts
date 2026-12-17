@@ -31,6 +31,8 @@ async function handbackSetup(t: TestContext) {
   const ends = await handbackEnds(t);
   // The CLI matches the thread's project by the checkout's origin.
   await ends.laptop.git("remote", "set-url", "origin", project.repoUrl!);
+  // A fetch that prunes would take the landing ref with it, which the handback's fetch must not.
+  await ends.laptop.git("config", "fetch.prune", "true");
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "fix it"]);
   workerAt(s.registry, thread.id, "started", { session: "s1" });
   observeRunning(s, thread, [], []);
@@ -271,6 +273,13 @@ test("a handback refuses a branch it cannot move and a path it would overwrite, 
   const landed = await h.handback(["--branch", "from-thread"]);
   assert.equal(landed.code, 64, "the collision holds under another branch name too");
   await rm(join(repo, "untracked.txt"));
+  // A disk that ignores case, as macOS's does, holds UNTRACKED.TXT where untracked.txt lands.
+  await writeFile(join(repo, ".git", "info", "exclude"), "UNTRACKED.TXT\n");
+  await writeFile(join(repo, "UNTRACKED.TXT"), "the laptop's own\n");
+  await git("config", "core.ignorecase", "true");
+  await refusedHere(`the thread's work writes a path that ${repo} ignores and has, and landing would overwrite or delete it: UNTRACKED\\.TXT\\.`);
+  await git("config", "core.ignorecase", "false");
+  await rm(join(repo, "UNTRACKED.TXT"));
   const done = await h.handback(["--branch", "from-thread"]);
   assert.equal(done.code, 0, done.stderr);
   assert.equal(await git("symbolic-ref", "--short", "HEAD"), "from-thread");
@@ -355,9 +364,12 @@ test("a handback keeps what the checkout ignored: a path the thread writes over 
   // The thread's .gitignore stops ignoring *.log, and the laptop has a log of its own.
   await writeFile(join(h.ends.pylon.repo, ".gitignore"), "node_modules/\n");
   await writeFile(join(repo, "local.log"), "the laptop's log\n");
+  // An ignored file beside files the thread changes is no path the landing writes.
+  await writeFile(join(repo, "src", "local.log"), "beside src/app.ts\n");
   const done = await h.handback();
   assert.equal(done.code, 0, done.stderr);
   assert.equal(await readFile(join(repo, "local.log"), "utf8"), "the laptop's log\n", "what the checkout ignored before is not the landing's to clean");
+  assert.equal(await readFile(join(repo, "src", "local.log"), "utf8"), "beside src/app.ts\n");
   assert.equal(await readFile(join(repo, "secret.txt"), "utf8"), "the laptop's own\n");
   assert.equal(await git("rev-parse", "HEAD"), await p("rev-parse", "HEAD"));
 });
@@ -392,4 +404,36 @@ test("a change made in the checkout while the work moved stops the landing, and 
   assert.match(r.stderr, new RegExp(`The fence of ${h.thread.id} is lifted, and its worker goes on\\.`));
   assert.equal(await readFile(join(repo, "README.md"), "utf8"), "saved meanwhile\n");
   assert.equal(await git("symbolic-ref", "--short", "HEAD"), "main");
+});
+
+test("a landing that died is not finished once the thread has changed, and --cancel says what it left", async (t) => {
+  const h = await handbackSetup(t);
+  const { repo, git } = h.ends.laptop;
+  const killed = await h.handback([], { after: "update-ref refs/" });
+  assert.equal(killed.code, null, killed.stderr);
+  const lifted = await h.s.spawned(["handback", "--cancel", h.thread.id], {}, repo);
+  assert.equal(lifted.code, 0, lifted.stderr);
+  assert.equal(lifted.stdout, `The handback fence of ${h.thread.id} is lifted, and its worker resumes.\nA landing of it in ${repo} did not finish, and ${repo} holds part of it. nexus handback finishes it there while the thread is as it was, and refuses once the thread has changed\n`);
+  // The worker goes on, and changes its work.
+  await writeFile(join(h.ends.pylon.repo, "later.txt"), "after the cancel\n");
+  const changed = await h.handback();
+  assert.equal(changed.code, 64, changed.stderr);
+  assert.match(changed.stderr, new RegExp(`a handback of ${h.thread.id} began landing another state of the thread in ${repo}, and the thread has changed since, as after its fence was lifted\\. ${repo} holds part of that landing: look it over, then delete refs/nexus/handback/${h.thread.id}/landing with git update-ref -d, and run nexus handback again`));
+  assert.equal(h.worker().state, "handing-back", "a landing began, so the fence stays");
+  await git("update-ref", "-d", `refs/nexus/handback/${h.thread.id}/landing`);
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(repo), await factsOf(h.ends.pylon.repo));
+});
+
+test("a landing killed twice, the second time after the rerun's fetch, still has its landing ref, and the third run finishes it", async (t) => {
+  const h = await handbackSetup(t);
+  const first = await h.handback([], { after: "read-tree --reset -u" });
+  assert.equal(first.code, null, first.stderr);
+  const second = await h.handback([], { after: "fetch " });
+  assert.equal(second.code, null, second.stderr);
+  assert.notEqual(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "", "the rerun's fetch, with fetch.prune set, kept the landing ref");
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(h.ends.laptop.repo), await factsOf(h.ends.pylon.repo));
 });

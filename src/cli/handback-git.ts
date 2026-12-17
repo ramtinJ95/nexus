@@ -139,7 +139,8 @@ export async function fetchedOf(top: string, thread: string): Promise<Handoff["g
  */
 export async function fetchSnapshot(top: string, thread: string, snap: HandbackSnapshot, sshCommand: string): Promise<void> {
   const env = { ...process.env, GIT_SSH_COMMAND: sshCommand, GIT_SSH_VARIANT: "simple" };
-  await run("git", ["fetch", "--quiet", "--no-recurse-submodules", "--no-tags", `${thread}:${snap.scratch}`, `+refs/handback/*:${refsOf(thread).root}/*`], { cwd: top, env, maxBuffer: 64 << 20 }).catch((err: Error & { stderr?: string }) => {
+  // Pruning would delete the landing ref, which is this machine's alone, in the namespace the refspec fills.
+  await run("git", ["fetch", "--quiet", "--no-recurse-submodules", "--no-tags", "--no-prune", `${thread}:${snap.scratch}`, `+refs/handback/*:${refsOf(thread).root}/*`], { cwd: top, env, maxBuffer: 64 << 20 }).catch((err: Error & { stderr?: string }) => {
     throw new CliError("failed", `git could not fetch the snapshot from the pylon of ${thread}, so nothing here changed: ${(err.stderr ?? err.message).trim()}`);
   });
   const got = await fetchedOf(top, thread);
@@ -201,23 +202,29 @@ export async function ignoredIn(dir: string): Promise<string[]> {
 }
 
 /**
- * Refuses a landing that would write over a path `dir` ignores: the commit's checkout and the working tree's move write
- * each path of `trees`, and with it each folder around one, so an ignored path that is one of them, is inside one, or
- * holds one is lost.
+ * Refuses a landing that would write over a path `dir` ignores. The commit's checkout and the working tree's move write
+ * each file of `trees` and make each folder around one, so an ignored path is lost when it is one of those files or
+ * folders, as a folder the landing writes into is, or when one of those files stands where a folder around it is. A
+ * checkout whose git ignores case, as one on macOS does, compares paths in lower case, since its disk does.
  */
 async function refuseIgnored(top: string, dir: string, ignored: readonly string[], trees: readonly string[]): Promise<void> {
   if (ignored.length === 0) return;
-  const written = new Set<string>();
+  const folded = await gitOr(top, ["config", "--bool", "core.ignorecase"], "false") === "true";
+  const key = (path: string) => folded ? path.toLowerCase() : path;
+  const files = new Set<string>();
+  const made = new Set<string>();
   for (const tree of trees) {
     for (const path of (await run("git", ["ls-tree", "-r", "-z", "--name-only", tree], { cwd: top, maxBuffer: 256 << 20 })).stdout.split("\0")) {
       if (path === "") continue;
-      const parts = path.split("/");
-      for (let i = 1; i <= parts.length; i++) written.add(parts.slice(0, i).join("/"));
+      const parts = key(path).split("/");
+      files.add(parts.join("/"));
+      for (let i = 1; i < parts.length; i++) made.add(parts.slice(0, i).join("/"));
     }
   }
   const taken = ignored.filter((entry) => {
-    const parts = entry.replace(/\/$/, "").split("/");
-    return parts.some((_, i) => written.has(parts.slice(0, i + 1).join("/")));
+    const parts = key(entry.replace(/\/$/, "")).split("/");
+    const whole = parts.join("/");
+    return files.has(whole) || made.has(whole) || parts.slice(0, -1).some((_, i) => files.has(parts.slice(0, i + 1).join("/")));
   });
   if (taken.length === 0) return;
   const one = taken.length === 1;
@@ -234,10 +241,11 @@ export const occupied = (dir: string) => readdir(dir).then((names) => names.leng
 });
 
 /**
- * What the `landing` ref records while a landing is in progress: where it lands, on which branch, and the paths that
- * folder ignored before it began, which the landing keeps even where the thread's `.gitignore` no longer ignores them.
+ * What the `landing` ref records while a landing is in progress: where it lands, on which branch, the snapshot's state
+ * it lands, and the paths that folder ignored before it began, which the landing keeps even where the thread's
+ * `.gitignore` no longer ignores them.
  */
-export interface Landing { dir: string; branch: string; ignored: string[] }
+export interface Landing { dir: string; branch: string; git: Handoff["git"]; ignored: string[] }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */
 export async function landingOf(top: string, thread: string): Promise<Landing | null> {
@@ -246,7 +254,9 @@ export async function landingOf(top: string, thread: string): Promise<Landing | 
   const text = await git(top, ["cat-file", "blob", ref]).catch(() => "");
   try {
     const landing = JSON.parse(text) as Landing;
-    if (typeof landing.dir === "string" && typeof landing.branch === "string" && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
+    const ids = landing.git === null || typeof landing.git !== "object" ? [] : [landing.git.head, landing.git.index, landing.git.worktree];
+    if (typeof landing.dir === "string" && typeof landing.branch === "string" && ids.every((id) => typeof id === "string") && ids.length === 3
+      && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
   } catch { /* told below */ }
   throw new CliError("failed", `${ref} holds no landing this nexus wrote. Delete it with git update-ref -d ${ref}, then run nexus handback again`);
 }
