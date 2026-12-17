@@ -66,7 +66,7 @@ test("the guide's Repository section tells the agent to push through origin and 
 
 test("an owner's boot tells the agent Codex runs on the owner's ChatGPT login and pi is off, and a one-person boot's that both run on the install's", () => {
   const solo = { ...overlay, logins: ["chatgpt", "claude"] as PylonOverlay["logins"], secrets: [chatgptTokenGrant] };
-  assert.equal(sectionOf(solo, "Logins"), "\npi is already signed in to ChatGPT as its `openai` provider, so models such as `openai/gpt-6-astra` work without a login. Nexus rewrites that entry of ~/.pi/agent/auth.json on every boot. pi's `openai-codex` provider is not signed in, and needs no `/login`.\n\nCodex runs on the same ChatGPT login. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for the token only in requests to api.openai.com, and Nexus rewrites its part of ~/.codex/config.toml on every boot.\n\nThis project also allows these logins: claude. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.\n\nA pi agent you start runs on pi's `openai` provider, which is signed in here. If it stops on a login or model error anyway, say in your reply and in the pull request what was skipped and why, and go on with the work.\n");
+  assert.equal(sectionOf(solo, "Logins"), "\npi is already signed in to ChatGPT as its `openai` and `openai-codex` providers, so models such as `openai-codex/gpt-6.3-astra` and `openai/gpt-6-astra` work without a login. Nexus rewrites those entries of ~/.pi/agent/auth.json on every boot, and neither needs a `/login`.\n\nCodex runs on the same ChatGPT login. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for the token only in requests to api.openai.com and chatgpt.com, where it reaches only the Codex routes, and Nexus rewrites its part of ~/.codex/config.toml on every boot.\n\nThis project also allows these logins: claude. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.\n\nA pi agent you start runs on pi's `openai-codex` provider, which is signed in here. If it stops on a login or model error anyway, say in your reply and in the pull request what was skipped and why, and go on with the work.\n");
   const owner = { ...overlay, secrets: Object.values(ownerGrants) };
   const logins = sectionOf(owner, "Logins");
   assert.match(logins, /Codex runs on the ChatGPT login of this pylon's owner, which they sign in to with `nexus login chatgpt`/);
@@ -74,11 +74,11 @@ test("an owner's boot tells the agent Codex runs on the owner's ChatGPT login an
   assert.ok(!logins.includes("pi is already signed in"));
 });
 
-test("the guide's Logins section says whether a pi agent can run on pi's openai provider, for each ChatGPT grant", () => {
+test("the guide's Logins section says whether a pi agent can run on pi's openai-codex provider, for each ChatGPT grant", () => {
   const variants: [PylonOverlay["secrets"], RegExp][] = [
-    [[chatgptTokenGrant], /A pi agent you start runs on pi's `openai` provider, which is signed in here\./],
-    [Object.values(ownerGrants), /pi is off on a shared install, so its `openai` provider is not signed in and a pi agent you start on it stops with `Provider is not configured: openai`\./],
-    [[], /This pylon was not granted the ChatGPT token, so pi is not signed in and a pi agent you start on its `openai` provider stops with `Provider is not configured: openai`\..* The human can add the `chatgpt` login to the project/],
+    [[chatgptTokenGrant], /A pi agent you start runs on pi's `openai-codex` provider, which is signed in here\./],
+    [Object.values(ownerGrants), /pi is off on a shared install, so its `openai-codex` provider is not signed in and a pi agent you start on it stops with `Provider is not configured: openai-codex`\./],
+    [[], /This pylon was not granted the ChatGPT token, so pi is not signed in and a pi agent you start on its `openai-codex` provider stops with `Provider is not configured: openai-codex`\..* The human can add the `chatgpt` login to the project/],
   ];
   for (const [secrets, paragraph] of variants) {
     const o = { ...overlay, secrets };

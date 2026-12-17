@@ -44,7 +44,7 @@ test("effectiveAllowedHosts of a scratch project adds no repo host and keeps its
 });
 
 test("a pylon is granted the ChatGPT token exactly when its project has the chatgpt login", () => {
-  assert.deepEqual(bootSecrets(project), [...project.secrets, { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] }]);
+  assert.deepEqual(bootSecrets(project), [...project.secrets, { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com", "chatgpt.com"] }]);
   assert.deepEqual(bootSecrets({ ...project, logins: ["claude"] }), project.secrets);
   assert.deepEqual(bootSecrets({ ...project, logins: [] }), project.secrets);
 });
@@ -116,8 +116,8 @@ test("PYLON.md tells the agent its hosts, previews, logins and how to declare ou
 test("PYLON.md of a pylon granted the ChatGPT token says pi is signed in to it, and device-code only for the other logins", () => {
   const md = renderOverlay({ ...overlay, secrets: [chatgptTokenGrant] })[2]!.content;
   for (const fact of [
-    "pi is already signed in to ChatGPT as its `openai` provider", "`openai/gpt-6-astra`", "Nexus rewrites that entry of ~/.pi/agent/auth.json on every boot",
-    "`openai-codex` provider is not signed in, and needs no `/login`", "## Secrets", "- NEXUS_CHATGPT_TOKEN: api.openai.com\n",
+    "pi is already signed in to ChatGPT as its `openai` and `openai-codex` providers", "`openai-codex/gpt-6.3-astra`", "Nexus rewrites those entries of ~/.pi/agent/auth.json on every boot",
+    "neither needs a `/login`", "## Secrets", "- NEXUS_CHATGPT_TOKEN: api.openai.com, chatgpt.com\n",
   ]) assert.ok(md.includes(fact), `PYLON.md mentions ${JSON.stringify(fact)}`);
   assert.doesNotMatch(md, /device-code|no interactive logins/);
 
@@ -129,9 +129,9 @@ test("PYLON.md of a pylon granted the ChatGPT token says pi is signed in to it, 
   assert.doesNotMatch(bootedBefore, /signed in to ChatGPT/);
 });
 
-test("PYLON.md says whether a pi agent can run on pi's openai provider", () => {
+test("PYLON.md says whether a pi agent can run on pi's openai-codex provider", () => {
   const md = renderOverlay({ ...overlay, secrets: [chatgptTokenGrant] })[2]!.content;
-  assert.ok(md.includes("A pi agent you start runs on pi's `openai` provider, which is signed in here"));
+  assert.ok(md.includes("A pi agent you start runs on pi's `openai-codex` provider, which is signed in here"));
   const notGranted = renderOverlay({ ...overlay, secrets: [] })[2]!.content;
   assert.ok(notGranted.includes("This pylon was not granted the ChatGPT token"), "says why a pi agent cannot run");
   assert.ok(notGranted.includes("what was skipped and why"));

@@ -7,6 +7,7 @@ import {
 	type VMOptions,
 } from "@earendil-works/gondolin";
 import type { BootSpec } from "./contracts.ts";
+import { chatgptLogin } from "./chatgpt-login.ts";
 import { githubGuardHook } from "./github-guard.ts";
 import { hostBridgeHook } from "./host-bridge.ts";
 
@@ -63,15 +64,18 @@ export function networkOptions(
 	spec: BootSpec,
 	instance: string,
 ): Pick<VMOptions, "httpHooks" | "ssh"> & { placeholders: Record<string, string>; secretManager: SecretManager } {
+	const login = chatgptLogin(spec.secrets);
 	const hooks = [
 		...(spec.hostBridge === null ? [] : [hostBridgeHook(spec.hostBridge, instance)]),
 		...(spec.githubGuard === undefined ? [] : [githubGuardHook(spec.githubGuard)]),
+		...(login.guard === null ? [] : [login.guard]),
 	];
-	const { httpHooks, env, secretManager } = createHttpHooks({
+	const { httpHooks, env, secretManager: manager } = createHttpHooks({
 		allowedHosts: spec.allowedHosts,
-		secrets: spec.secrets,
+		secrets: login.secrets,
 		...(hooks.length === 0 ? {} : { onRequest: hooks.length === 1 ? hooks[0] : firstAnswer(hooks) }),
 	});
+	const secretManager = login.managed(manager);
 	if (spec.ssh === null) return { httpHooks, placeholders: env, secretManager };
 	const { privateKey, knownHostsFile, remotes } = spec.ssh;
 	return {

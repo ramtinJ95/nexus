@@ -33,6 +33,7 @@ import { stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { harnessLoginCommand, type HarnessDefinition } from "../../protocol/harnesses.ts";
+import { tokenPlaceholder } from "../../pylon-vm/chatgpt-login.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../foundation/ids.ts";
 import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
@@ -295,28 +296,37 @@ test("a boot granted the ChatGPT token signs pi and then Codex in after the dotf
   assert.ok(order(ungranted, ["herdr-core serve"])[0]! > order(ungranted, ["git config --global user.name"])[0]!);
 });
 
-test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every other provider, and leaves a file it cannot read alone", async () => {
+test("pi's ChatGPT sign-in merges the JWT placeholder into auth.json as openai and openai-codex, keeping every other provider, and leaves a file it cannot read alone", async () => {
   const home = await mkdtemp(join(scratch, "home-"));
   const file = join(home, ".pi", "agent", "auth.json");
   const signIn = (env: Record<string, string>) => spawnSync("sh", ["-c", harnessLoginCommand("pi")!], { env: { PATH: process.env.PATH!, HOME: home, ...env }, encoding: "utf8" });
-  const openai = { type: "oauth", access: "GONDOLIN_SECRET_placeholder", refresh: "", expires: 4102444800000 };
+  const placeholder = tokenPlaceholder("nexus-chatgpt-account-0123");
+  const openai = { type: "oauth", access: placeholder, refresh: "", expires: 4102444800000 };
+  const codex = { ...openai, accountId: "nexus-chatgpt-account-0123" };
 
-  let run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });
+  let run = signIn({ NEXUS_CHATGPT_TOKEN: placeholder });
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { openai }, "a home without pi's directory gets one");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { openai, "openai-codex": codex }, "a home without pi's directory gets one");
   assert.equal((await stat(join(home, ".pi", "agent"))).mode & 0o777, 0o700);
 
   const anthropic = { type: "oauth", access: "a", refresh: "r", expires: 1 };
   await writeFile(file, JSON.stringify({ anthropic, openai: { type: "api_key", key: "sk-own" } }), { mode: 0o644 });
-  run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });
+  run = signIn({ NEXUS_CHATGPT_TOKEN: placeholder });
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout, "pi: signed in to ChatGPT as its openai provider\npi: trusts the checkout\n");
-  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { anthropic, openai });
+  assert.equal(run.stdout, "pi: signed in to ChatGPT as its openai provider\npi: signed in to ChatGPT as its openai-codex provider\npi: trusts the checkout\n");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { anthropic, openai, "openai-codex": codex });
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.deepEqual((await readdir(join(home, ".pi", "agent"))).sort(), ["auth.json", "trust.json"]);
 
+  // A probe from before the JWT placeholder hands the guest one that names no account: openai still signs in, and the step fails naming openai-codex.
+  await writeFile(file, JSON.stringify({ anthropic }));
+  run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, "pi: signed in to ChatGPT as its openai provider\npi: NEXUS_CHATGPT_TOKEN is no JWT that names a ChatGPT account, so openai-codex is not signed in\npi: trusts the checkout\n");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { anthropic, openai: { ...openai, access: "GONDOLIN_SECRET_placeholder" } });
+
   await writeFile(file, "{ not json");
-  assert.equal(signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" }).status, 1);
+  assert.equal(signIn({ NEXUS_CHATGPT_TOKEN: placeholder }).status, 1);
   assert.equal(signIn({}).status, 1, "a login shell without the placeholder");
   assert.equal(await readFile(file, "utf8"), "{ not json");
 });
