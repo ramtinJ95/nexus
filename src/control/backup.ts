@@ -5,7 +5,7 @@
  *
  *   sudo node src/control/backup.ts backup [config.json]
  *   sudo node src/control/backup.ts check
- *   sudo node src/control/backup.ts restore <backup>
+ *   sudo node src/control/backup.ts restore <backup> [<file>]
  */
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -426,6 +426,39 @@ async function discard(path: string) {
 /** Where a folder is staged and set aside beside itself, named so a later restore finds what a crash left. */
 const leftOver = (name: string) => new RegExp(`^\\.${RegExp.escape(name)}\\.(restore|old)-[0-9a-f-]{36}$`);
 
+/** Refuses while any of `units` runs. `unitState` answers as `systemctl is-active` prints. */
+async function stopped(units: readonly string[], unitState: (unit: string) => Promise<string>) {
+  for (const unit of units) {
+    const state = await unitState(unit);
+    if (state !== "inactive" && state !== "failed") throw new Error(`${unit} is ${state}. Stop ${units.join(", ")} before a restore`);
+  }
+}
+
+/** The backup `name` under `root` and its manifest, once it verifies. */
+async function verified(root: string, name: string): Promise<{ dir: string; manifest: Manifest }> {
+  if (!backupName.test(name)) throw new Error(`${name} is not a backup's name, such as 2026-10-31T03-00-00Z`);
+  await ownRoot(root);
+  const dir = join(root, name);
+  const verdict = await verify(dir);
+  if (!verdict.ok) throw new Error(`${dir} does not verify, so it is not restored: ${verdict.reason}`);
+  return { dir, manifest: verdict.manifest };
+}
+
+async function replaceable(entry: Entry) {
+  const parent = await stat(dirname(entry.path)).catch(() => undefined);
+  if (!parent?.isDirectory()) throw new Error(`${dirname(entry.path)} is missing. Install the control role first`);
+  if ((await lstat(entry.path).catch(() => undefined))?.isDirectory()) throw new Error(`${entry.path} is a directory, so it is not replaced`);
+}
+
+/** Where a file is staged. Opened with wx beside the target and renamed over it, so a link left at the target is replaced, never followed. */
+const stagedPath = (entry: Entry) => join(dirname(entry.path), `.${basename(entry.path)}.restore-${randomUUID()}`);
+
+async function replace(entry: Entry, staged: string) {
+  // SQLite would replay a stale WAL over the restored database.
+  if (entry.kind === "sqlite") for (const suffix of ["-wal", "-shm", "-journal"]) await rm(`${entry.path}${suffix}`, { force: true });
+  await rename(staged, entry.path);
+}
+
 async function writeStagedEntry(dir: string, destPath: string, entry: Entry, flags: number | string): Promise<void> {
   const file = await open(destPath, flags, 0o600);
   try {
@@ -509,23 +542,11 @@ interface Restored {
  * `systemctl is-active` prints.
  */
 export async function restore(options: { root: string; name: string; unitState: (unit: string) => Promise<string> }): Promise<Restored> {
-  for (const unit of stoppedUnits) {
-    const state = await options.unitState(unit);
-    if (state !== "inactive" && state !== "failed") throw new Error(`${unit} is ${state}. Stop ${stoppedUnits.join(", ")} before a restore`);
-  }
-  if (!backupName.test(options.name)) throw new Error(`${options.name} is not a backup's name, such as 2026-10-31T03-00-00Z`);
-  await ownRoot(options.root);
-  const dir = join(options.root, options.name);
-  const verdict = await verify(dir);
-  if (!verdict.ok) throw new Error(`${dir} does not verify, so it is not restored: ${verdict.reason}`);
-  const { manifest } = verdict;
+  await stopped(stoppedUnits, options.unitState);
+  const { dir, manifest } = await verified(options.root, options.name);
   const held = (folder: Folder) => manifest.entries.filter((e) => e.name.startsWith(`${folder.name}/`));
   const files = manifest.entries.filter((e) => !manifest.folders?.some((f) => e.name.startsWith(`${f.name}/`)));
-  for (const entry of files) {
-    const parent = await stat(dirname(entry.path)).catch(() => undefined);
-    if (!parent?.isDirectory()) throw new Error(`${dirname(entry.path)} is missing. Install the control role first`);
-    if ((await lstat(entry.path).catch(() => undefined))?.isDirectory()) throw new Error(`${entry.path} is a directory, so it is not replaced`);
-  }
+  for (const entry of files) await replaceable(entry);
   for (const folder of manifest.folders ?? []) {
     if (!(await stat(dirname(folder.path)).catch(() => undefined))?.isDirectory()) throw new Error(`${dirname(folder.path)} is missing. Install the control role first`);
   }
@@ -542,8 +563,7 @@ export async function restore(options: { root: string; name: string; unitState: 
   const stages: { path: string; stage: string | null }[] = [];
   try {
     for (const entry of files) {
-      // Opened with wx beside the target and renamed over it, so a link left at the target is replaced, never followed.
-      const partial = join(dirname(entry.path), `.${basename(entry.path)}.restore-${randomUUID()}`);
+      const partial = stagedPath(entry);
       staged.push({ entry, partial });
       await writeStagedEntry(dir, partial, entry, "wx");
     }
@@ -556,13 +576,34 @@ export async function restore(options: { root: string; name: string; unitState: 
     for (const { partial } of staged) await rm(partial, { force: true }).catch(() => {});
     throw err;
   }
-  for (const { entry, partial } of staged) {
-    // SQLite would replay a stale WAL over the restored database.
-    if (entry.kind === "sqlite") for (const suffix of ["-wal", "-shm", "-journal"]) await rm(`${entry.path}${suffix}`, { force: true });
-    await rename(partial, entry.path);
-  }
+  for (const { entry, partial } of staged) await replace(entry, partial);
   for (const { path, stage } of stages) await swapFolder(path, stage);
   return { manifest, untouched: manifest.folders === undefined ? folders(credentials).map((f) => f.path) : [] };
+}
+
+/**
+ * Puts the one file the backup `name` holds as `file` back where it was copied from, with its mode and owner, and
+ * leaves everything else as it is. It refuses while the control plane runs but, unlike `restore`, runs beside the
+ * deployer, which puts back harness.sqlite this way when a failed deploy migrated it and nothing else. A file in a
+ * folder goes back only with its folder, in a whole restore. Resolves where the file went.
+ */
+export async function restoreFile(options: { root: string; name: string; file: string; unitState: (unit: string) => Promise<string> }): Promise<string> {
+  await stopped([unitNames.control], options.unitState);
+  const { dir, manifest } = await verified(options.root, options.name);
+  const entry = manifest.entries.find((e) => e.name === options.file);
+  if (entry === undefined) throw new Error(`${dir} holds no ${options.file}`);
+  const folder = manifest.folders?.find((f) => entry.name.startsWith(`${f.name}/`));
+  if (folder !== undefined) throw new Error(`${options.file} is in ${folder.name}, which goes back only whole, in a restore of the backup`);
+  await replaceable(entry);
+  const partial = stagedPath(entry);
+  try {
+    await writeStagedEntry(dir, partial, entry, "wx");
+  } catch (err) {
+    await rm(partial, { force: true }).catch(() => {});
+    throw err;
+  }
+  await replace(entry, partial);
+  return entry.path;
 }
 
 async function systemctlState(unit: string): Promise<string> {
@@ -572,10 +613,10 @@ async function systemctlState(unit: string): Promise<string> {
 }
 
 async function host(args: string[]) {
-  const [command, argument, ...extra] = args;
+  const [command, argument, file, ...extra] = args;
   const fits = command === "backup" || (command === "check" && argument === undefined) || (command === "restore" && argument !== undefined);
-  if (!fits || extra.length > 0) {
-    console.error("usage: sudo node src/control/backup.ts backup [config.json] | check | restore <backup>");
+  if (!fits || extra.length > 0 || (command !== "restore" && file !== undefined)) {
+    console.error("usage: sudo node src/control/backup.ts backup [config.json] | check | restore <backup> [<file>]");
     process.exit(64);
   }
   if (process.getuid?.() !== 0) {
@@ -591,6 +632,8 @@ async function host(args: string[]) {
       const { ageMs, ...facts } = result;
       console.log(JSON.stringify({ ...facts, ...ageMs === undefined ? {} : { ageSeconds: Math.round(ageMs / 1000) } }));
       process.exitCode = result.verified ? 0 : 1;
+    } else if (file !== undefined) {
+      console.log(`restored ${await restoreFile({ root: backupRoot, name: argument!, file, unitState: systemctlState })}`);
     } else {
       const { manifest, untouched } = await restore({ root: backupRoot, name: argument!, unitState: systemctlState });
       const whole = manifest.folders ?? [];
