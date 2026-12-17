@@ -1416,6 +1416,37 @@ test("a wake for reading that fails after the backfill let go of its pylon fails
   assert.equal(registry.threads.pylon(thread.pylonId)!.attempts.count, 1, "the failed wake for reading is not one of the wake's tries");
 });
 
+test("a wake of a pylon whose worker hands back brings no session back, and a wake after the fence lifts does", async (t) => {
+  const { registry, thread, fake } = opened({ autoFinish: false }, "fix it");
+  workerAt(registry, thread.id, "started", { session: "s1" });
+  const loop = run(t, registry, fake.probe);
+  await until("the spawn runs", () => fake.running().length === 1);
+  fake.finish(fake.running()[0]!);
+  await archive(registry, fake, loop, thread);
+  const wake = async (pauses: number) => {
+    registry.threads.setThreadStatus(thread.id, "active");
+    registry.threads.recordActivity(thread.id, { human: Date.now() });
+    void loop.wake(node);
+    await until("the wake runs", () => fake.running().length === 1);
+    const spawn = fake.submitted.at(-1)!;
+    fake.finish(fake.running()[0]!);
+    await until("the wake is folded in", () => registry.threads.pylon(thread.pylonId)!.submitted === null);
+    registry.threads.setThreadStatus(thread.id, "archived");
+    void loop.wake(node);
+    await until("the pause runs", () => fake.running().length === 1);
+    fake.finish(fake.running()[0]!);
+    await until("the pause is folded in", () => registry.threads.pylon(thread.pylonId)?.pauses === pauses);
+    return spawn;
+  };
+
+  assert.ok(registry.threads.fenceWorker(thread.id, Date.now() + 60 * 60_000));
+  const fenced = await wake(2);
+  assert.ok(fenced.kind === "spawn" && fenced.relaunch === false, "the fenced worker's session stays down");
+  assert.ok(registry.threads.liftFence(thread.id));
+  const lifted = await wake(3);
+  assert.ok(lifted.kind === "spawn" && lifted.relaunch === undefined, "the sessions come back once the fence lifts");
+});
+
 test("a record from before failed wakes for reading were kept apart, whose last failure is one, plans the thread's next wake at once", async (t) => {
   const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe);

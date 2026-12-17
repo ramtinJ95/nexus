@@ -6,6 +6,7 @@ import { fullCommit } from "../protocol/deploy.ts";
 import { defaultAgent } from "../protocol/roles.ts";
 export { defaultAgent };
 import { isNormalPath, sessionIdPattern, type Handoff } from "./handoff.ts";
+import type { HandbackRequest } from "./handback.ts";
 import { titleOf } from "./thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
@@ -28,6 +29,13 @@ export const handoffSchema = z.strictObject({
     files: z.tuple([z.strictObject({ path: z.string().max(4096) })], z.strictObject({ path: z.string().max(4096) })),
   }).optional(),
 }) satisfies z.ZodType<Handoff>;
+
+/** A handback's step (contract/handback.ts). An end names the checkout the work landed in, as a handoff names the one it came from. */
+export const handbackSchema = z.discriminatedUnion("phase", [
+  z.strictObject({ phase: z.literal("begin") }),
+  z.strictObject({ phase: z.literal("cancel") }),
+  z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from }),
+]) satisfies z.ZodType<HandbackRequest>;
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });
 

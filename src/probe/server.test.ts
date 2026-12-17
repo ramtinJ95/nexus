@@ -1306,14 +1306,14 @@ test("each command kind waits for the reads or its Claude session or nothing, pu
   assert.deepEqual(readsWait, readsWaiting, "a link or unlink waits for a read in flight, and nothing else does");
 
   working();
-  const sessionWaiting = ["open-session with prompt and resume", "send-worker", "interrupt-worker"];
+  const sessionWaiting = ["open-session with resume", "open-session with prompt and resume", "send-worker", "interrupt-worker"];
   const sessionWaits = await waiting(sessionWaiting, async () => {
     typing = Promise.withResolvers<void>();
     void client.command(pylonId, { kind: "send-worker", session, text: "hold" }).catch(() => undefined);
     await typingHeld.promise;
     return () => typing!.resolve();
   });
-  assert.deepEqual(sessionWaits, sessionWaiting, "only a send, a prompted launch and an interrupt wait for another command to the same Claude session");
+  assert.deepEqual(sessionWaits, sessionWaiting, "only a send, a launch or open that resumes the session, and an interrupt wait for another command to the same Claude session");
 
   const list = fake.backend.list;
   fake.backend.list = () => { listed++; return list(); };

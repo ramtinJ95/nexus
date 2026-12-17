@@ -462,4 +462,7 @@ export const arcMigrations: Migrations = [
   // session Nexus picked for it. Null for every other worker, and its state `seeding` until the seed is applied.
   // One-way: a control plane from before cannot read a worker that waits for its seed.
   `ALTER TABLE workers ADD COLUMN handoff TEXT;`,
+  // When a handback's fence of the worker lifts (contract/handback.ts), set while its state is `handing-back` and null
+  // otherwise. One-way: a control plane from before cannot read a worker that hands back.
+  `ALTER TABLE workers ADD COLUMN handback_until INTEGER;`,
 ];

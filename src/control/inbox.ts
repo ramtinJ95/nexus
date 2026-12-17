@@ -17,6 +17,7 @@ import { keyedSerialQueue } from "../util/single-flight.ts";
 import type { WorkerSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { probeSupports } from "./placement.ts";
+import { Refusal } from "./refusal.ts";
 import { bootWorkerDriver, resolveWorkerHarness, textSha256 } from "./worker-driver.ts";
 import type { Thread } from "../contract/threads.ts";
 
@@ -49,16 +50,34 @@ type WorkerTyped =
    */
   | { kind: "uncertain" };
 
+type Ask = (command: PylonCommand) => Promise<CommandResult>;
+type SendResult = Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
+
+/** What a send to a worker handing back is refused with, before it wakes or types anything (handback.ts). */
+export const handingBack = (thread: ThreadId) =>
+  new Refusal("conflict", `thread ${thread}'s worker is handing its work back to another machine, so it takes no message until the handback is cancelled or its fence ends`, "handing-back");
+
 /**
  * Types `text` into the worker's session under `requestId`. The ID is fenced as sending before the probe is asked and
  * recorded as sent with the answer. A failed command may have typed part of the message, so its ID stays fenced, and
  * only a pylon found not running, which typed nothing, forgets it. A fenced ID is asked after, never typed: its first
  * answer may only have been lost, as when the wait for it ran out while the probe still had it queued.
  */
-export function sendToWorker(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<WorkerTyped> {
-  const held = attempts.get(registry) ?? keyedSerialQueue<string>();
-  attempts.set(registry, held);
-  return held.run(`${thread} ${requestId}`, () => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
+export function sendToWorker(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: Ask, sender: Sender | "person" = "person"): Promise<WorkerTyped> {
+  return attemptsOf(registry).run(`${thread} ${requestId}`, () => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
+}
+
+/**
+ * Settles a message to the worker's `session` that is still sending, as a handback's begin does before it stops the
+ * session: asks the probe what became of it and records the answer as a resend would, typing nothing. A send that
+ * failed, or that the probe no longer knows, will type nothing more, and stays as it is.
+ */
+export function settleSending(registry: InboxRegistry, thread: ThreadId, session: string, requestId: string, ask: Ask): Promise<void> {
+  return attemptsOf(registry).run(`${thread} ${requestId}`, async () => {
+    if (registry.threads.workerMessage(thread, requestId)?.state !== "sending") return;
+    const earlier = await outcomeOf(requestId, ask);
+    if (earlier !== null) recorded(registry, thread, requestId, session, earlier);
+  });
 }
 
 /**
@@ -66,22 +85,47 @@ export function sendToWorker(registry: InboxRegistry, thread: ThreadId, session:
  * same answer, and if that typed nothing, whichever came later would clear the fence a newer send had set meanwhile.
  */
 const attempts = new WeakMap<InboxRegistry, ReturnType<typeof keyedSerialQueue<string>>>();
+function attemptsOf(registry: InboxRegistry) {
+  const held = attempts.get(registry) ?? keyedSerialQueue<string>();
+  attempts.set(registry, held);
+  return held;
+}
 
-async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<WorkerTyped> {
+/** What the probe says became of the send under `requestId`, or null when it cannot say: it failed partway, or the probe no longer knows it. */
+async function outcomeOf(requestId: string, ask: Ask): Promise<SendResult | null> {
+  let earlier: Extract<CommandResult, { kind: "send-worker-outcome" }>;
+  try {
+    earlier = await ask({ kind: "send-worker-outcome", requestId }) as Extract<CommandResult, { kind: "send-worker-outcome" }>;
+  } catch (err) {
+    // A probe older than the command refuses it, and so cannot say either.
+    if ((err as Partial<ProbeError>).code !== undefined) throw err;
+    return null;
+  }
+  return earlier.send === "failed" || earlier.send === "unknown" ? null : earlier.send;
+}
+
+/** Records what the send under `requestId` became: forgotten when it typed nothing, so a resend types it, and sent otherwise. */
+function recorded(registry: InboxRegistry, thread: ThreadId, requestId: string, session: string, result: SendResult): WorkerTyped {
+  if (result.outcome === "blocked" || result.outcome === "starting" || result.outcome === "moved") {
+    registry.threads.setWorkerMessage(thread, requestId, null);
+    return { kind: "nothing", outcome: result.outcome, terminal: result.terminal };
+  }
+  const sent: WorkerSent = { session, outcome: result.outcome, resumed: result.resumed };
+  registry.threads.setWorkerMessage(thread, requestId, { state: "sent", result: sent });
+  return { kind: "sent", sent };
+}
+
+async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: Ask, sender: Sender | "person"): Promise<WorkerTyped> {
   const stored = registry.threads.workerMessage(thread, requestId);
   if (stored?.state === "sent") return { kind: "sent", sent: stored.result };
-  let result: Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
+  // Read with no await between it and the sending write below, so a handback's begin, which fences the worker and then
+  // settles every message still sending, settles each send that got past it.
+  if (registry.threads.worker(thread)?.state === "handing-back") throw handingBack(thread);
+  let result: SendResult;
   if (stored?.state === "sending") {
-    let earlier: Extract<CommandResult, { kind: "send-worker-outcome" }>;
-    try {
-      earlier = await ask({ kind: "send-worker-outcome", requestId }) as Extract<CommandResult, { kind: "send-worker-outcome" }>;
-    } catch (err) {
-      // A probe older than the command refuses it, and so cannot say either.
-      if ((err as Partial<ProbeError>).code !== undefined) throw err;
-      return { kind: "uncertain" };
-    }
-    if (earlier.send === "failed" || earlier.send === "unknown") return { kind: "uncertain" };
-    result = earlier.send;
+    const earlier = await outcomeOf(requestId, ask);
+    if (earlier === null) return { kind: "uncertain" };
+    result = earlier;
   } else {
     // An older probe refuses a message too long to type, which this one sends by a file, so it is not asked at all.
     const t = registry.threads.thread(thread);
@@ -101,13 +145,7 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
       throw err;
     }
   }
-  if (result.outcome === "blocked" || result.outcome === "starting" || result.outcome === "moved") {
-    registry.threads.setWorkerMessage(thread, requestId, null);
-    return { kind: "nothing", outcome: result.outcome, terminal: result.terminal };
-  }
-  const sent: WorkerSent = { session, outcome: result.outcome, resumed: result.resumed };
-  registry.threads.setWorkerMessage(thread, requestId, { state: "sent", result: sent });
-  return { kind: "sent", sent };
+  return recorded(registry, thread, requestId, session, result);
 }
 
 /** Who typed a prompt a worker transcript reads as the person's: a Nexus sender, or null for the person. */
@@ -158,7 +196,9 @@ export function agentInbox(options: { registry: InboxRegistry; harness: Pick<Har
     try {
       typed = await sendToWorker(registry, t.id, worker.session, worker.model, message.id, typeable(message.text), (command) => probe.command(t.pylonId, command), message.sender);
     } catch (err) {
-      if ((err as Partial<ProbeError>).code === "not-running") return "later";
+      // A worker handing back takes the message once its handback is cancelled, or not at all once it ends.
+      const { code } = err as Partial<ProbeError> | Refusal;
+      if (code === "not-running" || code === "handing-back") return "later";
       throw err;
     }
     if (typed.kind === "nothing") return "later";

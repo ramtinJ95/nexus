@@ -14,6 +14,7 @@ import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
+import { fenceMs } from "../contract/handback.ts";
 import type { WorkerResume, WorkerSent, WorkerStop, WorkerState } from "../contract/threads.ts";
 import { bootWorkerDriver, textSha256 } from "./worker-driver.ts";
 
@@ -31,7 +32,8 @@ export interface WorkerHandoff extends Handoff { session: string; seeded: Transc
  * is sent for it before. A worker is pending until its pylon runs, starting from when the launch is first
  * sent until the probe answers, as it stays while the launch is sent again, and then started, stalled when the launch
  * did not reach a turn, or failed. A turn of the launch's session starts a worker that is not pending. A started worker
- * neither stalls nor fails, since a launch that answers after its session's turn started has not failed.
+ * neither stalls nor fails, since a launch that answers after its session's turn started has not failed. A worker
+ * handing back moves by none of these, not even by a turn its session reports late: only its fence sets and lifts it.
  */
 export const workerMoves = {
   seeding: ["pending"],
@@ -40,6 +42,7 @@ export const workerMoves = {
   started: ["started"],
   stalled: ["started"],
   failed: ["started"],
+  "handing-back": [],
 } as const satisfies Record<WorkerState, readonly WorkerState[]>;
 
 const canMove = (from: WorkerState, to: WorkerState) => (workerMoves[from] as readonly WorkerState[]).includes(to);
@@ -51,10 +54,15 @@ export type WorkerMove = { to: "pending" } | { to: "starting"; session: string }
 /**
  * A worker thread's worker. `session` is the session its launch opened, null until the launch names
  * one. `handoff` is what a handoff's start gave it, with the session its launch will open, and absent for any other.
+ * A worker handing back has a session, and `handback` says until when its fence holds.
  */
 export type ThreadWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null; handoff?: WorkerHandoff } & (
-  | { state: "seeding" | "pending" | "starting" | "started"; message?: undefined }
-  | { state: "stalled" | "failed"; message: string });
+  | { state: "seeding" | "pending" | "starting" | "started"; message?: undefined; handback?: undefined }
+  | { state: "stalled" | "failed"; message: string; handback?: undefined }
+  | { state: "handing-back"; session: string; message?: undefined; handback: { until: number } });
+
+/** The states a handback's fence takes a worker from: one whose launch answered, or one fenced already, which the fence renews. */
+const fenceable = ["started", "stalled", "failed", "handing-back"] as const satisfies readonly WorkerState[];
 
 /** A resume types a prompt, whose turn starts at once whatever the model does, so a resume that starts none in this long has a fault of its own. */
 export const resumeStartMs = 10 * 60_000;
@@ -112,16 +120,22 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
   db.hold(holding);
 
   function worker(thread: ThreadId): ThreadWorker | undefined {
-    const row = sql("SELECT harness, prompt, state, message, model, session, handoff FROM workers WHERE thread = ?").get(thread);
+    const row = sql("SELECT harness, prompt, state, message, model, session, handoff, handback_until FROM workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
   /** The worker of each of `threads` that is one, in one read. */
-  const workersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff FROM workers
+  const workersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff, handback_until FROM workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ThreadWorker {
     const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null, ...row.handoff === null ? {} : { handoff: JSON.parse(row.handoff as string) as WorkerHandoff } };
     const state = row.state as WorkerState;
+    if (state === "handing-back") return { ...worker, state, session: row.session as string, handback: { until: row.handback_until as number } };
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
+  }
+  /** The thread's worker as one fence or lift changed it, with its thread's reconcile and attention. */
+  function fenceChanged(thread: ThreadId) {
+    on.reconcile(thread);
+    on.updateAttention(thread);
   }
 
   /** An older release kept a thread the person ever wrote to as left alone for good, which now reads as no record. */
@@ -288,6 +302,41 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
         on.updateAttention(thread);
       });
     },
+    /**
+     * Fences the worker for a handback until `until`, or renews its fence. Answers false, changing nothing, for a worker
+     * with no session or one whose launch has not answered.
+     */
+    fenceWorker(thread: ThreadId, until: number): boolean {
+      return transaction(() => {
+        const changed = sql(`UPDATE workers SET state = 'handing-back', message = NULL, handback_until = ?
+          WHERE thread = ? AND session IS NOT NULL AND state IN (SELECT value FROM json_each(?))`).run(until, thread, JSON.stringify(fenceable)).changes === 1;
+        if (changed) fenceChanged(thread);
+        return changed;
+      });
+    },
+    /**
+     * Lifts the fence of a worker handing back, which is started again, and appends `notice` to its conversation. Answers
+     * false, changing nothing, for any other.
+     */
+    liftFence(thread: ThreadId, notice?: Extract<WorkerEntry, { kind: "notice" }>): boolean {
+      return transaction(() => {
+        if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back'").run(thread).changes !== 1) return false;
+        if (notice !== undefined) sql("INSERT INTO worker_entries (thread, seq, entry) SELECT ?, coalesce(max(seq) + 1, 0), ? FROM worker_entries WHERE thread = ?").run(thread, JSON.stringify(notice), thread);
+        fenceChanged(thread);
+        return true;
+      });
+    },
+    /** The threads whose worker's fence ended by `now`, which liftEndedFence lifts. */
+    fencesEndedBy: (now: number): ThreadId[] => sql("SELECT thread FROM workers WHERE state = 'handing-back' AND handback_until <= ? ORDER BY thread").all(now).map((r) => r.thread as ThreadId),
+    /** Lifts the thread's fence, as liftFence does, if it ended by `now`. Answers false, changing nothing, for any other. */
+    liftEndedFence: (thread: ThreadId, now: number): boolean => transaction(() => {
+      if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back' AND handback_until <= ?").run(thread, now).changes !== 1) return false;
+      fenceChanged(thread);
+      return true;
+    }),
+    /** The holds of the fences among `threads`: from the begin that set or renewed each until it lifts. */
+    handbackHolds: (threads: readonly ThreadId[]) => new Map(sql("SELECT thread, handback_until FROM workers WHERE state = 'handing-back' AND thread IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(threads)).map((r) => [r.thread as ThreadId, { from: (r.handback_until as number) - fenceMs, until: r.handback_until as number }] as const)),
     /** The holds of the resumes of `threads` that wait (resumeHold). */
     resumeHolds: (threads: readonly ThreadId[]) => new Map([...workerResumes(threads)].flatMap(([thread, resume]) => {
       const hold = resumeHold(resume);
@@ -352,6 +401,8 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
         return true;
       });
     },
+    /** The request IDs of the messages to the thread's worker still `sending`, whose probe has not answered what became of them. */
+    sendingMessages: (thread: ThreadId): string[] => sql("SELECT request_id FROM worker_messages WHERE thread = ? AND state = 'sending' ORDER BY request_id").all(thread).map((r) => r.request_id as string),
     workerMessage(thread: ThreadId, requestId: string): WorkerMessage | undefined {
       const row = sql("SELECT state, result FROM worker_messages WHERE thread = ? AND request_id = ?").get(thread, requestId);
       return row === undefined ? undefined : row.state === "sent" ? { state: "sent", result: json<WorkerSent>(row.result) } : { state: "sending" };

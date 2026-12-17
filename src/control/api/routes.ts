@@ -17,6 +17,7 @@ import type { PortRange } from "../thread-store.ts";
 import { configRoutes, type ConfigFacts } from "./config-routes.ts";
 import { dashboardRoutes } from "./dashboard-routes.ts";
 import { doctorRoutes } from "./doctor-routes.ts";
+import { handbackRoutes } from "./handback-routes.ts";
 import { imageRoutes } from "./image-routes.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
 import { loginRoutes } from "./login-routes.ts";
@@ -65,6 +66,7 @@ export function featureRoutes(kit: ApiKit, options: FeatureRoutesOptions, nodeHe
     ...usageRoutes(kit, features),
     ...nodeRoutes(kit, nodeHealth, services.dotfiles),
     ...threadRoutes(kit, features),
+    ...handbackRoutes(kit),
     ...pipelineRoutes(kit, features),
     ...reviewRoutes(kit, features),
     ...questionRoutes(kit, features),

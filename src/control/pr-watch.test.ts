@@ -810,6 +810,27 @@ test("feedback reaches a Claude worker thread typed into its session once its py
   assert.equal(typed.length, 2);
 });
 
+test("feedback for a Claude worker handing back waits, typing nothing, and goes under its request ID once the fence lifts", async (t) => {
+  const f = fixture(); t.after(() => f.registry.close());
+  const claude = f.add("th-claude", true);
+  f.observe(claude, true);
+  const typed: PylonCommand[] = [];
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command); return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }; } };
+  const watcher = prWatcher({ ...f.options, inbox: agentInbox({ log: assert.fail, registry: f.registry, harness: f.harness, probes: new Map([[f.node, probe]]), wake() {} }) });
+  await watcher.poll();
+  assert.ok(f.registry.threads.fenceWorker(claude, Date.now() + 60_000));
+  f.snapshot.comments.push({ id: "review:1", text: "review by owner (CHANGES_REQUESTED): Use the cache" });
+  await watcher.poll();
+  await watcher.poll();
+  const pending = f.registry.prWatches.prWatch(claude)!.pending!;
+  assert.ok(pending, "the feedback waits");
+  assert.equal(typed.length, 0, "nothing is typed while the worker hands back");
+  assert.ok(f.registry.threads.liftFence(claude));
+  await watcher.poll();
+  assert.deepEqual(typed.map((c) => "requestId" in c ? c.requestId : null), [pending.id]);
+  assert.equal(f.registry.prWatches.prWatch(claude)!.pending, null);
+});
+
 test("the client reads a PR's head, base and body, its changed files, and merges only the head it is given", async () => {
   const merges: unknown[] = [];
   let answer = (): Response => Response.json({ sha: "m".repeat(40), merged: true });

@@ -17,6 +17,7 @@ import type { Access, Policy, Role } from "./access.ts";
 import type { PylonAccess } from "./pylon-access.ts";
 import type { EventStreams } from "./sse.ts";
 import type { ThreadViews } from "./thread-view.ts";
+import type { WorkerHandback } from "../handback.ts";
 import type { ApiRoute, EventStream, FileBytes, RawQueryOf, ReplyOf } from "../../contract/route.ts";
 import type { Encode } from "../../foundation/http-encoding.ts";
 import { matchedParams, pathPattern, type ParamsOf } from "../../util/route-path.ts";
@@ -92,4 +93,5 @@ export interface ApiKit extends Access, PylonAccess, ThreadViews, EventStreams {
   deleteThread(t: Thread): Promise<Thread>;
   draining(): boolean;
   gate: TurnGate;
+  handback: WorkerHandback;
 }

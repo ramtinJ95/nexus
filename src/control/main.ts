@@ -47,6 +47,7 @@ import { cleanupEveryMs, cleanupPass } from "./cleanup.ts";
 import { agentInbox } from "./inbox.ts";
 import { usageLimitResumer } from "./usage-limit.ts";
 import { deadTurnResumer } from "./resume.ts";
+import { workerHandback } from "./handback.ts";
 import { usageCounter } from "./usage-counter.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { startImageRollout } from "./image-rollout.ts";
@@ -278,6 +279,8 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   for (const polled of threads.polls) services.start(polled && { everyMs: passMs, poll: () => polled.poll() });
   services.start(github === null ? null : { everyMs: passMs, ...builderNudger({ registry, github, inbox, personWroteTo: agents.personWrote, replies: agents.replies, wake: wakeThread, watch }) });
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
+  const handbacks = workerHandback({ registry, probes: probeMap, wake, log });
+  services.start({ everyMs: passMs, poll: () => handbacks.expire() });
   // Judgments need no GitHub, so they run without a token too.
   services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles, guide, nexusAgentOff: off }) });
   const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, policy, setups, log }) });

@@ -171,8 +171,8 @@ test("a fresh registry's worker runs Claude Code, and every worker from before t
   const upgraded = openRegistry(path);
   assert.deepEqual([...upgraded.threads.workersOf([threadId, failed.id]).values()].map((w) => w.harness), ["claude-code", "claude-code"]);
   upgraded.close();
-  // The columns added since: the harness, and the handoff no worker from before has.
-  assert.deepEqual(rows("workers"), before.map((row) => ({ ...row, harness: "claude-code", handoff: null })));
+  // The columns added since: the harness, and the handoff and handback no worker from before has.
+  assert.deepEqual(rows("workers"), before.map((row) => ({ ...row, harness: "claude-code", handoff: null, handback_until: null })));
 });
 
 test("a long message Nexus typed, which Claude recorded as a paste, is still Nexus's", async (t) => {
