@@ -310,29 +310,6 @@ async function refuseAppeared(top: string, landing: Landing, trees: readonly str
   throw new UsageError(`${one ? "a file" : `${appeared.length} files`} appeared or changed in ${landing.dir} since a handback began landing there, and finishing it would overwrite or delete ${one ? "it" : "them"}: ${listed(appeared)}. Move ${one ? "it" : "them"} aside, then run nexus handback again`);
 }
 
-/**
- * Whether the landing's folder holds what it lands: its branch at the commit, the index, and in its working tree the
- * files of the working tree's tree and no other file git does not ignore, beside the paths it kept.
- */
-export async function landedIn(landing: Landing, scratch: string): Promise<boolean> {
-  const { dir, branch, git: state } = landing;
-  if (!await occupied(dir) || await gitOr(dir, ["rev-parse", "--show-toplevel"], null) === null) return false;
-  if (await gitOr(dir, ["symbolic-ref", "--quiet", "HEAD"], null) !== `refs/heads/${branch}` || await git(dir, ["rev-parse", "HEAD"]) !== state.head) return false;
-  if (await gitOr(dir, ["write-tree"], null) !== state.index) return false;
-  // An index of the working tree's tree, which git compares to the files there by content.
-  const at = await mkdtemp(join(scratch, "landed-"));
-  const env = { ...process.env, GIT_INDEX_FILE: join(at, "index") };
-  await run("git", ["read-tree", state.worktree], { cwd: dir, env });
-  await run("git", ["update-index", "-q", "--refresh"], { cwd: dir, env }).catch(() => undefined);
-  const same = await run("git", ["diff-files", "--quiet"], { cwd: dir, env }).then(() => true, (err: { code?: unknown }) => {
-    if (err.code === 1) return false;
-    throw err;
-  });
-  if (!same) return false;
-  const kept = keptBy(landing.ignored, await keyIn(dir));
-  return (await run("git", ["ls-files", "-z", "--others", "--exclude-standard"], { cwd: dir, env, maxBuffer: 64 << 20 })).stdout.split("\0").every((path) => path === "" || kept(path));
-}
-
 /** An ignored path as a pattern of `git clean -e` that names it alone, anchored at the top. */
 const exactPattern = (path: string) => `/${path.replace(/[\\*?[]/g, "\\$&").replace(/ +$/, (spaces) => spaces.replaceAll(" ", "\\ "))}`;
 
@@ -344,11 +321,10 @@ export const occupied = (dir: string) => readdir(dir).then((names) => names.leng
 
 /**
  * What the `landing` ref records from the landing's start until the thread is archived: where it lands, on which
- * branch, the snapshot's state it lands, the untracked files the folder had with the objects they held, the paths it
- * ignored, which the landing keeps even where the thread's `.gitignore` no longer ignores them, and whether the run
- * ends with --keep, which leaves the thread open and so archives none.
+ * branch, the snapshot's state it lands, the untracked files the folder had with the objects they held, and the paths it
+ * ignored, which the landing keeps even where the thread's `.gitignore` no longer ignores them.
  */
-export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: Record<string, string>; ignored: string[]; keep: boolean }
+export interface Landing { dir: string; branch: string; git: Handoff["git"]; untracked: Record<string, string>; ignored: string[] }
 
 /** Points `ref` at a blob of `value` as JSON. */
 export async function record(top: string, ref: string, value: unknown, scratch: string): Promise<void> {
@@ -385,7 +361,7 @@ export async function landingOf(top: string, thread: string): Promise<Landing | 
   const ids = landing === undefined || landing.git === null || typeof landing.git !== "object" ? [] : [landing.git.head, landing.git.index, landing.git.worktree];
   if (landing !== undefined && typeof landing.dir === "string" && typeof landing.branch === "string" && ids.every((id) => typeof id === "string") && ids.length === 3
     && typeof landing.untracked === "object" && landing.untracked !== null && !Array.isArray(landing.untracked) && Object.values(landing.untracked).every((object) => typeof object === "string")
-    && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string") && typeof landing.keep === "boolean") return landing;
+    && Array.isArray(landing.ignored) && landing.ignored.every((path) => typeof path === "string")) return landing;
   throw new CliError("failed", `${ref} holds no landing this nexus wrote. Delete it with git update-ref -d ${ref}, then run nexus handback again`);
 }
 

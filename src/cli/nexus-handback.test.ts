@@ -211,7 +211,7 @@ test("a handback refuses, before it touches the thread, a checkout of another re
   assert.equal(h.worker().state, "started");
 
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
-  await refused([], `thread ${h.thread.id} is archived, and no handback here archived it\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`);
+  await refused([], `thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`);
 });
 
 test("a handback the pylon's worktree refuses lifts the fence, and the worker goes on: a detached HEAD, a merge, a changed submodule, a nested repository, and worktrees with no plain pick", async (t) => {
@@ -325,21 +325,21 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
 
   // The thread goes on after --keep, and is archived by hand: what --keep copied is not the work handed back.
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
-  const notHere = `thread ${h.thread.id} is archived, and no handback here archived it: what refs/nexus/handback/${h.thread.id} holds is from a handback that left the thread open, as one with --keep, or that it went on after\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`;
+  const notHere = `thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback can`;
   const archived = await h.handback(["--worktree", dir]);
   assert.equal(archived.code, 64, archived.stderr);
   assert.match(archived.stderr, new RegExp(notHere));
 
-  // Brought back, it is handed back with nothing left to move, by a run killed after its end: the rerun knows the end was its own.
+  // Brought back, it is handed back with nothing left to move, by a run killed once it recorded its end: the rerun knows the end was its own.
   assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
-  const killed = await h.handback(["--worktree", dir], { before: "^update-ref refs/[^ ]+/ended " });
+  const killed = await h.handback(["--worktree", dir], { before: "^update-ref -d refs/[^ ]+/landing$" });
   assert.equal(killed.code, null, killed.stderr);
   assert.equal(h.status(), "archived");
   const done2 = await h.handback(["--worktree", dir]);
   assert.equal(done2.code, 0, done2.stderr);
   assert.match(done2.stdout, new RegExp(`^Thread ${h.thread.id} was handed back already`));
 
-  // Brought back again and archived by hand, the end recorded here is of another archive.
+  // Brought back again and archived by hand, the archive is not the one the end made.
   assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
   const stale = await h.handback(["--worktree", dir]);
@@ -361,6 +361,13 @@ test("a handback killed after any step is finished by the next run, which lands 
       const killed = await h.handback([], crash);
       assert.equal(killed.code, null, `the run was killed: ${killed.stderr}`);
       if (h.status() !== "archived") assert.equal(h.worker().state, "handing-back", "a crash before the end leaves the fence up");
+      if (step === "the end") {
+        // Archived, with no end recorded here: nothing tells it from an archive by hand, so it is refused with the way out.
+        const refused = await h.handback();
+        assert.equal(refused.code, 64, refused.stderr);
+        assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${h.ends.laptop.repo}, which holds part of it or all\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback finishes the landing`));
+        assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+      }
       const done = await h.handback();
       assert.equal(done.code, 0, done.stderr);
       assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
@@ -538,7 +545,7 @@ test("a thread archived by hand while its landing was unfinished is not called h
   const status = await git("status", "--porcelain");
   const refused = await h.handback();
   assert.equal(refused.code, 64, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and the handback that began landing it in ${repo} did not finish there, or ${repo} has changed since\\. Look it over: \`nexus unarchive ${h.thread.id}\` then nexus handback finishes the landing, or \`git update-ref -d refs/nexus/handback/${h.thread.id}/landing\` keeps ${repo} as it is`));
+  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${repo}, which holds part of it or all\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback finishes the landing, or \`git update-ref -d refs/nexus/handback/${h.thread.id}/landing\` keeps ${repo} as it is`));
   assert.equal(await git("status", "--porcelain"), status, "the checkout is as the dead run left it");
   assert.notEqual(await git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "", "the landing ref stays");
 });
