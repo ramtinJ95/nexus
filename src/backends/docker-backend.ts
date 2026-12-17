@@ -386,8 +386,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
           break;
       }
       await booted(boot.pylonId, async () => {
+        // A pylon VM's root may read every process, as a handback's sweep of a session's processes must. Docker's
+        // root lacks CAP_SYS_PTRACE, so it cannot read the environment of one that turned off its core dumps, as
+        // herdr-core does.
         await docker([
-          "run", "--detach", "--init", "--pull", "never", "--name", boot.pylonId,
+          "run", "--detach", "--init", "--cap-add", "SYS_PTRACE", "--pull", "never", "--name", boot.pylonId,
           "--label", `${label.pylon}=${boot.pylonId}`,
           "--label", `${label.image}=${boot.image}`,
           "--label", `${label.bootedFrom}=${bootedFrom ?? ""}`,
