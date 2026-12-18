@@ -6,7 +6,7 @@ import { fullCommit } from "../protocol/deploy.ts";
 import { defaultAgent } from "../protocol/roles.ts";
 export { defaultAgent };
 import { isNormalPath, sessionIdPattern, type Handoff } from "./handoff.ts";
-import type { HandbackRequest } from "./handback.ts";
+import type { HandbackRequest, HandbackSnapshot } from "./handback.ts";
 import { titleOf } from "./thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
@@ -32,10 +32,20 @@ export const handoffSchema = z.strictObject({
 
 /** A handback's step (contract/handback.ts). An end names the checkout the work landed in, as a handoff names the one it came from. */
 export const handbackSchema = z.discriminatedUnion("phase", [
-  z.strictObject({ phase: z.literal("begin") }),
-  z.strictObject({ phase: z.literal("cancel") }),
-  z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from }),
+  z.strictObject({ phase: z.literal("begin"), fence: z.string().min(1).max(64).exactOptional() }),
+  z.strictObject({ phase: z.literal("cancel"), fence: z.string().min(1).max(64).exactOptional() }),
+  z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from, fence: z.string().min(1).max(64) }),
 ]) satisfies z.ZodType<HandbackRequest>;
+
+/** The line a handback's snapshot prints in the pylon (contract/handback.ts), which the CLI's git commands are given. */
+export const handbackSnapshotSchema = z.strictObject({
+  path: z.string().regex(/^\/[^\x00]*$/, "expected an absolute path"),
+  branch: z.string().refine(isBranchName, "expected a branch name"),
+  git: handoffSchema.shape.git,
+  dropped: z.array(z.string()),
+  scratch: z.string().regex(/^\/tmp\/nexus-handback-[^/]+\/x\.git$/, "expected the snapshot's repository under /tmp"),
+  conversation: z.null(),
+}) satisfies z.ZodType<HandbackSnapshot>;
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });
 

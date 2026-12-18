@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { threadRoutes as routes } from "../../contract/threads.ts";
@@ -21,7 +21,7 @@ import { fileFlagOf, str, textFileOptions, textFrom, type Command } from "../com
 import { noteTo } from "../format.ts";
 import { pollUntil, waitPollMs, whenRunning } from "../wait.ts";
 import { pipe } from "../exec.ts";
-import { checkoutOf, snapshot, type CheckoutState } from "../handoff-git.ts";
+import { checkoutOf, snapshot, thisHost, type CheckoutState } from "../handoff-git.ts";
 import { carried, sessionOf, type CarriedFile, type FoundSession } from "../handoff-session.ts";
 
 /** A thread's first boot may build its project's setup, which takes minutes where a wake takes seconds. */
@@ -96,7 +96,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
         const { state, pack } = await snapshot(checkout, scratch);
         const files = session === null ? [] : await carried(session, scratch);
         const bytes = files.reduce((sum, f) => sum + f.bytes, 0);
-        const from = { host: hostname().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255) || "unknown", path: state.top };
+        const from = { host: thisHost(), path: state.top };
         const conversation = session === null ? {} : { conversation: { harness: session.harness.id, session: session.id, files: files.map(({ path }) => ({ path })) as [{ path: string }, ...{ path: string }[]] } };
         const handoff: Handoff = { from, git: { head: state.head, index: state.index, worktree: state.worktree }, ...conversation };
         // What is handed off and its worker's harness name the request, so the same state and conversation find the thread they started.

@@ -5,7 +5,7 @@
 import type { TestContext } from "node:test";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir, home } from "../../images/pylon/nexus-contract.ts";
@@ -76,3 +76,44 @@ export const onThisMachine = (argv: readonly string[], root: string): string[] =
 export async function filesOf(folder: string, id: string): Promise<string[]> {
   return existsSync(folder) ? (await readdir(folder, { recursive: true })).filter((path) => path.includes(id)).sort() : [];
 }
+
+/**
+ * A handback's two ends: a pylon's checkout whose branch `feature` has every kind of change a handback carries, and an
+ * untracked `node_modules` link out of the worktree, as an agent makes one, and a clean laptop clone of the same
+ * origin on `main` with an ignored `node_modules/` of its own.
+ */
+export async function handbackEnds(t: TestContext) {
+  const root = await tempDir("nexus-handback-", t);
+  const [origin, repo] = [join(root, "origin.git"), join(root, "laptop")];
+  await run("git", ["init", "--quiet", "--bare", "--initial-branch=main", origin]);
+  const seed = join(root, "seed");
+  await run("git", ["init", "--quiet", "--initial-branch=main", seed]);
+  const seeded = gitIn(seed);
+  await mkdir(join(seed, "src"));
+  await Promise.all([["src/app.ts", "export const a = 1;\n"], ["staged.txt", "before\n"], ["gone.txt", "to delete\n"], [".gitignore", "node_modules/\n*.log\n"]].map(([path, text]) => writeFile(join(seed, path!), text!)));
+  await seeded("add", "--all");
+  await seeded("commit", "--quiet", "-m", "base");
+  await seeded("push", "--quiet", origin, "main");
+  const base = await seeded("rev-parse", "HEAD");
+  await run("git", ["clone", "--quiet", origin, repo]);
+  await mkdir(join(repo, "node_modules"));
+  await writeFile(join(repo, "node_modules", "kept.txt"), "the laptop's own\n");
+  const pylon = await pylonCheckout(t, origin, "main", base);
+  const p = pylon.git;
+  const write = (path: string, text: string) => writeFile(join(pylon.repo, path), text);
+  await p("switch", "--quiet", "-c", "feature");
+  await write("src/app.ts", "export const a = 2;\n");
+  await p("commit", "--quiet", "-am", "unpushed");
+  await write("staged.txt", "staged\n");
+  await p("add", "staged.txt");
+  await write("src/app.ts", "export const a = 3;\n");
+  await rm(join(pylon.repo, "gone.txt"));
+  await write("untracked.txt", "new\n");
+  await write("debug.log", "ignored\n");
+  await mkdir(join(pylon.root, "shared-modules"));
+  await symlink(join(pylon.root, "shared-modules"), join(pylon.repo, "node_modules"));
+  return { root, origin, base, laptop: { repo, git: gitIn(repo) }, pylon };
+}
+
+/** An exec route's line as the pylon runs it, with the pylon's home turned into `root`, so it reads a pylon checkout made here. */
+export const onThisPylon = (line: string, root: string): string => line.replaceAll(`'${home}/`, `'${root}/`);

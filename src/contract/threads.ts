@@ -142,6 +142,8 @@ export interface ActivityFacts {
 export interface ArchiveFacts {
   /** When the thread was archived, present only while it is. */
   archivedAt?: number;
+  /** The ID of the handback fence whose end made this archive (contract/handback.ts), present only for such an archive. */
+  handback?: string;
   /** The usage backfill, or the settle of this archive, reads this archived thread's pylon now. */
   readingUsage?: boolean;
   /** When this archive's settle read every transcript on its pylon to the end, in a wake for reading after its pause. */
@@ -292,9 +294,10 @@ export interface ThreadDetail {
   /**
    * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
-   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it.
+   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it,
+   * and the fence's ID, which a renewal keeps.
    */
-  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number } };
+  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number; fence: string } };
   /** Nexus resuming the worker after its turns died, or null. */
   resume?: WorkerResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */

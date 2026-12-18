@@ -12,6 +12,7 @@ const loaders = {
   threads: async () => (await import("./threads.ts")).threadsCommands,
   start: async () => (await import("./start.ts")).startCommands,
   handoff: async () => (await import("./handoff.ts")).handoffCommands,
+  handback: async () => (await import("./handback.ts")).handbackCommands,
   watch: async () => (await import("./watch.ts")).watchCommands,
   items: async () => (await import("./items.ts")).itemsCommands,
   projects: async () => (await import("./projects.ts")).projectsCommands,
@@ -85,6 +86,7 @@ const commandSections: readonly { readonly title: string; readonly commands: rea
     commands: [
       { name: "start", module: "start" },
       { name: "handoff", module: "handoff" },
+      { name: "handback", module: "handback" },
       { name: "start-queued", module: "threads" },
       { name: "send", module: "threads" },
       { name: "answer", module: "questions" },

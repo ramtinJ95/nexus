@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# What the Docker stack shows of `nexus handback` (docs/explorations/handback.md, B2). The stack's image has no Claude
+# Code, so a Claude thread's launch stalls with its session set, and a handback fences a stalled worker as it fences a
+# running one. Each part reads the pylon's checkout before the handback, since the archive that ends one pauses it.
+# 1. A thread's pylon checkout gets a branch with an unpushed commit, a staged change, an unstaged change, a deletion,
+#    an untracked file and an untracked node_modules link out of the worktree. nexus handback in a clean clone here,
+#    whose own node_modules/ is ignored, lands it: HEAD, the branch, git diff --cached, git diff and git status are the
+#    pylon's, the link stays in the pylon, node_modules/ here is as it was, and the thread is archived.
+# 2. nexus handoff of a checkout here, more work in the thread's pylon, then nexus handback in the same checkout lands
+#    the thread's state there, with its branch moved on.
+# 3. A handback killed in its landing, between its two tree moves, leaves the fence up and the landing ref, and the
+#    next run finishes it with the same state.
+# Exits 0 only if every step did what it should.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "handback check: $*" >&2; exit 1; }
+
+run="handback-check-$(date +%s)-$$"
+export NEXUS_VERIFY_RUN=$run
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap '"$V" down >&2 || true; rm -rf "$work"' EXIT
+"$V" up
+"$V" doctor
+state() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]])' "$base/runs/$run/state.json" "$1"; }
+repo=$(state templateRepo) stackNode=$(state node)
+"$V" cli hb-project -- project add ladle "$repo" --node "$stackNode" --cpus 1 --memory 1 --disk 1 --json >/dev/null
+
+facts() { git symbolic-ref --short HEAD; git rev-parse HEAD; echo "-- staged"; git diff --cached; echo "-- unstaged"; git diff; echo "-- status"; git status --porcelain=v2 --untracked-files=all | grep -vx '? node_modules' || true; }
+there() { "$V" pylon "$1" "$2" -- sh -c "$(declare -f facts); facts"; }
+# Waits for the thread's worker to have a session it no longer launches: started, or stalled where no Claude Code runs.
+settled() {
+  for _ in $(seq 60); do
+    "$V" cli hb-worker-"$1" -- show "$1" --json 2>/dev/null | jq -e '.pylon.actualState == "running" and .worker.session != null and (.worker.state | IN("started", "stalled", "failed"))' >/dev/null && return 0
+    sleep 3
+  done
+  fail "the worker of $1 did not settle"
+}
+# The pylon work every part hands back, on branch $2 of thread $1's checkout.
+pylon_work() {
+  "$V" pylon "hb-work-$1" "$1" -- sh -c "set -e; g() { git -c user.name=p -c user.email=p@p \"\$@\"; }
+    g switch -q -C $2
+    echo committed > committed.txt; echo before > staged.txt; echo gone > gone.txt; g add -A; g commit -qm 'a commit origin does not have'
+    echo staged > staged.txt; g add staged.txt; echo unstaged > committed.txt; rm gone.txt; echo new > untracked.txt
+    mkdir -p /home/user/workspace/shared-modules; ln -sfn /home/user/workspace/shared-modules node_modules" >/dev/null
+}
+clone() { git clone -q "$repo" "$1"; echo 'node_modules/' >> "$1/.git/info/exclude"; mkdir "$1/node_modules"; echo "the laptop's own" > "$1/node_modules/kept.txt"; }
+landed() {
+  local T=$1 dir=$2 want=$3
+  local here; here=$(cd "$dir" && facts)
+  [ "$here" = "$want" ] || fail "$dir is not the pylon's checkout of $T: $(diff <(echo "$want") <(echo "$here") || true)"
+  [ "$(cat "$dir/node_modules/kept.txt")" = "the laptop's own" ] || fail "$dir/node_modules is not as it was"
+  [ ! -e "$dir/node_modules/shared-modules" ] && [ ! -L "$dir/node_modules" ] || fail "the pylon's node_modules link came along"
+  [ -z "$(git -C "$dir" for-each-ref "refs/nexus/handback/$T/landing")" ] || fail "the landing ref of $T is still there"
+  "$V" cli "hb-archived-$T" -- show "$T" --json | jq -e '.thread.status == "archived"' >/dev/null || fail "$T is not archived"
+}
+
+# 1. A started thread's work lands in a clean clone.
+T1=$("$V" cli hb-start-1 -- start --project ladle --title "handback check 1 $run" --claude "hold" --json | jq -r .id)
+settled "$T1"
+pylon_work "$T1" handback-check
+want=$(there hb-facts-1 "$T1")
+clone "$work/one"
+(cd "$work/one" && "$V" cli hb-handback-1 -- handback "$T1") | tee "$work/one.out"
+grep -q "^Handed back $T1 to " "$work/one.out" || fail "nexus handback did not say it handed $T1 back"
+landed "$T1" "$work/one" "$want"
+echo "part 1: $T1's branch, commit, index, working tree and status are in $work/one, its node_modules link stayed, and node_modules/ here is as it was"
+
+# 2. A forward handoff, more work in the pylon, and a handback into the checkout it came from.
+clone "$work/two"
+g2() { git -C "$work/two" -c user.name=verify -c user.email=verify@example.com "$@"; }
+g2 switch -q -c round-trip
+echo "laptop change" > "$work/two/README.md"
+echo "laptop note" > "$work/two/notes.txt"
+code=0
+(cd "$work/two" && "$V" cli hb-handoff -- handoff --project ladle --title "handback check 2 $run" --agent claude-code --message "go on") || code=$?
+[ "$code" = 0 ] || [ "$code" = 1 ] || fail "nexus handoff exited $code"
+T2=$("$V" cli hb-threads -- threads --json | jq -r --arg t "handback check 2 $run" '.[] | select(.title == $t) | .id')
+[ -n "$T2" ] || fail "nexus handoff started no thread"
+settled "$T2"
+"$V" pylon hb-work-2 "$T2" -- sh -c "git -c user.name=p -c user.email=p@p commit -qam 'the thread commits the laptop change' && echo 'pylon change' >> README.md && rm notes.txt" >/dev/null
+want=$(there hb-facts-2 "$T2")
+(cd "$work/two" && "$V" cli hb-handback-2 -- handback "$T2" --json) | tee "$work/two.out"
+[ "$(jq -r .to.path "$work/two.out")" = "$work/two" ] || fail "the handback of $T2 did not land in $work/two"
+landed "$T2" "$work/two" "$want"
+echo "part 2: a handoff from $work/two and a handback of $T2 put the thread's state back in $work/two, round-trip moved on"
+
+# 3. A handback killed between its two tree moves, then run again.
+T3=$("$V" cli hb-start-3 -- start --project ladle --title "handback check 3 $run" --claude "hold" --json | jq -r .id)
+settled "$T3"
+pylon_work "$T3" handback-killed
+want=$(there hb-facts-3 "$T3")
+clone "$work/three"
+mkdir "$work/shims"
+real=$(command -v git)
+printf '#!/bin/sh\n%s "$@"\ncode=$?\ncase " $* " in *"read-tree --reset -u"*) kill -KILL "$PPID" ;; esac\nexit "$code"\n' "$real" > "$work/shims/git"
+chmod +x "$work/shims/git"
+code=0
+(cd "$work/three" && PATH="$work/shims:$PATH" "$V" cli hb-handback-killed -- handback "$T3") || code=$?
+[ "$code" = 137 ] || fail "the killed handback exited $code, not 137"
+"$V" cli hb-fenced -- show "$T3" --json | jq -e '.worker.state == "handing-back"' >/dev/null || fail "the killed handback did not leave $T3 fenced"
+[ -n "$(git -C "$work/three" for-each-ref "refs/nexus/handback/$T3/landing")" ] || fail "the killed handback left no landing ref"
+(cd "$work/three" && "$V" cli hb-handback-rerun -- handback "$T3")
+landed "$T3" "$work/three" "$want"
+echo "part 3: a handback of $T3 killed in its landing left the fence and the landing ref, and the rerun landed the same state"
+echo "handback check: every part did what it should"

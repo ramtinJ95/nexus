@@ -156,6 +156,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `start ... --after THREAD[,THREAD...]` | One `POST /v1/threads` with `"after": string[]`, and `"message"` and `"requestId"` as for any start, which answers 201 | `QueuedThread`, the thread that was queued |
 | `start ... --watch [--interval MS]` | The start, then the watch of [Waiting for the reply](#waiting-for-the-reply). It needs `--message`, `--message-file`, `--claude` or `--claude-file`, and cannot go with `--after` | `Thread` as one compact line, then the watch stream. The exit code is the watch's |
 | `handoff [--harness H] [--session ID] [--agent A] [--project P] [--message M \| --message-file PATH\|-] [--title T] [--model ID] [--node N\|auto] [--new]` | `GET /v1/harnesses`, and without `--project` `GET /v1/projects`, as above. Then one `POST /v1/threads` with `"handoff"`, `GET /v1/threads/<thread>`, `GET /v1/threads/<thread>/seed`, a WebSocket, and `GET /v1/threads/<thread>` until the session has started, as [Handing work off](#handing-work-off) describes | `{ "thread": Thread, "from", "branch", "head", "base", "ahead", "session": { "harness", "id", "bytes" } \| null, "seeded": "now" \| "before", "worker" }`, where `session` is null for a handoff of the checkout alone and `worker` is the worker's state |
+| `handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--cancel]` | `GET /v1/threads/<thread>`, `GET /v1/projects`, then `POST /v1/threads/<thread>/handback` with `{"phase":"begin"}` until `stopped`, `GET /v1/threads/<thread>/exec` for the snapshot and for `git fetch`, and `{"phase":"end"}`, or `{"phase":"cancel"}` with `--keep` or on a failure before the landing. With `--cancel`, the cancel alone. [docs/explorations/handback.md](explorations/handback.md) has the steps | `{ "thread", "from", "to": { "host", "path" }, "branch", "head", "dropped", "landed": "now" \| "before", "kept" }`, `{ "thread", "landed": "before", "head" }` for a thread handed back already, and `HandbackFence` with `--cancel` |
 | `start-queued <thread>` | `POST /v1/threads/<thread>/start` with no body, which answers 201 | `Thread`, the thread that was started |
 | `items [--project P] [--all]` | `GET /v1/items?cancelled=false[&project=P]`, or `GET /v1/items[?project=P]` with `--all` | `PipelineItem[]`, in the order they were added. Cancelled items are left out unless `--all` is given |
 | `item add [--project P] [--title T] (--message M \| --message-file PATH\|- [--agent ID] \| --claude PROMPT \| --claude-file PATH\|-) [--model ID] [--after ITEM[,ITEM...]] [--node N\|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB]` | Without `--project`, `GET /v1/projects` first, as above. Then `POST /v1/items` with the fields of a start, its brief as `"message"` or `"claude"`, with a message its `"agent"`, `--agent`'s ID or else `"default"`, and `"after": string[]`, which answers 201 | `PipelineItem`, the item that was added |
@@ -425,6 +426,8 @@ interface ActivityFacts {
 interface ArchiveFacts {
   /** When the thread was archived, present only while it is. */
   archivedAt?: number;
+  /** The ID of the handback fence whose end made this archive (contract/handback.ts), present only for such an archive. */
+  handback?: string;
   /** The usage backfill, or the settle of this archive, reads this archived thread's pylon now. */
   readingUsage?: boolean;
   /** When this archive's settle read every transcript on its pylon to the end, in a wake for reading after its pause. */
@@ -455,9 +458,10 @@ interface ThreadDetail {
   /**
    * `session` is the worker session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
    * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
-   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it.
+   * `handback` is set while the worker's state is `handing-back`, with when its fence lifts unless a handback renews it,
+   * and the fence's ID, which a renewal keeps.
    */
-  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number } };
+  worker?: { harness: HarnessId; model: string | null; state: WorkerState; session: string | null; message?: string; handoff?: HandoffView; handback?: { until: number; fence: string } };
   /** Nexus resuming the worker after its turns died, or null. */
   resume?: WorkerResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */

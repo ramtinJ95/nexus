@@ -57,7 +57,7 @@ test("a handback begins only for a worker whose launch answered, in a thread tha
   const other = await harness.call("POST", `/v1/threads/${harness.thread.id}/handback`, { phase: "begin" });
   assert.deepEqual([other.status, other.body.error], [409, `thread ${harness.thread.id} has no Claude worker`]);
 
-  for (const body of [{}, { phase: "end" }, { phase: "end", to: { host: "laptop", path: "work/acme" } }, { phase: "end", to: { host: "laptop", path: "/work/../acme" } }, { phase: "begin", to: { host: "laptop", path: "/work" } }, { phase: "pause" }]) {
+  for (const body of [{}, { phase: "end" }, { phase: "end", to: { host: "laptop", path: "work/acme" }, fence: "f1" }, { phase: "end", to: { host: "laptop", path: "/work/acme" } }, { phase: "end", to: { host: "laptop", path: "/work/../acme" } }, { phase: "begin", to: { host: "laptop", path: "/work" } }, { phase: "pause" }]) {
     assert.equal((await s.call("POST", s.route, body)).status, 400, JSON.stringify(body));
   }
   assert.equal(s.commands.length, 0, "nothing reaches the pylon");
@@ -93,7 +93,8 @@ test("a begin fences the worker for 30 minutes and renews it, counts as the pers
   assert.ok(s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt >= before);
 
   const detail = (await s.call("GET", `/v1/threads/${s.thread.id}`)).body;
-  assert.deepEqual([detail.worker.state, detail.worker.handback], ["handing-back", { until: first.body.until }]);
+  assert.equal(typeof first.body.fence, "string");
+  assert.deepEqual([detail.worker.state, detail.worker.handback], ["handing-back", { until: first.body.until, fence: first.body.fence }]);
   const page = (await s.raw(`/threads/${s.thread.id}`)).body.toString();
   assert.ok(page.includes(`Handing back until <time datetime="${new Date(first.body.until).toISOString()}" data-local>`), "the dashboard says it");
   assert.ok(page.includes(`</time>: ${fenceText}.`));
@@ -101,7 +102,10 @@ test("a begin fences the worker for 30 minutes and renews it, counts as the pers
   await new Promise((resolve) => setTimeout(resolve, 5));
   const again = await s.begin();
   assert.ok(again.body.until > first.body.until, "a begin on a fenced worker renews its fence");
+  assert.equal(again.body.fence, first.body.fence, "a renewal keeps the fence's ID");
   assert.equal(s.registry.threads.worker(s.thread.id)!.handback!.until, again.body.until);
+  assert.equal((await s.call("POST", s.route, { phase: "cancel" })).body.fence, null);
+  assert.notEqual((await s.begin()).body.fence, first.body.fence, "a begin after a cancel sets a fence with a new ID");
 });
 
 test("a begin stops the worker's session, and answers stopped only once a call of it found no terminal running it and no process it left", async (t) => {
@@ -266,16 +270,16 @@ test("a begin while the pylon is paused fences the worker and wakes it, and says
 test("an end archives the thread, says where its work went, and lifts the fence, and only a begun handback ends", async (t) => {
   const s = await claudeWorker(t);
   const to = { host: "laptop", path: "/work/acme" };
-  const early = await s.call("POST", s.route, { phase: "end", to });
+  const early = await s.call("POST", s.route, { phase: "end", to, fence: "f1" });
   assert.equal(early.status, 409);
   assert.equal(early.body.error, `thread ${s.thread.id}'s worker is not handing back, so no handback of it can end. Begin one first`);
   assert.equal(s.registry.threads.thread(s.thread.id)!.status, "active");
 
-  await s.begin();
+  const { fence } = (await s.begin()).body;
   s.woken.length = 0;
   s.commands.length = 0;
   const before = Date.now();
-  const ended = await s.call("POST", s.route, { phase: "end", to });
+  const ended = await s.call("POST", s.route, { phase: "end", to, fence });
   assert.equal(ended.status, 200);
   assert.deepEqual([ended.body.thread, ended.body.stopped], [s.thread.id, true]);
   assert.ok(ended.body.until >= before && ended.body.until <= Date.now(), "it answers when the fence lifted");
@@ -286,11 +290,39 @@ test("an end archives the thread, says where its work went, and lifts the fence,
   const notices = () => s.registry.threads.workerEntries(s.thread.id).filter((e) => e.kind === "notice").map((e) => e.kind === "notice" && e.text);
   assert.deepEqual(notices(), ["Handed back to laptop:/work/acme"]);
 
-  const again = await s.call("POST", s.route, { phase: "end", to });
+  assert.equal(s.registry.threads.thread(s.thread.id)!.handback, fence, "the archive keeps the fence's ID");
+
+  const again = await s.call("POST", s.route, { phase: "end", to, fence });
   assert.equal(again.status, 200, "an end run again finds its work done");
   assert.deepEqual(notices(), ["Handed back to laptop:/work/acme"]);
+  const other = await s.call("POST", s.route, { phase: "end", to, fence: "f2" });
+  assert.deepEqual([other.status, other.body.error], [409, `thread ${s.thread.id} was archived, and not by this handback's end, so it cannot end`]);
+  assert.equal(s.registry.threads.thread(s.thread.id)!.handback, fence, "an end run again leaves the archive's handback as it is");
   assert.equal((await s.call("POST", s.route, { phase: "cancel" })).status, 200, "a cancel of an ended handback leaves it as it is");
   assert.equal(s.commands.length, 0);
+  s.registry.threads.setThreadStatus(s.thread.id, "active");
+  s.registry.threads.setThreadStatus(s.thread.id, "archived");
+  assert.equal(s.registry.threads.thread(s.thread.id)!.handback, undefined, "an archive no handback's end made has no handback");
+});
+
+test("a begin, an end or a cancel of a fence that was lifted changes nothing, even once another fence is set, and a begin or an end of it is refused", async (t) => {
+  const s = await claudeWorker(t);
+  const to = { host: "laptop", path: "/work/acme" };
+  const { fence: stale } = (await s.begin()).body;
+  await s.call("POST", s.route, { phase: "cancel" });
+  const lifted = await s.call("POST", s.route, { phase: "end", to, fence: stale });
+  assert.deepEqual([lifted.status, lifted.body.error], [409, `thread ${s.thread.id}'s worker is not handing back, so no handback of it can end. Begin one first`]);
+  const { fence } = (await s.begin()).body;
+  const late = await s.call("POST", s.route, { phase: "end", to, fence: stale });
+  assert.deepEqual([late.status, late.body.error], [409, `the fence of thread ${s.thread.id}'s worker this handback held was lifted, and another was set since, so this handback cannot end. Run it again`]);
+  assert.deepEqual([s.registry.threads.thread(s.thread.id)!.status, s.registry.threads.worker(s.thread.id)!.handback?.fence], ["active", fence], "the fence set since holds");
+  const renewed = await s.call("POST", s.route, { phase: "begin", fence: stale });
+  assert.deepEqual([renewed.status, renewed.body.error], [409, `the handback fence of thread ${s.thread.id}'s worker this begin renews was lifted, so it sets no other`]);
+  assert.equal((await s.call("POST", s.route, { phase: "begin", fence })).body.fence, fence, "a begin of the fence that holds renews it");
+  assert.equal((await s.call("POST", s.route, { phase: "cancel", fence: stale })).status, 200);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.handback?.fence, fence, "a cancel of the lifted fence leaves the one set since");
+  assert.equal((await s.call("POST", s.route, { phase: "cancel", fence })).status, 200);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.state, "started", "a cancel of the fence that holds lifts it");
 });
 
 test("a cancel lifts the fence and reopens the worker's session, and a cancel of a worker not fenced changes nothing", async (t) => {
@@ -355,7 +387,7 @@ test("a begin that waited behind an end finds the thread archived, and fences no
   // The route's guard passed for both while the thread was open; they queue in this order behind the first begin.
   const other = workerHandback({ registry: s.registry, probes: new Map(), wake() {}, log: assert.fail });
   const thread = s.registry.threads.thread(s.thread.id)!;
-  const end = other.end(thread, { host: "laptop", path: "/work/acme" });
+  const end = other.end(thread, { host: "laptop", path: "/work/acme" }, s.registry.threads.worker(s.thread.id)!.handback!.fence);
   const second = other.begin(thread);
   release.resolve();
   assert.equal((await first).status, 200);

@@ -125,9 +125,11 @@ test("a handback's fence takes a worker whose launch answered, renews its deadli
       continue;
     }
     const { message: _, ...kept } = before;
-    assert.deepEqual(registry.threads.worker(id), { ...kept, state: "handing-back", handback: { until: 5_000 } }, `a ${from} worker is fenced, its message cleared`);
+    const fence = registry.threads.worker(id)!.handback?.fence;
+    assert.equal(typeof fence, "string");
+    assert.deepEqual(registry.threads.worker(id), { ...kept, state: "handing-back", handback: { until: 5_000, fence } }, `a ${from} worker is fenced, its message cleared`);
     assert.equal(registry.threads.fenceWorker(id, 9_000), true);
-    assert.deepEqual(registry.threads.worker(id)!.handback, { until: 9_000 }, "a second fence renews the deadline");
+    assert.deepEqual(registry.threads.worker(id)!.handback, { until: 9_000, fence }, "a second fence renews the deadline and keeps the fence's ID");
     for (const to of states.filter((s) => s !== "pending")) assert.equal(registry.threads.moveWorker(id, moveTo(to)), false, `no launch moves it to ${to}`);
     const pylon = registry.threads.thread(id)!.pylonId;
     registry.threads.reportSession(testNode, { sequence: 1, pylon, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: Date.now() } });
@@ -135,6 +137,8 @@ test("a handback's fence takes a worker whose launch answered, renews its deadli
     assert.equal(registry.threads.liftFence(id), true);
     assert.deepEqual(registry.threads.worker(id), { ...kept, state: "started" });
     assert.equal(registry.threads.liftFence(id), false, "an unfenced worker has no fence to lift");
+    assert.equal(registry.threads.fenceWorker(id, 9_000), true);
+    assert.notEqual(registry.threads.worker(id)!.handback?.fence, fence, "a fence set after a lift has a new ID");
   }
 });
 

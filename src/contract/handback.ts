@@ -16,17 +16,38 @@ export const fenceText = "it takes no message, and nothing brings its session ba
 /**
  * The route's answer. `stopped` is true once a begin found nothing of the worker's session left in the running pylon:
  * no message still on its way to it, no terminal running it, and no process it started. `until` is when the fence
- * lifts, or, for an end or a cancel, when it was lifted.
+ * lifts, or, for an end or a cancel, when it was lifted. `fence` is the ID of the fence a begin set or renewed, which a
+ * renewal keeps and the end names, and null in an end's or a cancel's answer.
  */
-export interface HandbackFence { thread: ThreadId; stopped: boolean; until: number }
+export interface HandbackFence { thread: ThreadId; stopped: boolean; until: number; fence: string | null }
 
 /**
- * `begin` sets or renews the fence and pushes the stop of the session on, so a caller asks again until it is stopped.
- * `end` archives the thread once its work landed in the checkout `to` names. `cancel` lifts the fence, and the session
- * comes back.
+ * `begin` sets or renews the fence and pushes the stop of the session on, so a caller asks again until it is stopped;
+ * one that names `fence` only renews that fence, and is refused once it lifted.
+ * `end` archives the thread once its work landed in the checkout `to` names, while `fence` still holds, and the archive
+ * keeps the fence's ID, so a caller that lost the answer knows the archive is its end's (`Thread.handback`). An end of a
+ * fence that lifted is refused. `cancel` lifts the fence, and the session comes back; one that names `fence` lifts only
+ * that fence, so a handback whose fence was replaced leaves the one that replaced it.
  */
-export type HandbackRequest = { phase: "begin" | "cancel" } | { phase: "end"; to: Handoff["from"] };
+export type HandbackRequest = { phase: "begin" | "cancel"; fence?: string } | { phase: "end"; to: Handoff["from"]; fence: string };
 
 export const handbackRoutes = {
   handback: route<HandbackFence, HandbackRequest>()("POST", "/v1/threads/{thread}/handback", undefined, pylonWaitMs),
 };
+
+/**
+ * What the snapshot a handback runs in the pylon prints as its last line. `path` is the pylon worktree the work is in,
+ * on `branch`. `git` is its state as a handoff's is: the commit `HEAD` is at, the tree of the index, and the tree of
+ * the working tree with its untracked files that are not ignored. `dropped` lists the untracked links that point
+ * outside the worktree, which stay behind. `scratch` is the repository in the pylon whose `refs/handback/head`,
+ * `refs/handback/index` and `refs/handback/worktree` hold them, for `git fetch` over the exec route. `conversation` is
+ * the worker's transcript, which no handback carries yet, so it is null.
+ */
+export interface HandbackSnapshot {
+  path: string;
+  branch: string;
+  git: Handoff["git"];
+  dropped: string[];
+  scratch: string;
+  conversation: null;
+}

@@ -1,6 +1,6 @@
 # Handback: moving a thread's work from Nexus back to a laptop
 
-B1, the fence, is in progress in the pull request that commits this file (branch `feat/handback-fence`).
+B1, the fence, landed in #968. B2, `nexus handback` for the checkout alone, is in progress in the pull request that changes this line (branch `feat/handback-checkout`).
 
 Written on 2026-12-17 against Nexus at `89adb036`, then revised the same day after an interrogation by three adversaries. Nothing here is built. Labels: **read** is from the code at that commit. **Measured** is a probe run on 2026-12-17 against the live control plane (nexus 0.108.0) and thread `th-2eb3e24fb059`, or a local git repro. **Inferred** is neither.
 
