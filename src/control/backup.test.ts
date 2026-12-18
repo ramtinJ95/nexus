@@ -307,12 +307,18 @@ test("restore on a stopped control plane puts back the backed-up state with its 
   await writeFile(join(m.etc, "secrets.env"), "GH_TOKEN=later\n");
   await writeFile(join(m.etc, "added-later"), "kept\n");
 
-  await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+  const { kept } = await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
 
   const registry = openRegistry(m.paths.db);
   assert.ok(registry.projects.project("before" as ProjectId));
   assert.equal(registry.projects.project("after" as ProjectId), undefined);
   registry.close();
+  const db = kept.find((k) => /\/registry\.db\.replaced-[^/]*Z$/.test(k))!;
+  assert.deepEqual(kept.filter((k) => !k.includes("/harness.sqlite.replaced-")), [db, `${db}-wal`], "only databases are kept, each with what SQLite kept beside it");
+  assert.deepEqual(await readFile(`${db}-wal`), stale);
+  const replaced = new DatabaseSync(db);
+  assert.equal((replaced.prepare("SELECT count(*) AS n FROM projects WHERE id IN ('before', 'after')").get() as { n: number }).n, 1, "the registry it replaced opens with its WAL: after, without before");
+  replaced.close();
   assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"d","credentials":{"openai":{}}}\n');
   assert.equal(await mode(m.paths.credentials), 0o600);
   assert.equal(await readFile(join(m.etc, "secrets.env"), "utf8"), "GH_TOKEN=b\n");
@@ -584,7 +590,7 @@ const durableVersion = (path: string) => {
 };
 const sha256Of = async (path: string) => createHash("sha256").update(await readFile(path)).digest("hex");
 
-test("a restore of one file puts back harness.sqlite's bytes, mode and owner over a later migration and its stale WAL, and leaves every other file as it is", async (t) => {
+test("a restore of one file puts back harness.sqlite's bytes, mode and owner over a later migration and its stale WAL, keeps what it replaced beside it, and leaves every other file as it is", async (t) => {
   const m = await controlPlane(t);
   await chmod(m.paths.storage, 0o640);
   const dir = await m.run(m.day(1));
@@ -601,8 +607,10 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   await writeFile(`${m.paths.storage}-shm`, "stale");
   await chmod(m.paths.storage, 0o600);
   await writeFile(m.paths.credentials, '{"deviceId":"later","credentials":{}}\n');
+  const replaced = await sha256Of(m.paths.storage);
 
-  assert.equal(await restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), m.paths.storage);
+  const { path, kept } = await restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped });
+  assert.equal(path, m.paths.storage);
 
   assert.equal(await sha256Of(m.paths.storage), saved.sha256);
   const facts = await stat(m.paths.storage);
@@ -611,6 +619,14 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   const left = await readdir(join(m.dir, "var-lib-nexus-control"));
   assert.deepEqual(left.filter((f) => /^harness\.sqlite-|\.restore-/.test(f)), [], "no stale WAL, shm or staged file");
   assert.equal(durableVersion(m.paths.storage), harnessSchema);
+  const aside = kept[0]!;
+  assert.match(aside, /\/harness\.sqlite\.replaced-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z$/);
+  assert.deepEqual(kept, [aside, `${aside}-wal`, `${aside}-shm`]);
+  assert.deepEqual(left.filter((f) => f.includes(".replaced-")).sort(), kept.map((k) => k.slice(k.lastIndexOf("/") + 1)).sort(), "the credentials file it did not replace is not kept");
+  assert.equal(await sha256Of(aside), replaced, "the database it replaced, beside it");
+  assert.deepEqual(await readFile(`${aside}-wal`), stale, "with the WAL that held the later migration");
+  assert.equal(await readFile(`${aside}-shm`, "utf8"), "stale");
+  assert.equal((await stat(aside)).mode & 0o7777, 0o600, "as private as it was");
   assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"later","credentials":{}}\n', "another file of the backup stays as it is");
   const registry = openRegistry(m.paths.db);
   assert.ok(registry.projects.project("after" as ProjectId), "the registry keeps what was recorded after the backup");
@@ -650,4 +666,28 @@ test("a restore of one file that cannot give it its recorded owner leaves the li
   await assert.rejects(restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), /EPERM/);
   assert.equal(durableVersion(m.paths.storage), harnessSchema + 1);
   assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".restore-")), []);
+});
+
+test("a restore that cannot keep a file it would replace replaces nothing and leaves no kept or staged file", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  await m.run(m.day(1));
+  await m.stop();
+  const live = new DatabaseSync(m.paths.storage);
+  live.exec("PRAGMA wal_autocheckpoint = 0");
+  live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
+  const wal = await readFile(`${m.paths.storage}-wal`);
+  live.close();
+  await writeFile(`${m.paths.storage}-wal`, wal);
+  // Linux links no directory, so the third of harness.sqlite's files cannot be kept once the first two are.
+  await mkdir(`${m.paths.storage}-journal`);
+  const before = await sha256Of(m.paths.storage);
+
+  await assert.rejects(restoreFile({ root: m.root, name: nameOf(m.day(1)), file: "harness.sqlite", unitState: stopped }), /harness\.sqlite-journal could not be kept as .*harness\.sqlite\.replaced-.*-journal, so nothing is restored: EPERM/);
+  await assert.rejects(restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped }), /could not be kept/);
+
+  assert.equal(await sha256Of(m.paths.storage), before);
+  assert.deepEqual(await readFile(`${m.paths.storage}-wal`), wal, "its WAL stays with it");
+  await rm(`${m.paths.storage}-journal`, { recursive: true });
+  assert.equal(durableVersion(m.paths.storage), harnessSchema + 1);
+  assert.deepEqual((await readdir(join(m.dir, "var-lib-nexus-control"))).filter((f) => f.includes(".replaced-") || f.includes(".restore-")), []);
 });
