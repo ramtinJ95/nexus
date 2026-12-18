@@ -4,6 +4,7 @@
  * nothing changes the work while it moves, runs the snapshot in the pylon over the exec route, fetches what it wrote
  * with git over this CLI's own exec, lands it, and archives the thread. The conversation stays in the pylon for now.
  */
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,7 +21,7 @@ import { settings } from "../config.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { pipe } from "../exec.ts";
 import { git, gitOr, settledTop, thisHost } from "../handoff-git.ts";
-import { endedOf, endingOf, fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, objectsIn, occupied, realDir, record, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
+import { endOf, fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, objectsIn, occupied, realDir, record, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
 import { origin, repoKey } from "../refs.ts";
 import { pollUntil, waitPollMs } from "../wait.ts";
 
@@ -108,22 +109,8 @@ function holding(api: Api, thread: string, first: HandbackFence) {
       clearTimeout(timer);
       await asking;
     },
-    /**
-     * Renews the fence once more, once the lease is stopped, and answers the control plane's time then, which is when
-     * the fence it set lifts, less its length.
-     */
-    async now(): Promise<number> {
-      await lapsed();
-      const fence = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin" } });
-      if (!fence.stopped) throw new CliError("failed", `the worker of ${thread} runs its session again, so it may have changed the work since it was copied`);
-      until = fence.until;
-      return fence.until - fenceMs;
-    },
   };
 }
-
-/** How long after a handback sends its end an archive may still be that end's, as a rerun after a crash tells it. */
-const endSentMs = 60_000;
 
 const short = (commit: string) => commit.slice(0, 12);
 
@@ -174,28 +161,16 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       const fetched = await fetchedOf(top, thread);
       if (t.status === "deleted") throw new UsageError(`thread ${thread} is deleted, and its pylon's disk with it, so it has no work to hand back`);
       if (t.status === "archived") {
-        // Only the archive a handback's end made, as this checkout recorded it, has the work here. After --keep, an
-        // unarchive or a cancel the thread went on.
-        let ended = await endedOf(top, thread);
+        // Only an archive an end sent from here made has the work here, as the handback's ID it keeps says, however late
+        // that end arrived. After --keep, an unarchive or a cancel the thread went on, and a later archive has none.
+        const end = await endOf(top, thread);
         const begun = await landingOf(top, thread);
-        const ending = await endingOf(top, thread);
-        // A run that died after it sent its end, before it recorded the archive: an archive made from its fence's set to a
-        // minute after the end was sent is its end's, as nothing else could change the work then but a person's cancel or
-        // unarchive within that minute. One fence holds one end, so an ended archive in the same window means it is spent.
-        const within = (at: number | undefined) => ending !== null && at !== undefined && ending.from <= at && at <= ending.until;
-        if ((ended === null || ended.archivedAt !== t.archivedAt) && within(t.archivedAt) && !within(ended?.archivedAt)) {
-          ended = { head: ending!.head, archivedAt: t.archivedAt! };
-          const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
-          await record(top, refsOf(thread).ended, ended, scratch).finally(() => rm(scratch, { recursive: true, force: true }));
-          await git(top, ["update-ref", "-d", refsOf(thread).ending]);
-        }
-        if (ended === null || ended.archivedAt !== t.archivedAt) {
+        if (end === null || t.handback === undefined || !end.ids.includes(t.handback)) {
           throw new UsageError(`thread ${thread} is archived, and no handback here recorded archiving it${begun === null ? "" : `. A landing of it began in ${begun.dir}, which holds part of it or all`}. \`nexus unarchive ${thread}\` brings it back, and then nexus handback ${begun === null ? "can" : "finishes the landing"}${begun === null ? "" : `, or \`git update-ref -d ${refsOf(thread).landing}\` keeps ${begun.dir} as it is`}`);
         }
-        // A run that died after it recorded its end left these.
-        await git(top, ["update-ref", "-d", refsOf(thread).ending]);
+        // A run that died after it sent its end left it.
         if (begun !== null) await git(top, ["update-ref", "-d", refsOf(thread).landing]);
-        return { json: { thread, landed: "before", head: ended.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(ended.head)}, so nothing was done.` };
+        return { json: { thread, landed: "before", head: end.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(end.head)}, so nothing was done.` };
       }
       const worker = shown.worker;
       if (worker === undefined) throw new UsageError(`thread ${thread} has no worker, so it has no work to hand back`);
@@ -214,6 +189,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         await settledTop(dir, "handback");
       }
       const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
+      const handbackId = randomUUID();
       try {
         /** The landing folder's state, refused when it has work of its own. */
         const measured = async () => {
@@ -236,8 +212,6 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         let branch: string;
         let landed: "now" | "before" = "now";
         try {
-          // An end recorded as sent by an earlier run is not this run's.
-          await git(top, ["update-ref", "-d", refsOf(thread).ending]);
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
           await lease.held();
@@ -261,29 +235,23 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           // Stopped first, so no ask starts after the check.
           await lease.stop();
           await lease.held();
-          if (!kept) {
-            // Recorded before the end is sent, so a rerun after a crash knows the archive it finds by when it was made.
-            const at = await lease.now();
-            await record(top, refsOf(thread).ending, { head: snap.git.head, from: fenced.until - fenceMs, until: at + endSentMs }, scratch);
-          }
+          // Recorded before the end is sent, so a rerun after a crash knows the archive it finds by the ID it keeps. A
+          // landing a dead run began keeps the ends that run sent, as one of them may archive the thread still.
+          const sent = begun === null ? [] : (await endOf(top, thread))?.ids ?? [];
+          if (!kept) await record(top, refsOf(thread).end, { ids: [...sent, handbackId], head: snap.git.head }, scratch);
         } catch (err) {
           await lease.stop();
           throw await lifted(api, top, thread, dir, err);
         }
 
         const to = { host: thisHost(), path: dir };
-        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to } }).catch((err: unknown) => {
+        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to, id: handbackId } }).catch((err: unknown) => {
           const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
           const until = new Date(lease.until()).toLocaleString();
           throw new CliError(failure.kind, `${failure.message}\nThe work landed in ${dir}, and the worker of ${thread} stays fenced until ${until}. ${kept
             ? `\`nexus handback --cancel ${thread}\` lets it go on`
             : `Run nexus handback again to archive the thread, or \`nexus handback --cancel ${thread}\` to let its worker go on`}`, failure.status, failure.code);
         });
-        // The archive the end made is what a rerun finds handed back.
-        if (!kept) {
-          await record(top, refsOf(thread).ended, { head: snap.git.head, archivedAt: (await request(api, threadRoutes.show, { thread })).thread.archivedAt }, scratch);
-          await git(top, ["update-ref", "-d", refsOf(thread).ending]);
-        }
         // Last, once the thread is archived or goes on: until then a rerun finishes the landing as it began.
         await git(top, ["update-ref", "-d", refsOf(thread).landing]);
         if (snap.dropped.length > 0) io.stderr.write(`Left in the pylon, as links that point outside its worktree: ${snap.dropped.join(", ")}\n`);

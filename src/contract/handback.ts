@@ -22,10 +22,11 @@ export interface HandbackFence { thread: ThreadId; stopped: boolean; until: numb
 
 /**
  * `begin` sets or renews the fence and pushes the stop of the session on, so a caller asks again until it is stopped.
- * `end` archives the thread once its work landed in the checkout `to` names. `cancel` lifts the fence, and the session
- * comes back.
+ * `end` archives the thread once its work landed in the checkout `to` names, and the archive keeps `id`, which the
+ * caller picks for its handback alone, so a caller that lost the answer knows the archive is its end's
+ * (`Thread.handback`). `cancel` lifts the fence, and the session comes back.
  */
-export type HandbackRequest = { phase: "begin" | "cancel" } | { phase: "end"; to: Handoff["from"] };
+export type HandbackRequest = { phase: "begin" | "cancel" } | { phase: "end"; to: Handoff["from"]; id: string };
 
 export const handbackRoutes = {
   handback: route<HandbackFence, HandbackRequest>()("POST", "/v1/threads/{thread}/handback", undefined, pylonWaitMs),

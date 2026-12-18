@@ -145,10 +145,10 @@ export function workerHandback({ registry, probes, wake, log }: {
       wake(registry.threads.pylon(t.pylonId)!.node);
       return { thread: t.id, stopped: await stop(t, registry.threads.worker(t.id) as Fenced), until };
     }),
-    /** Archives the thread whose work landed `to` a person's checkout, and lifts the fence. A thread it archived already is left as it is. */
-    end: (t: Thread, to: Handoff["from"]): Promise<HandbackFence> => queue.run(t.id, async () => {
+    /** Archives the thread whose work landed `to` a person's checkout, with the handback's `id`, and lifts the fence. A thread it archived already is left as it is. */
+    end: (t: Thread, to: Handoff["from"], id: string): Promise<HandbackFence> => queue.run(t.id, async () => {
       const at = registry.now();
-      if (registry.threads.handBack(t.id, { kind: "notice", at, tone: "info", text: `Handed back to ${to.host}:${to.path}` })) wake(registry.threads.pylon(t.pylonId)!.node);
+      if (registry.threads.handBack(t.id, { kind: "notice", at, tone: "info", text: `Handed back to ${to.host}:${to.path}` }, id)) wake(registry.threads.pylon(t.pylonId)!.node);
       else if (registry.threads.thread(t.id)?.status !== "archived") throw new Refusal("conflict", `thread ${t.id}'s worker is not handing back, so no handback of it can end. Begin one first`);
       return lifted(t, at);
     }),

@@ -123,7 +123,7 @@ export const snapshotLine = (thread: string, path: string | null): string =>
 /** Where a handback of `thread` keeps what it fetched, and `landing` while it lands. */
 export const refsOf = (thread: string) => {
   const root = `refs/nexus/handback/${thread}`;
-  return { root, head: `${root}/head`, index: `${root}/index`, worktree: `${root}/worktree`, landing: `${root}/landing`, ending: `${root}/ending`, ended: `${root}/ended` };
+  return { root, head: `${root}/head`, index: `${root}/index`, worktree: `${root}/worktree`, landing: `${root}/landing`, end: `${root}/end` };
 };
 
 /** What an earlier handback of `thread` fetched here, as objects, or null when none did. */
@@ -345,22 +345,12 @@ async function recorded(top: string, ref: string): Promise<unknown> {
 }
 
 /**
- * The handback of `thread` that ended here: the commit it landed, and when the archive its end made was, which is the
- * thread's `archivedAt` only while that archive lasts. Null when none ended here.
+ * The ends the last landing of `thread` here sent, each recorded before it was sent: the IDs of the handbacks that sent
+ * them, one of which the archive an end made keeps (`Thread.handback`), and the commit they landed. Null when none did.
  */
-export async function endedOf(top: string, thread: string): Promise<{ head: string; archivedAt: number } | null> {
-  const ended = await recorded(top, refsOf(thread).ended) as { head?: unknown; archivedAt?: unknown } | null | undefined;
-  return ended != null && typeof ended.head === "string" && typeof ended.archivedAt === "number" ? { head: ended.head, archivedAt: ended.archivedAt } : null;
-}
-
-/**
- * The end a handback of `thread` sent from here, recorded before it was sent: the commit it landed, when the fence it
- * held was set, and a short while after the end was sent, on the control plane's clock, past which an archive is not
- * that end's. Null when none is waiting to be recorded as ended.
- */
-export async function endingOf(top: string, thread: string): Promise<{ head: string; from: number; until: number } | null> {
-  const ending = await recorded(top, refsOf(thread).ending) as { head?: unknown; from?: unknown; until?: unknown } | null | undefined;
-  return ending != null && typeof ending.head === "string" && typeof ending.from === "number" && typeof ending.until === "number" ? { head: ending.head, from: ending.from, until: ending.until } : null;
+export async function endOf(top: string, thread: string): Promise<{ ids: string[]; head: string } | null> {
+  const end = await recorded(top, refsOf(thread).end) as { ids?: unknown; head?: unknown } | null | undefined;
+  return end != null && Array.isArray(end.ids) && end.ids.every((id) => typeof id === "string") && typeof end.head === "string" ? { ids: end.ids as string[], head: end.head } : null;
 }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */

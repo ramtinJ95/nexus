@@ -142,6 +142,8 @@ export interface ActivityFacts {
 export interface ArchiveFacts {
   /** When the thread was archived, present only while it is. */
   archivedAt?: number;
+  /** The ID of the handback whose end made this archive (contract/handback.ts), present only for such an archive. */
+  handback?: string;
   /** The usage backfill, or the settle of this archive, reads this archived thread's pylon now. */
   readingUsage?: boolean;
   /** When this archive's settle read every transcript on its pylon to the end, in a wake for reading after its pause. */

@@ -135,7 +135,7 @@ test("the arc's first migration gives every thread that came before it the opera
 });
 
 /** A registry's worker tables as they were before the arc's worker migration, which an arc wound back applies again. */
-const workerTablesBefore = `ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
+const workerTablesBefore = `ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
   ALTER TABLE worker_entries RENAME TO claude_entries; ALTER TABLE worker_messages RENAME TO claude_messages; ALTER TABLE worker_senders RENAME TO claude_senders;
   DROP INDEX workers_starting; CREATE INDEX claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';`;
 
@@ -209,7 +209,7 @@ test("the arc's handoff migration gives every worker from before it no handoff, 
 
   const handoff = arcMigrations.findIndex((sql) => sql.includes("ADD COLUMN handoff"));
   const db = new DatabaseSync(path);
-  db.exec(`BEGIN; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; UPDATE arc_schema SET version = ${handoff}; COMMIT`);
+  db.exec(`BEGIN; ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; UPDATE arc_schema SET version = ${handoff}; COMMIT`);
   const before = new DatabaseSync(":memory:");
   migrate(before, { main: migrations, arc: arcMigrations.slice(0, handoff) });
   const objects = (d: DatabaseSync) => d.prepare("SELECT type, name, tbl_name, replace(sql, '\"', '') AS sql FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name").all();

@@ -211,6 +211,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   function archiveFacts(r: Row, backedUp: number | null): Omit<ArchiveFacts, "readingUsage" | "settleWaiting"> {
     return {
       archivedAt: r.archived_at as number,
+      ...(r.handback === null ? {} : { handback: r.handback as string }),
       ...(r.usage_unread === null ? {} : { usageUnread: r.usage_unread as string }),
       ...(r.usage_settled_at === null ? {} : { usageSettledAt: r.usage_settled_at as number }),
       ...(r.settle_failure === null ? {} : { settleFailure: { reason: r.settle_failure as string, at: r.settle_failed_at as number, count: r.settle_failures as number } }),
@@ -259,11 +260,15 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     appendEvent("attention.changed", id, { attention });
   }
 
-  /** Ends the handback of the thread's worker: lifts the fence with `notice` and archives the thread. Answers false, changing nothing, for a worker not handing back. */
-  function handBack(id: ThreadId, notice: NonNullable<Parameters<typeof workerStore.liftFence>[1]>): boolean {
+  /**
+   * Ends the handback of the thread's worker: lifts the fence with `notice` and archives the thread, with `handback`,
+   * the handback's ID, in the archive. Answers false, changing nothing, for a worker not handing back.
+   */
+  function handBack(id: ThreadId, notice: NonNullable<Parameters<typeof workerStore.liftFence>[1]>, handback: string): boolean {
     return transaction(() => {
       if (!workerStore.liftFence(id, notice)) return false;
       setThreadStatus(id, "archived");
+      sql("UPDATE thread_archives SET handback = ? WHERE thread = ?").run(handback, id);
       return true;
     });
   }

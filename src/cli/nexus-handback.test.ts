@@ -16,6 +16,7 @@ import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { fenceMs } from "../contract/handback.ts";
 import type { Thread } from "../contract/threads.ts";
 import { processStream } from "../backends/process-stream.ts";
+import { workerHandback } from "../control/handback.ts";
 import { observeRunning, setup, project } from "../test-support/cli-kit.ts";
 import { gitIn, handbackEnds, onThisPylon } from "../test-support/handoff-kit.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -120,9 +121,10 @@ test("a handback lands the pylon's branch, commit, index and working tree in a c
   assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n", "the laptop's ignored node_modules is as it was");
   assert.equal(existsSync(join(h.ends.laptop.repo, "debug.log")), false, "the pylon's ignored file stays there");
   assert.equal(h.status(), "archived");
-  // The begin before the end, which reads the control plane's time, pushes the stop on again.
-  assert.deepEqual(h.kinds(), ["interrupt-worker", "exec", "interrupt-worker", "exec"], "the fence stopped the worker, and nothing reopened it");
-  assert.equal(await h.ends.laptop.git("for-each-ref", "--format=%(refname)", `refs/nexus/handback/${h.thread.id}/`), ["ended", "head", "index", "worktree"].map((ref) => `refs/nexus/handback/${h.thread.id}/${ref}`).join("\n"), "the landing ref is gone, and the handback is marked ended");
+  assert.deepEqual(h.kinds(), ["interrupt-worker", "exec"], "the fence stopped the worker, and nothing reopened it");
+  assert.equal(await h.ends.laptop.git("for-each-ref", "--format=%(refname)", `refs/nexus/handback/${h.thread.id}/`), ["end", "head", "index", "worktree"].map((ref) => `refs/nexus/handback/${h.thread.id}/${ref}`).join("\n"), "the landing ref is gone, and the end sent is recorded");
+  const end = JSON.parse(await h.ends.laptop.git("cat-file", "blob", `refs/nexus/handback/${h.thread.id}/end`));
+  assert.deepEqual(end, { ids: [h.s.registry.threads.thread(h.thread.id)!.handback], head: pylon.head }, "the archive keeps the ID of the end recorded here");
 
   const again = await h.handback();
   assert.equal(again.code, 0, again.stderr);
@@ -331,7 +333,7 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
   assert.equal(archived.code, 64, archived.stderr);
   assert.match(archived.stderr, new RegExp(notHere));
 
-  // Brought back, it is handed back with nothing left to move, by a run killed once it recorded its end: the rerun knows the end was its own.
+  // Brought back, it is handed back with nothing left to move, by a run killed once it sent its end: the rerun knows the end was its own.
   assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
   const killed = await h.handback(["--worktree", dir], { before: "^update-ref -d refs/[^ ]+/landing$" });
   assert.equal(killed.code, null, killed.stderr);
@@ -353,8 +355,8 @@ test("a handback killed after any step is finished by the next run, which lands 
     ["the fence", { snapshot: true }], ["the snapshot", { before: "^fetch " }], ["the fetch", { after: "^fetch " }],
     ["the landing ref", { after: "^update-ref refs/[^ ]+/landing " }], ["the checkout", { after: "^checkout --quiet --force -B" }], ["the working tree", { after: "^read-tree --reset -u" }],
     ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }],
-    ["the record of the end it sends", { after: "^update-ref refs/[^ ]+/ending " }], ["the end", { before: "^update-ref refs/[^ ]+/ended " }],
-    ["the ended mark", { before: "^update-ref -d refs/[^ ]+/landing$" }], ["the landing", { after: "^update-ref -d refs/[^ ]+/landing$" }],
+    ["the record of the end it sends", { after: "^update-ref refs/[^ ]+/end " }], ["the end", { before: "^update-ref -d refs/[^ ]+/landing$" }],
+    ["the landing", { after: "^update-ref -d refs/[^ ]+/landing$" }],
   ];
   for (const [step, crash] of crashes) {
     await t.test(`killed after ${step}`, async (t) => {
@@ -368,7 +370,6 @@ test("a handback killed after any step is finished by the next run, which lands 
       assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
       assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n");
       assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "");
-      assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/ending`), "");
       assert.equal(h.status(), "archived");
       assert.equal((await h.handback()).code, 0, "a run after it says it was handed back already");
     });
@@ -643,32 +644,49 @@ test("a branch that shares its name with a tag in the pylon lands as that branch
   assert.match(again.stdout, new RegExp(`^${h.thread.id}'s work was in ${host}:${h.ends.laptop.repo} already: branch ${branch} at`));
 });
 
-test("an end recorded as sent does not vouch for an archive made more than a minute after it was sent", async (t) => {
+test("a rerun knows the archive of an end that arrived late by the handback's ID it recorded before sending it", async (t) => {
   let ahead = 0;
   const h = await handbackSetup(t, () => Date.now() + ahead);
-  // Killed once the end archived the thread, before the archive is recorded here.
-  const killed = await h.handback([], { before: "^update-ref refs/[^ ]+/ended " });
+  // Killed once it recorded the end it sends, as the end is on its way.
+  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/end " });
   assert.equal(killed.code, null, killed.stderr);
+  assert.equal(h.status(), "active");
+  const { ids: [id] } = JSON.parse(await h.ends.laptop.git("cat-file", "blob", `refs/nexus/handback/${h.thread.id}/end`)) as { ids: string[] };
+  // The end arrives ten minutes later, while the fence the dead run held still holds.
+  ahead = 10 * 60_000;
+  await workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail }).end(h.s.registry.threads.thread(h.thread.id)!, { host, path: h.ends.laptop.repo }, id!);
   assert.equal(h.status(), "archived");
-  // Brought back, the thread goes on, and two minutes later it is archived by hand, well inside the fence the dead run held.
-  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
-  ahead = 120_000;
-  assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
-  const refused = await h.handback();
-  assert.equal(refused.code, 64, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it`));
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.match(done.stdout, new RegExp(`^Thread ${h.thread.id} was handed back already`));
+  assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "", "the landing the dead run began is done");
 });
 
-test("an end recorded as sent is spent once its archive is recorded, and vouches for no later archive in its fence's time", async (t) => {
+test("the end of a dead run that arrives after a rerun's end began is known as this landing's, too", async (t) => {
   const h = await handbackSetup(t);
-  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/ended " });
+  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/end " });
+  assert.equal(killed.code, null, killed.stderr);
+  const { ids: [first] } = JSON.parse(await h.ends.laptop.git("cat-file", "blob", `refs/nexus/handback/${h.thread.id}/end`)) as { ids: string[] };
+  // The rerun is killed once it recorded its own end, and the dead run's end arrives then.
+  const rerun = await h.handback([], { after: "^update-ref refs/[^ ]+/end " });
+  assert.equal(rerun.code, null, rerun.stderr);
+  await workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail }).end(h.s.registry.threads.thread(h.thread.id)!, { host, path: h.ends.laptop.repo }, first!);
+  assert.equal(h.status(), "archived");
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.match(done.stdout, new RegExp(`^Thread ${h.thread.id} was handed back already`));
+});
+
+test("an archive made by hand after a handback's end is not that end's, however soon after it is made", async (t) => {
+  const h = await handbackSetup(t);
+  // Killed once its end archived the thread.
+  const killed = await h.handback([], { before: "^update-ref -d refs/[^ ]+/landing$" });
   assert.equal(killed.code, null, killed.stderr);
   assert.equal(h.status(), "archived");
-  assert.notEqual(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/ending`), "", "the record of the sent end is left");
   // Brought back and archived by hand at once, well inside the fence the dead run held.
   assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
   const refused = await h.handback();
   assert.equal(refused.code, 64, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it`));
+  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${h.ends.laptop.repo}`));
 });
