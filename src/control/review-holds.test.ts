@@ -171,17 +171,20 @@ test("the policy's review conditions: another model, an approval with no P0 to P
   const review = testReview({
     builder: "th-b" as ThreadId, reviewer: "th-r" as ThreadId, pr: { repo: "acme/shop", number: 7, url: "", title: "", branch: "f" }, models: { builder: "m", reviewer: "m" },
     maxRounds: 3, phase: { kind: "checking", startedAt: 0, thread: null },
-    rounds: [{ ...round, verdict: { ...round.verdict, verdict: "changes", findings: [{ id: "F1", priority: "P2", summary: "s" }, { id: "F2", priority: "P2", summary: "s" }, { id: "N1", priority: "P3", summary: "s" }] }, answers: [{ id: "F1", action: "rejected", reason: " " }] }, round],
+    rounds: [round, { ...round, verdict: { ...round.verdict, verdict: "changes", findings: [{ id: "F1", priority: "P2", summary: "s" }, { id: "F2", priority: "P2", summary: "s" }, { id: "N1", priority: "P3", summary: "s" }] }, answers: [{ id: "F1", action: "rejected", reason: " " }] }],
   });
   const pr: PrSnapshot = { pr: testPr({ repo: "acme/shop", number: 7, title: "", url: "", checks: "pending", conflict: true }), detail: { head: head2, branch: "f", base: "main", body: "Not checked live: the cache under real traffic.", mergeCommit: null }, failures: [], comments: [] };
   assert.deepEqual(holdsAt(review, { pr }).map((h) => h.text), [
-    "The builder neither fixed nor rejected with a reason finding F1 of round 1.",
-    "The builder neither fixed nor rejected with a reason finding F2 of round 1.",
+    "The reviewer has not approved the latest commits.",
+    "The builder neither fixed nor rejected with a reason finding F1 of round 2.",
+    "The builder neither fixed nor rejected with a reason finding F2 of round 2.",
     `The pull request's head is ${head2}, not the approved ${head1}.`,
     "The branch conflicts with its base.",
     "The pull request's GitHub checks are pending.",
     "The reviewer ran the builder's own model, m.",
   ]);
+  const judgedAgain = { ...review, rounds: review.rounds.toReversed() };
+  assert.ok(!holdsAt(judgedAgain, { pr }).some((h) => h.code === "unanswered"), "a later round judged the findings of the round it followed");
 });
 
 test("the policy reads a live check: a failure holds, a pass needs no statement, and a change to .nexus/verify is the person's to waive", async (t) => {
