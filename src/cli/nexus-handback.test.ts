@@ -446,6 +446,22 @@ test("a landing that died is finished only where it began, on the branch it bega
   assert.deepEqual(await factsOf(dir), await factsOf(h.ends.pylon.repo));
 });
 
+test("a run whose fence was replaced while the work moved stops, and leaves the fence that replaced it", async (t) => {
+  const h = await handbackSetup(t);
+  const handbacks = workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail });
+  let replaced: string | null = null;
+  // Another run cancels this run's fence and sets its own as the work moves.
+  h.onFetch(async () => {
+    const thread = h.s.registry.threads.thread(h.thread.id)!;
+    await handbacks.cancel(thread);
+    replaced = (await handbacks.begin(thread)).fence;
+  });
+  const r = await h.handback();
+  assert.notEqual(r.code, 0, r.stderr);
+  assert.match(r.stderr, new RegExp(`the handback fence of ${h.thread.id} no longer holds`));
+  assert.deepEqual([h.worker().state, h.worker().handback?.fence], ["handing-back", replaced], "the other run's fence holds");
+});
+
 test("a change made in the checkout while the work moved stops the landing, and the fence lifts", async (t) => {
   const h = await handbackSetup(t);
   const { repo, git } = h.ends.laptop;

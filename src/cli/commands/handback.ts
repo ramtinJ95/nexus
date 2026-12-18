@@ -205,7 +205,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         // A begin refused fenced nothing, so there is no fence to lift.
         const fenced = await fence(api, io, thread).catch(async (err: unknown) => {
           if (err instanceof CliError && err.status === 409) throw err;
-          throw await lifted(api, top, thread, dir, err);
+          throw await lifted(api, top, thread, dir, null, err);
         });
         const lease = holding(api, thread, fenced);
         let snap: HandbackSnapshot;
@@ -240,11 +240,11 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           if (!kept) await record(top, refsOf(thread).end, { fence: fenced.fence, head: snap.git.head }, scratch);
         } catch (err) {
           await lease.stop();
-          throw await lifted(api, top, thread, dir, err);
+          throw await lifted(api, top, thread, dir, fenced.fence, err);
         }
 
         const to = { host: thisHost(), path: dir };
-        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to, fence: fenced.fence } }).catch((err: unknown) => {
+        await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel", fence: fenced.fence } : { phase: "end", to, fence: fenced.fence } }).catch((err: unknown) => {
           const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
           const until = new Date(lease.until()).toLocaleString();
           throw new CliError(failure.kind, `${failure.message}\nThe work landed in ${dir}, and the worker of ${thread} stays fenced until ${until}. ${kept
@@ -273,14 +273,15 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
  * What a failure after the fence went up becomes. With no landing begun, the fence is lifted and the worker goes on.
  * With one begun, the checkout holds part of the work, so the fence stays until a rerun finishes it.
  */
-async function lifted(api: Api, top: string, thread: string, dir: string, err: unknown): Promise<CliError> {
+/** `fence` is the ID of the fence this run set, which alone it lifts, or null when it never learned it. */
+async function lifted(api: Api, top: string, thread: string, dir: string, fence: string | null, err: unknown): Promise<CliError> {
   const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
   const said = failure.message.trimEnd();
   const make = (text: string) => new CliError(failure.kind, `${said}${/[.:]$/.test(said) ? "" : "."}\n${text}`, failure.status, failure.code);
   if (await gitOr(top, ["rev-parse", "--verify", "--quiet", refsOf(thread).landing], null) !== null) {
     return make(`A landing in ${dir} began, so the worker of ${thread} stays fenced. Run nexus handback again to finish it, or \`nexus handback --cancel ${thread}\` to let the worker go on`);
   }
-  return await request(api, handbackRoutes.handback, { thread, body: { phase: "cancel" } }).then(
+  return await request(api, handbackRoutes.handback, { thread, body: fence === null ? { phase: "cancel" } : { phase: "cancel", fence } }).then(
     () => make(`The fence of ${thread} is lifted, and its worker goes on.`),
     (cancel: Error) => make(`Lifting the fence of ${thread} failed too: ${cancel.message}. \`nexus handback --cancel ${thread}\` lifts it`),
   );

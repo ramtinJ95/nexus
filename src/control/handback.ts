@@ -165,10 +165,10 @@ export function workerHandback({ registry, probes, wake, log }: {
       }
       return lifted(t, at);
     }),
-    /** Lifts the fence, and the worker's session comes back. A worker not fenced is left as it is. */
-    cancel: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
+    /** Lifts the fence, or only `fence` when given, and the worker's session comes back. A worker not fenced so is left as it is. */
+    cancel: (t: Thread, fence?: string): Promise<HandbackFence> => queue.run(t.id, async () => {
       const at = registry.now();
-      if (registry.threads.liftFence(t.id)) await relaunch(t.id);
+      if ((fence === undefined || registry.threads.worker(t.id)?.handback?.fence === fence) && registry.threads.liftFence(t.id)) await relaunch(t.id);
       return lifted(t, at);
     }),
     /** Lifts each fence whose end passed, as a cancel does. */

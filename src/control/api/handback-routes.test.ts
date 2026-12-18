@@ -305,7 +305,7 @@ test("an end archives the thread, says where its work went, and lifts the fence,
   assert.equal(s.registry.threads.thread(s.thread.id)!.handback, undefined, "an archive no handback's end made has no handback");
 });
 
-test("an end of a fence that was lifted is refused, even once another fence is set, and changes nothing", async (t) => {
+test("an end or a cancel of a fence that was lifted changes nothing, even once another fence is set, and an end of it is refused", async (t) => {
   const s = await claudeWorker(t);
   const to = { host: "laptop", path: "/work/acme" };
   const { fence: stale } = (await s.begin()).body;
@@ -316,6 +316,10 @@ test("an end of a fence that was lifted is refused, even once another fence is s
   const late = await s.call("POST", s.route, { phase: "end", to, fence: stale });
   assert.deepEqual([late.status, late.body.error], [409, `the fence of thread ${s.thread.id}'s worker this handback held was lifted, and another was set since, so this handback cannot end. Run it again`]);
   assert.deepEqual([s.registry.threads.thread(s.thread.id)!.status, s.registry.threads.worker(s.thread.id)!.handback?.fence], ["active", fence], "the fence set since holds");
+  assert.equal((await s.call("POST", s.route, { phase: "cancel", fence: stale })).status, 200);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.handback?.fence, fence, "a cancel of the lifted fence leaves the one set since");
+  assert.equal((await s.call("POST", s.route, { phase: "cancel", fence })).status, 200);
+  assert.equal(s.registry.threads.worker(s.thread.id)!.state, "started", "a cancel of the fence that holds lifts it");
 });
 
 test("a cancel lifts the fence and reopens the worker's session, and a cancel of a worker not fenced changes nothing", async (t) => {

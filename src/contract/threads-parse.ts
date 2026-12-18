@@ -33,7 +33,7 @@ export const handoffSchema = z.strictObject({
 /** A handback's step (contract/handback.ts). An end names the checkout the work landed in, as a handoff names the one it came from. */
 export const handbackSchema = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("begin") }),
-  z.strictObject({ phase: z.literal("cancel") }),
+  z.strictObject({ phase: z.literal("cancel"), fence: z.string().min(1).max(64).exactOptional() }),
   z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from, fence: z.string().min(1).max(64) }),
 ]) satisfies z.ZodType<HandbackRequest>;
 
