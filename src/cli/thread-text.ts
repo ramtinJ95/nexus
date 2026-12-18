@@ -107,7 +107,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...(p.grantsOutdated ? ["grants: older than project; start a new thread to apply current grants (archive/unarchive keeps these grants)"] : []),
     ...p.failed === null ? [] : [`failed: ${p.failed.replaceAll("\n", "\n  ")}`],
     ...p.retryRefused === null ? [] : [`retry refused: ${p.retryRefused}`],
-    ...(agent?.parkedTasks ?? 0) === 0 ? [] : [`parked tasks: ${agent!.parkedTasks}. \`nexus retry ${t.id}\` runs them again`],
+    ...(agent?.parkedTasks ?? 0) === 0 ? [] : [`parked: the restart limit ended the run. \`nexus retry ${t.id}\` continues it`],
     // A session in no terminal is closed by its ID.
     ...sessions.map((s) => `session: ${s.harness}${s.title === null ? "" : ` ${JSON.stringify(s.title)}`} ${s.terminal === null ? `as ${s.id}` : `in terminal ${s.terminal}`}, ${s.state === "paused" ? said.paused
       : s.state === "failed" ? `failed: ${s.message}` : s.status}`),

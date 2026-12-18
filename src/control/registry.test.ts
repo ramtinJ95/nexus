@@ -17,7 +17,7 @@ import type { PullRequest } from "../contract/threads.ts";
 import type { PylonRecord } from "./tick.ts";
 import { trackActivity } from "./harness/activity.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationId, DocumentObserver, LiveState, TaskId } from "@earendil-works/pi-durable";
+import type { ConversationId, DocumentObserver, LiveState, TaskId, WatchCall } from "@earendil-works/pi-durable";
 import type { JobId, LiveHash, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { Refusal } from "./refusal.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
@@ -1215,25 +1215,26 @@ test("opening the registry clears the parked flag a thread deleted while parked 
   assert.equal(second.threads.events("0", { kinds: ["attention.changed"], thread: threadId }).at(-1)!.payload.attention, null);
 });
 
-test("a parked harness run that is retried is working since the retry, as the tracker reports it", async (t) => {
+test("a harness run the restart limit ended and then continued is working since the continue, as the tracker reports it", async (t) => {
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
-  let listener: ((value: LiveState) => Promise<void>) | undefined;
+  let listener: ((call: WatchCall<LiveState>) => Promise<void>) | undefined;
   const observer = {
     watchDoc: async () => ({ value: {}, start: (l: typeof listener) => { listener = l; }, stop: async () => ({}) }),
   } as unknown as DocumentObserver;
+  const change = (value: LiveState) => listener!({ kind: "value", value, ops: [], retired: false });
   // Wired as the control plane wires them.
   const tracker = trackActivity({ now: () => now, onChange: (id, facts) => registry.threads.recordActivity(id as ThreadId, { agent: facts.lastAgentActivityAt, agentTurnRunning: facts.agentTurnRunning }) });
   await tracker.track(observer, threadId, 7 as ConversationId, false, BACKGROUND_CONTEXT);
-  await listener!({ run: { taskId: 1 as TaskId, inputs: [] } });
+  await change({ run: { taskId: 1 as TaskId, inputs: [], turns: 0 } });
   assert.equal(registry.threads.thread(threadId)!.workingSince, now, "the run began when its document changed");
 
   now += 60_000;
-  tracker.park(7 as ConversationId, 2 as TaskId);
+  await change({ runFailure: { taskId: 1 as TaskId, inputs: [], reason: "restart_limit" } });
   assert.equal(registry.threads.thread(threadId)!.workingSince, undefined, "a parked run is not working");
   now += 3 * 3600_000;
-  tracker.retried(threadId);
-  assert.equal(registry.threads.thread(threadId)!.workingSince, now, "the retried run is working since the retry, not since its last progress");
+  await change({ run: { taskId: 2 as TaskId, inputs: [], turns: 0 } });
+  assert.equal(registry.threads.thread(threadId)!.workingSince, now, "the continued run is working since the continue, not since its last progress");
 });
 
 test("a thread is working since the earliest start of its running harness turn and live session turns", async (t) => {

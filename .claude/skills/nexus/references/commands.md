@@ -65,8 +65,13 @@ Global flags work before or after any command name. Precedence per setting is Fl
   - Not carried: ignored files (`node_modules`, `.env`, build output), anything outside the repository, stashes, other local branches, submodule working trees, the session's `tool-results` and `subagents` folders, the machine's environment.
   - Safe to run again: it finishes a handoff that stopped halfway, and says so if it was already done. `--new` starts another thread from the same state.
   - Exit 64 names what to fix first: not a git checkout, a merge/rebase/cherry-pick/revert/bisect in progress, detached `HEAD`, no project for the checkout's `origin`, no agent session or several, a harness whose conversation cannot move (use `--agent`).
-- `nexus handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--cancel]`
-  - Moves a thread's checkout back to a clean checkout here, or to the one it was handed off from, or with `--worktree DIR` to a new worktree, then archives the thread. `--keep` leaves it running. `--cancel` lifts the fence a dead run left. The conversation stays in the pylon for now.
+- `nexus handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--message M] [--cancel]`
+  - Run in a checkout of the thread's project: fences and stops the worker, brings back the branch with its unpushed commits, the index, and the working tree with untracked files that are not ignored, lands them, then archives the thread. `--keep` leaves it running and its worker resumes.
+  - Lands in a clean checkout, one in the state the thread was handed off with or the last handback fetched, or with `--worktree DIR` in a new worktree. `--branch NAME` lands on another branch. `--path P` names the pylon worktree when it has several.
+  - Only a Claude Code worker's thread is handed back. Another agent's worker is refused with exit 5, and a thread with no worker with exit 64. Its conversation comes too, and resumes with `claude --resume`, told M or to continue. Inside an agent, or with `--json`, it prints that command instead of running it. With no transcript in the pylon it prints `conversation not carried: <why>`, and only the checkout comes.
+  - Not carried: ignored files, untracked links that point outside the worktree, the pylon's other worktrees, submodule working trees, services, previews, processes.
+  - Exit 64 names what to fix here first: changes in the landing checkout (commit, stash or `--worktree DIR`), a detached `HEAD`, a branch checked out elsewhere or diverged (`--branch NAME`), an ignored path the work would overwrite. Exit 1 carries the pylon's refusal: no single worktree that differs from origin (`--path P`), a detached `HEAD`, a dirty submodule or a nested repository there.
+  - Safe to run again: it finishes a landing that stopped halfway, and once the thread is archived it says so and offers the resume again. `--cancel` lifts the fence a dead run left, and the worker's session reopens if its pylon runs, or on the next message.
 - `nexus start-queued <thread>` — starts a queued thread immediately.
 - `nexus send <thread> (<text...> | - | --file PATH) [--steer] [--request-id ID] [--watch [--interval MS]]`
   - Joins words with spaces; place `--` before text starting with `-`, or use `-` (stdin) / `--file PATH`.
@@ -111,14 +116,14 @@ Global flags work before or after any command name. Precedence per setting is Fl
 | `3` | `refused` | 403/415 — device not admitted, or missing `person` / `deployer` role |
 | `4` | `not-found` | 404 — unknown thread, project, question, file, or session |
 | `5` | `conflict` | 409 — state conflict (archived, paused pylon for `exec`/`abort`, `blocked` Claude dialog, stale `--since`, etc.) |
-| `10` | — | `watch --until-idle` / `--watch`: parked tasks (`nexus retry`) |
+| `10` | — | `watch --until-idle` / `--watch`: the restart limit ended the run (`nexus retry` continues it) |
 | `11` | — | `watch --until-idle` / `--watch`: failed/archived/deleted, or unresumed dead turn |
 | `12` | — | `watch --until-idle` / `--watch`: waits on person (question, Claude prompt, decision, usage limit, unresumed death) |
 | `64` | `invalid` | Bad flags/args, bad config, non-TTY on human-gated command, or 400/413 |
 
 With `--json`, stderr emits `{"error": string, "kind": string, "status": number | null, "code": string | null}`.
 - Retryable `code` (`retryable: true`): `not-running`, `not-ready`, `moved`, `draining`.
-- Non-retryable `code`: `blocked`, `queued`, `landing-off`, `pylon-agents-only`, `no-route`, `no-branch`, `too-long`, `probe-too-old`, `probe-unreachable`, `probe-forbidden`, `no-login`, `solo-install`, `no-github-app`, `send-uncertain`, `question-closed`, `upgrade-required`.
+- Non-retryable `code`: `blocked`, `queued`, `landing-off`, `pylon-agents-only`, `no-route`, `no-branch`, `too-long`, `probe-too-old`, `probe-unreachable`, `probe-forbidden`, `no-login`, `solo-install`, `no-github-app`, `send-uncertain`, `question-closed`, `upgrade-required`, `handing-back`.
 
 ## In-Pylon `nexus` CLI (`images/pylon/nexus`)
 

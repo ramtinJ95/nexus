@@ -8,7 +8,7 @@
  * After a crash, opening the same file resumes every unfinished run. A tool call that was in flight is not
  * rerun: the model gets pi-durable's `interrupted` result instead.
  *
- * pi-durable 1.4.0 cannot delete a conversation, so a deleted thread's conversation is aborted and forgotten,
+ * pi-durable cannot delete a conversation, so a deleted thread's conversation is aborted and forgotten,
  * and its transcript stays in the file.
  */
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -24,6 +24,9 @@ import { latestTurn, turnSnapshots } from "./turn-snapshot.ts";
 import { writeThread } from "./thread-doc.ts";
 import type { AgentKind, Tokens } from "../../contract/usage.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
+
+/** pi-durable's conversation view keeps only the newest 50 to 100 entries unless told otherwise. */
+const wholeTranscript = { min: Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
 
 export type { ConversationId };
 
@@ -81,7 +84,7 @@ export interface HarnessHost {
   send(threadId: string, text: string, requestId: string, mode: "followUp" | "steer", sender?: string): Promise<Submission>;
   latestTurn(threadId: string): Promise<string | null>;
   abort(threadId: string): Promise<void>;
-  /** Runs again the tasks the restart limit parked, which otherwise hold the thread's run forever. */
+  /** Continues the thread's last run when the restart limit ended it. */
   retry(threadId: string): Promise<void>;
   /** The conversation view, then the exact operations of each commit, for the dashboard to stream. */
   watch(threadId: string): Promise<ConversationWatch>;
@@ -122,8 +125,8 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     models: options.models,
     registry,
     env: envs.env,
-    onReport(error, info) {
-      log(`harness ${info.type}: ${error instanceof Error ? error.message : String(error)}`);
+    onReport({ kind, error }) {
+      log(`harness ${kind}: ${error instanceof Error ? error.message : String(error)}`);
     },
   }, context);
 
@@ -138,15 +141,10 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     envs.close();
   };
 
-  // A task is parked when its stored restart count reaches the limit. Only open's recovery raises that count,
-  // so the tasks inspect shows blocked right after open are every parked task until the next open.
-  const inspected = await harness.inspect(context);
-  for (const { record, state } of inspected.tasks) {
-    if (state.kind === "blocked" && state.reason === "restart_limit") activity.park(record.conversationId, record.id);
-  }
   if (options.refuseUnfinishedThreadWork === true) {
+    const inspected = await harness.inspect(context);
     const threadOf = new Map<ConversationId, string>([...options.deleted.map((id) => [id, `a deleted thread's conversation ${id}`] as const), ...options.threads.map((t) => [t.conversationId, t.threadId] as const)]);
-    // A task parked by the restart limit runs again only on a retry, which the host refuses.
+    // A blocked task cannot run until the registry changes, so opening does not resume it.
     const unfinished = new Set([...inspected.tasks.filter((t) => t.state.kind !== "blocked").map((t) => t.record.conversationId), ...inspected.submissions.map((s) => s.conversationId)].flatMap((id) => threadOf.has(id) ? [threadOf.get(id)!] : []));
     if (unfinished.size > 0) {
       await closeAll();
@@ -201,11 +199,10 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
       await (await conversation(threadId)).abort(context);
     },
     async retry(threadId) {
-      for (const taskId of activity.parked(threadId)) await harness.retryTask(taskId, context);
-      activity.retried(threadId);
+      if (activity.parked(threadId).length > 0) await (await conversation(threadId)).submit({ type: "continue" }, context);
     },
     async watch(threadId) {
-      return (await conversation(threadId)).watch(context);
+      return (await conversation(threadId)).watch(context, wholeTranscript);
     },
     async usage(conversationId, after) {
       const found = await harness.conversation(conversationId, context);

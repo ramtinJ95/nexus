@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { GenerationTask, LiveDoc, defineDoc, hook, type ConversationId, type Extension, type Harness } from "@earendil-works/pi-durable";
 import { readThread } from "./thread-doc.ts";
 import type { PylonId } from "../../foundation/ids.ts";

@@ -79,7 +79,19 @@ export function threadAgents(options: {
       ...reads.harness,
       view,
       read: view,
-      watch: (t) => harness.watch(t.id),
+      async watch(t) {
+        const watch = await harness.watch(t.id);
+        return {
+          value: watch.value,
+          // pi-durable never sends a `failed` call: its failures end the watch.
+          start: (listener) => watch.start(async (call) => {
+            if (call.kind === "failed") throw call.error;
+            await listener(call.value);
+          }),
+          stop: () => watch.stop(),
+          closed: watch.closed,
+        };
+      },
       frames: viewFrames,
       /** A message is human activity, so the pylon wakes while the model answers. */
       async send(t, message) {

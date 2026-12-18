@@ -88,11 +88,11 @@ export function fakeHarness(options: { onParked?: (threadId: string, parked: boo
       listeners.add(listener);
       return {
         value: view(threadId),
-        start(onCommit) { deliver = (next) => void onCommit(next, [], {} as never); },
+        start(onCommit) { deliver = (next) => void onCommit({ kind: "value", value: next, ops: [], retired: false }, {} as never); },
         closed: closed.promise,
         async stop() {
           if (listeners.delete(listener)) calls.push(["unwatch", threadId]);
-          closed.resolve({ reason: "stopped" });
+          closed.resolve({ kind: "stopped" });
           return closed.promise;
         },
       };

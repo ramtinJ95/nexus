@@ -30,11 +30,11 @@
     "uplot": "1.6.32"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.4.0",
+    "@earendil-works/chord": "1.10.0",
     "@earendil-works/gondolin": "0.14.0",
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-durable": "1.4.0",
-    "@earendil-works/pi-env": "1.4.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-env": "1.10.0",
     "graphql": "17.0.2",
     "ws": "8.22.0",
     "yaml": "2.9.1",

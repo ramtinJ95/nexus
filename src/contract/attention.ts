@@ -10,7 +10,7 @@ export type Attention =
   | "decision"
   /** The Claude worker's latest turn died and Nexus does not resume it, so `resume.state` is `person`. A turn that starts since ends it. */
   | "died"
-  /** Tasks hit the restart limit and need a retry, whether any client watches the thread or not. */
+  /** A task hit the restart limit, which ended the run, and the run needs a retry, whether any client watches the thread or not. */
   | "parked"
   /** The Claude worker's session stopped on its usage limit, so `usageLimit` is present. Seen does not clear it; the next turn does. */
   | "limited"

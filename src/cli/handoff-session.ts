@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import type { HarnessView } from "../contract/config.ts";
+import type { HarnessConversation } from "../protocol/harnesses.ts";
 import { maxFileBytes, patternSegments, sessionIdPattern } from "../contract/handoff.ts";
 import { UsageError } from "./errors.ts";
 import type { Io } from "./command.ts";
@@ -103,6 +104,12 @@ function sessionNamed(env: Io["env"], known: readonly HarnessView[], named: { ha
   return { harness, id: named.session ?? valueOf(env, harness.sessionEnv!)!, by: named.session !== undefined ? "--session" : harness.sessionEnv! };
 }
 
+/** The folder a harness keeps its sessions' files in here: the one its store variable names when set, and its path under the home otherwise. */
+export const storeOf = (env: Io["env"], conversation: HarnessConversation): string => {
+  const moved = conversation.store.env === undefined ? undefined : valueOf(env, conversation.store.env);
+  return moved ?? join(env.HOME ?? homedir(), conversation.store.path);
+};
+
 /**
  * The session to hand off and where its files are: under the folder its harness's store variable names when that is
  * set, and the store's path under the home otherwise. A `lines` file is measured to its last line break here. A harness
@@ -115,9 +122,8 @@ export async function sessionOf(env: Io["env"], known: readonly HarnessView[], n
   if (conversation === null) {
     throw new UsageError(`this is a ${label} session, and its conversation cannot be handed off, since ${harness.id}'s definition says where none of its files are. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M`);
   }
-  const moved = conversation.store.env === undefined ? undefined : valueOf(env, conversation.store.env);
-  const store = moved ?? join(env.HOME ?? homedir(), conversation.store.path);
-  const where = moved === undefined ? store : `${store}, which ${conversation.store.env} names`;
+  const store = storeOf(env, conversation);
+  const where = conversation.store.env === undefined || valueOf(env, conversation.store.env) === undefined ? store : `${store}, which ${conversation.store.env} names`;
   const files: SessionFile[] = [];
   for (const { path: pattern, snapshot } of conversation.files) {
     const paths = await located(store, pattern, id);
