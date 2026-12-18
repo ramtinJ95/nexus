@@ -446,6 +446,33 @@ test("a landing that died is finished only where it began, on the branch it bega
   assert.deepEqual(await factsOf(dir), await factsOf(h.ends.pylon.repo));
 });
 
+test("a run whose fence was replaced while its worker stopped copies nothing, and leaves the fence that replaced it", async (t) => {
+  const h = await handbackSetup(t);
+  const handbacks = workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail });
+  let replaced: string | null = null;
+  let sweeps = 0;
+  h.s.probeAnswers(async (command: PylonCommand): Promise<CommandResult> => {
+    if (command.kind === "interrupt-worker") return { kind: "interrupt-worker", outcome: "interrupted" };
+    if (command.kind !== "exec") return assert.fail(`unexpected ${command.kind}`);
+    if (sweeps++ === 0) {
+      // The first sweep kills a process, so the first begin is not stopped, and another run replaces the fence behind it.
+      setImmediate(async () => {
+        const thread = h.s.registry.threads.thread(h.thread.id)!;
+        await handbacks.cancel(thread);
+        replaced = (await handbacks.begin(thread)).fence;
+      });
+      return { kind: "exec", exitCode: 0, output: "1\n", truncated: false };
+    }
+    return { kind: "exec", exitCode: 0, output: "0\n", truncated: false };
+  });
+  const r = await h.handback();
+  assert.notEqual(r.code, 0, r.stderr);
+  assert.match(r.stderr, new RegExp(`the handback fence of ${h.thread.id} was lifted while its worker stopped, and another was set, so nothing was copied`));
+  assert.notEqual(replaced, null);
+  assert.deepEqual([h.worker().state, h.worker().handback?.fence], ["handing-back", replaced], "the other run's fence holds");
+  assert.deepEqual(h.execs, [], "nothing ran in the pylon");
+});
+
 test("a run whose fence was replaced while the work moved stops, and leaves the fence that replaced it", async (t) => {
   const h = await handbackSetup(t);
   const handbacks = workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail });
@@ -717,6 +744,25 @@ test("a dead run's end that arrives after its fence was lifted and another set a
   assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
   assert.equal(h.s.registry.threads.thread(h.thread.id)!.handback, await recordedFence(h));
   assert.notEqual(await recordedFence(h), stale);
+});
+
+test("a late end does not vouch for a checkout a rerun began landing again and did not finish", async (t) => {
+  const h = await handbackSetup(t);
+  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/end " });
+  assert.equal(killed.code, null, killed.stderr);
+  const fence = await recordedFence(h);
+  // The rerun dies between its two tree moves, and the dead run's end arrives then.
+  const rerun = await h.handback([], { after: "^read-tree --reset -u" });
+  assert.equal(rerun.code, null, rerun.stderr);
+  await lateEnd(h, fence);
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${h.ends.laptop.repo}`));
+  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+  const pylon = await factsOf(h.ends.pylon.repo);
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
 });
 
 test("an archive made by hand after a handback's end is not that end's, however soon after it is made", async (t) => {

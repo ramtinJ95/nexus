@@ -53,9 +53,13 @@ async function snapshotIn(connect: (path: string) => Promise<import("ws").WebSoc
   return snap.data;
 }
 
-/** Sets the fence, and asks again until the worker's session is stopped. */
-function fence(api: Api, io: Io, thread: string): Promise<HandbackFence & { fence: string }> {
+/**
+ * Sets the fence, and asks again until the worker's session is stopped. `set` is told the fence's ID once the first
+ * begin answers it. A later begin that answers another fence found this one lifted, so it fails.
+ */
+function fence(api: Api, io: Io, thread: string, set: (fence: string) => void): Promise<HandbackFence & { fence: string }> {
   let last: HandbackFence | undefined;
+  let first: string | undefined;
   return pollUntil({
     deadlineMs: stopWaitMs, everyMs: waitPollMs,
     timedOut: () => new CliError("failed", `the worker of thread ${thread} had not stopped ${stopWaitMs / 1000} s after the handback began, so nothing was copied`),
@@ -63,6 +67,8 @@ function fence(api: Api, io: Io, thread: string): Promise<HandbackFence & { fenc
   }, async () => {
     const answer = last = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin" } });
     if (answer.fence === null) throw new CliError("failed", `the control plane answered the handback's begin of ${thread} with no fence, so nothing was copied`);
+    if (first === undefined) set(first = answer.fence);
+    if (answer.fence !== first) throw new CliError("failed", `the handback fence of ${thread} was lifted while its worker stopped, and another was set, so nothing was copied`);
     return answer.stopped ? { ...answer, fence: answer.fence } : undefined;
   });
 }
@@ -203,14 +209,17 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         }
 
         // A begin refused fenced nothing, so there is no fence to lift.
-        const fenced = await fence(api, io, thread).catch(async (err: unknown) => {
+        let set: string | null = null;
+        const fenced = await fence(api, io, thread, (fence) => { set = fence; }).catch(async (err: unknown) => {
           if (err instanceof CliError && err.status === 409) throw err;
-          throw await lifted(api, top, thread, dir, null, err);
+          throw await lifted(api, top, thread, dir, set, err);
         });
         const lease = holding(api, thread, fenced);
         let snap: HandbackSnapshot;
         let branch: string;
         let landed: "now" | "before" = "now";
+        // An end recorded here stands for a landing that finished, so none is left while the checkout moves.
+        const unrecordEnd = () => git(top, ["update-ref", "-d", refsOf(thread).end]);
         try {
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
@@ -220,6 +229,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
               throw new UsageError(`a handback of ${thread} began landing another state of the thread in ${dir}, and the thread has changed since, as after its fence was lifted. ${dir} holds part of that landing: look it over, then delete ${refsOf(thread).landing} with git update-ref -d, and run nexus handback again`);
             }
             branch = begun.branch;
+            await unrecordEnd();
             await land(top, thread, begun, true, scratch);
           } else {
             branch = branchGiven ?? snap.branch;
@@ -229,6 +239,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
             if (state !== null && sameState(state, snap.git) && await gitOr(dir, ["symbolic-ref", "--quiet", "HEAD"], null) === `refs/heads/${branch}`) landed = "before";
             else {
               if (fresh && await occupied(dir)) throw new UsageError(`${dir} was empty when the handback began, and something was put in it while the work moved. Name a new folder`);
+              await unrecordEnd();
               await land(top, thread, { dir, branch, git: snap.git, untracked: fresh ? {} : Object.fromEntries(await objectsIn(dir, await untrackedIn(dir), scratch)), ignored: fresh ? [] : await ignoredIn(dir) }, false, scratch);
             }
           }
