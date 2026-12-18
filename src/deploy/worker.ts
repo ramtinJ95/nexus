@@ -92,9 +92,10 @@ export interface RegistrySchema {
   backUp(): Promise<string>;
   /**
    * Puts harness.sqlite back as the backup `backup` holds it, with the backup code of the release at `dir`, relative to
-   * the prefix, on a stopped control plane.
+   * the prefix, on a stopped control plane. Resolves what that code printed: where the file went, and from a release
+   * that keeps the file it replaces, where that went.
    */
-  restoreHarness(backup: string, dir: string): Promise<void>;
+  restoreHarness(backup: string, dir: string): Promise<string>;
 }
 
 export interface RegistryPaths {
@@ -164,7 +165,7 @@ export function nodeRegistry(paths: RegistryPaths, run: Command = command, budge
     },
     async restoreHarness(backup, dir) {
       // backup.ts needs the release's node_modules, which the worker runs without, so that release's node runs it.
-      await run(process.execPath, [join(resolve(paths.prefix, dir), "src/control/backup.ts"), "restore", backup, "harness.sqlite"], paths.prefix, budgetMs);
+      return run(process.execPath, [join(resolve(paths.prefix, dir), "src/control/backup.ts"), "restore", backup, "harness.sqlite"], paths.prefix, budgetMs);
     },
   };
 }
@@ -225,7 +226,7 @@ interface RolePoll {
 }
 
 /** What one role does apart from the install every role shares. */
-interface RoleSteps extends Required<Pick<InstallBoundary, "beforeSwitch" | "readyData" | "rollbackRefused">> {
+interface RoleSteps extends Required<Pick<InstallBoundary, "beforeSwitch" | "readyData" | "readyRollback">> {
   /** Runs once the link names the target, before the role's installer. */
   activate(): Promise<void>;
   /** Runs before a restart that keeps the target. */
@@ -249,7 +250,7 @@ const probeSteps = ({ api, desired }: RolePoll): RoleSteps => ({
     if (commit === null || !controlReady(commit, controlHealth(view))) throw new WaitingForControl("control plane is not healthy on the desired release; retrying next poll");
   },
   readyData: async () => null,
-  rollbackRefused: async () => null,
+  readyRollback: async () => ({ readied: null }),
   activate: async () => {},
   beforeRestart: async () => {},
   admit: async () => true,
@@ -280,9 +281,9 @@ function controlSteps({ api, run, prefix, service, config, registry, desired, re
       }
       return step === "migrates" ? registry.backUp() : null;
     },
-    async rollbackRefused(transaction) {
-      if (registry === undefined) return null;
-      if (schemaStep({ registry: await registry.known(transaction.target), release: await registry.known(transaction.previous) }) === "starts") return null;
+    async readyRollback(transaction) {
+      if (registry === undefined) return { readied: null };
+      if (schemaStep({ registry: await registry.known(transaction.target), release: await registry.known(transaction.previous) }) === "starts") return { readied: null };
       // A target still migrating, or restarted by systemd, could raise the version after it was read.
       await run("systemctl", ["stop", service], prefix, 60_000);
       // Every way on but a rollback keeps the link on the target, so the target must run again.
@@ -294,20 +295,21 @@ function controlSteps({ api, run, prefix, service, config, registry, desired, re
         if (failed === "") throw error;
         throw new Error(`${String(error)}${failed}`);
       }
-      if (schemaStep(versions) !== "refuses") return null;
-      // The backup was taken once the drain sealed, so putting harness.sqlite back loses only what control did since.
+      if (schemaStep(versions) !== "refuses") return { readied: null };
+      // The backup was taken once the drain sealed, so the harness.sqlite put back lacks only what control did since.
       // The registry's own migrations stay, so a registry the previous release cannot open keeps the target.
       let putBack = "";
       if (!refused(versions).registry && transaction.backup !== undefined) {
         try {
-          await registry.restoreHarness(transaction.backup, transaction.previous);
-          console.error(`control: put harness.sqlite back from backup ${transaction.backup}, which ${transaction.previous} can open, so control rolls back to it`);
-          return null;
+          const restored = await registry.restoreHarness(transaction.backup, transaction.previous);
+          const readied = `put harness.sqlite back from backup ${transaction.backup}, which ${transaction.previous} can open, so control rolls back to it: ${restored.split("\n").join("; ")}`;
+          console.error(`control: ${readied}`);
+          return { readied };
         } catch (error) { putBack = `. Putting harness.sqlite back from backup ${transaction.backup} failed: ${String(error)}`; }
       }
       const failed = await startAgain();
       const backup = transaction.backup === undefined ? "a backup from before it" : `backup ${transaction.backup}, taken just before it,`;
-      return `${storedVersion(versions)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start${putBack}. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}`;
+      return { refused: `${storedVersion(versions)}, and the previous release, ${transaction.previous}, ${applies(versions)}, so its control plane would refuse to start${putBack}. Control stays on ${transaction.target}. Deploy a fixed commit to keep what control recorded since the migration, or restore ${backup} and point control back at ${transaction.previous}, which discards that, as ${restoreSteps} says${failed}` };
     },
     async activate() {
       const view = await api("release") as ReleaseView;
@@ -413,7 +415,7 @@ export async function reconcileRole(role: Role, config: WorkerConfig, api: Api, 
       await run("env", [`NEXUS_COMMIT=${desired}`, "NEXUS_PREPARE=1", "bash", join(repo, files.installer)], repo);
     },
     readyData: steps.readyData,
-    rollbackRefused: steps.rollbackRefused,
+    readyRollback: steps.readyRollback,
     async restart() {
       const transaction = await installer.observed();
       if (transaction !== null) {

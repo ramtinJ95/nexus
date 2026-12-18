@@ -340,17 +340,19 @@ async function harnessDeploy(t: TestContext, options: { migratesRegistry?: boole
         calls.push(`restore ${backup} with ${release}`);
         if (options.restoreFails) throw new Error("backup.ts restore exited 1");
         stored.harness = 2;
+        return "restored /var/lib/nexus-control/harness.sqlite\nkept the files it replaced as /var/lib/nexus-control/harness.sqlite.replaced-2026-11-04T00-05-00.000Z";
       },
     },
   });
   return { calls, states: reports.map((r) => r.state), reason: String(reports.at(-1).reason), link: await readlink(link) };
 }
 
-test("a failed deploy that migrated only harness.sqlite puts it back from the backup taken before the switch, and control rolls back to the previous release", async (t) => {
+test("a failed deploy that migrated only harness.sqlite puts it back from the backup taken before the switch, and control rolls back to the previous release, saying where the file it replaced went", async (t) => {
   const deploy = await harnessDeploy(t);
   assert.deepEqual(deploy.calls, ["drain hold", "backup at 2", "activate", `restart releases/${commit}`, "stop", `restore 2026-11-04T00-00-00Z with releases/${"b".repeat(40)}`, `restart releases/${"b".repeat(40)}`],
     "the backup comes before the link moves, and harness.sqlite goes back with the target stopped, before the previous release starts on it");
   assert.deepEqual(deploy.states, ["installing", "rolled-back"]);
+  assert.match(deploy.reason, new RegExp(`\\nput harness\\.sqlite back from backup 2026-11-04T00-00-00Z, which releases/${"b".repeat(40)} can open, so control rolls back to it: restored /var/lib/nexus-control/harness\\.sqlite; kept the files it replaced as /var/lib/nexus-control/harness\\.sqlite\\.replaced-2026-11-04T00-05-00\\.000Z$`));
   assert.equal(deploy.link, `releases/${"b".repeat(40)}`);
 });
 
@@ -852,9 +854,9 @@ test("putting harness.sqlite back runs the named release's backup.ts restore of 
   const ran: { program: string; args: readonly string[]; timeoutMs?: number }[] = [];
   const registry = nodeRegistry({ config: join(dir, "control.json"), home: dir, prefix: dir, status: join(dir, "status.json") }, async (program, args, _cwd, timeoutMs) => {
     ran.push({ program, args, ...timeoutMs === undefined ? {} : { timeoutMs } });
-    return "";
+    return "restored harness.sqlite";
   }, 50);
-  await registry.restoreHarness("2026-11-04T00-00-00Z", repo);
+  assert.equal(await registry.restoreHarness("2026-11-04T00-00-00Z", repo), "restored harness.sqlite", "what the restore printed");
   assert.deepEqual(ran, [{ program: process.execPath, args: [join(repo, "src/control/backup.ts"), "restore", "2026-11-04T00-00-00Z", "harness.sqlite"], timeoutMs: 50 }]);
   const cli = spawnSync(ran[0]!.program, ran[0]!.args, { encoding: "utf8" });
   assert.deepEqual([cli.status, cli.stderr.trim()], [77, "backup: run this as root on the control plane's machine. A backup holds the control plane's credentials"], "past the usage check, to the root check");

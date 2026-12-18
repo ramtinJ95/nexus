@@ -58,6 +58,9 @@ export async function readJournal(prefix: string, role: Role): Promise<Transacti
   return await readJson(journalPath(prefix, role), null) as Transaction | null;
 }
 
+/** `refused` says why the previous release cannot start on what the target left, and `readied` what was put back so it can, or null when nothing was needed. */
+export type RollbackReady = { refused: string } | { readied: string | null };
+
 export interface InstallBoundary {
   /**
    * Builds and performs upgrade steps without switching links or restarting services. It refuses a commit that is not
@@ -70,8 +73,8 @@ export interface InstallBoundary {
    * Throws when the target cannot start on that data.
    */
   readyData?(target: string): Promise<string | null>;
-  /** Why the previous release cannot start on what the target left, or null when it can. */
-  rollbackRefused?(transaction: Transaction): Promise<string | null>;
+  /** Readies stored data for the previous release once the target failed. */
+  readyRollback?(transaction: Transaction): Promise<RollbackReady>;
   activate?(): Promise<void>;
   restart(): Promise<void>;
   /** Must bound both the active-service check and API request, including its response body. */
@@ -142,11 +145,12 @@ export class ReleaseInstaller {
   private async rollback(transaction: Transaction, reason: string): Promise<Transaction> {
     try { reason += `\n${(await this.boundary.journal()).slice(-16_384)}`; }
     catch (error) { console.error(`could not read the service journal for the rollback reason: ${String(error)}`); reason += "\njournal unavailable"; }
-    let refused: string | null;
-    try { refused = await this.boundary.rollbackRefused?.(transaction) ?? null; }
-    catch (error) { refused = `whether the previous release can start could not be read: ${String(error)}`; }
+    let ready: RollbackReady;
+    try { ready = await this.boundary.readyRollback?.(transaction) ?? { readied: null }; }
+    catch (error) { ready = { refused: `whether the previous release can start could not be read: ${String(error)}` }; }
     // Moving the link back would only crash-loop the previous release, so the target keeps running for the person.
-    if (refused !== null) return this.record({ ...transaction, state: "failed", reason: `${reason}\nnot rolled back: ${refused}` });
+    if ("refused" in ready) return this.record({ ...transaction, state: "failed", reason: `${reason}\nnot rolled back: ${ready.refused}` });
+    if (ready.readied !== null) reason += `\n${ready.readied}`;
     try {
       await pointLink(this.link, transaction.previous);
       await this.boundary.restart();
