@@ -61,7 +61,7 @@ test("a failed install whose previous release could not start keeps the target r
   const { prefix, boundary, installer, calls } = await fixture(t);
   boundary.healthy = async () => false;
   boundary.readyData = async (target) => { calls.push(`ready:${target}`); return "2026-11-04T00-00-00Z"; };
-  boundary.rollbackRefused = async (transaction) => `${transaction.previous} cannot open the registry; backup ${transaction.backup}`;
+  boundary.readyRollback = async (transaction) => ({ refused: `${transaction.previous} cannot open the registry; backup ${transaction.backup}` });
   const result = await installer.install(commit);
   assert.equal(result.state, "failed");
   assert.equal(result.backup, "2026-11-04T00-00-00Z");
@@ -79,7 +79,7 @@ test("an install whose data cannot be readied never switches, and a refusal that
   assert.equal(await installer.observed(), null);
   boundary.readyData = async () => null;
   boundary.healthy = async () => false;
-  boundary.rollbackRefused = async () => { throw new Error("registry unreadable"); };
+  boundary.readyRollback = async () => { throw new Error("registry unreadable"); };
   const result = await installer.install(commit);
   assert.equal(result.state, "failed");
   assert.equal(result.backup, undefined);

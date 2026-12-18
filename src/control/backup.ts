@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream, type Stats } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -453,9 +453,37 @@ async function replaceable(entry: Entry) {
 /** Where a file is staged. Opened with wx beside the target and renamed over it, so a link left at the target is replaced, never followed. */
 const stagedPath = (entry: Entry) => join(dirname(entry.path), `.${basename(entry.path)}.restore-${randomUUID()}`);
 
+/** The files SQLite keeps beside a database, which hold its latest writes until a checkpoint. */
+const sidecars = ["-wal", "-shm", "-journal"] as const;
+
+/**
+ * Gives each database the restore replaces, and each file SQLite keeps beside it, a second name beside it,
+ * `<database>.replaced-<time>` with the same suffix, so what the control plane recorded after the backup outlives the
+ * restore and opens with its WAL. A link is refused at a name that exists, so no earlier kept file is overwritten.
+ * Resolves the names. When one cannot be made, it removes those it made, which leaves each file under its own name,
+ * and throws, so the restore replaces nothing.
+ */
+async function keep(entries: Entry[]): Promise<string[]> {
+  const time = new Date().toISOString().replaceAll(":", "-");
+  const kept: string[] = [];
+  for (const entry of entries.filter((e) => e.kind === "sqlite")) {
+    for (const suffix of ["", ...sidecars]) {
+      const from = `${entry.path}${suffix}`;
+      const to = `${entry.path}.replaced-${time}${suffix}`;
+      try {
+        if (await link(from, to).then(() => true, (err: NodeJS.ErrnoException) => err.code === "ENOENT" ? false : Promise.reject(err))) kept.push(to);
+      } catch (err) {
+        for (const name of kept) await unlink(name).catch(() => {});
+        throw new Error(`${from} could not be kept as ${to}, so nothing is restored: ${(err as Error).message}`);
+      }
+    }
+  }
+  return kept;
+}
+
 async function replace(entry: Entry, staged: string) {
-  // SQLite would replay a stale WAL over the restored database.
-  if (entry.kind === "sqlite") for (const suffix of ["-wal", "-shm", "-journal"]) await rm(`${entry.path}${suffix}`, { force: true });
+  // SQLite would replay a stale WAL over the restored database. keep gave each of these another name first.
+  if (entry.kind === "sqlite") for (const suffix of sidecars) await rm(`${entry.path}${suffix}`, { force: true });
   await rename(staged, entry.path);
 }
 
@@ -532,14 +560,16 @@ async function swapFolder(path: string, stage: string | null) {
 
 interface Restored {
   manifest: Manifest;
+  /** The names keep gave the databases the restore replaced. */
+  kept: string[];
   /** The folders a backup taken before backups held them leaves as they are. */
   untouched: string[];
 }
 
 /**
  * Puts every file of the backup `name` back where it was copied from, with its mode and owner, on a stopped control
- * plane, and makes each folder it holds what it was, removing what it does not hold. `unitState` answers as
- * `systemctl is-active` prints.
+ * plane, and makes each folder it holds what it was, removing what it does not hold. Each database it replaces is kept
+ * under another name. `unitState` answers as `systemctl is-active` prints.
  */
 export async function restore(options: { root: string; name: string; unitState: (unit: string) => Promise<string> }): Promise<Restored> {
   await stopped(stoppedUnits, options.unitState);
@@ -561,6 +591,7 @@ export async function restore(options: { root: string; name: string; unitState: 
   // Every file and folder is staged before any target changes, so a failure here leaves the control plane's state as it was.
   const staged: { entry: Entry; partial: string }[] = [];
   const stages: { path: string; stage: string | null }[] = [];
+  let kept: string[];
   try {
     for (const entry of files) {
       const partial = stagedPath(entry);
@@ -571,6 +602,7 @@ export async function restore(options: { root: string; name: string; unitState: 
       const { dir: facts } = folder;
       stages.push({ path: folder.path, stage: facts === null ? null : await stageFolder(dir, { ...folder, dir: facts }, held(folder)) });
     }
+    kept = await keep(files);
   } catch (err) {
     for (const { stage } of stages) if (stage !== null) await discard(stage).catch(() => {});
     for (const { partial } of staged) await rm(partial, { force: true }).catch(() => {});
@@ -578,16 +610,17 @@ export async function restore(options: { root: string; name: string; unitState: 
   }
   for (const { entry, partial } of staged) await replace(entry, partial);
   for (const { path, stage } of stages) await swapFolder(path, stage);
-  return { manifest, untouched: manifest.folders === undefined ? folders(credentials).map((f) => f.path) : [] };
+  return { manifest, kept, untouched: manifest.folders === undefined ? folders(credentials).map((f) => f.path) : [] };
 }
 
 /**
  * Puts the one file the backup `name` holds as `file` back where it was copied from, with its mode and owner, and
  * leaves everything else as it is. It refuses while the control plane runs but, unlike `restore`, runs beside the
  * deployer, which puts back harness.sqlite this way when a failed deploy migrated it and nothing else. A file in a
- * folder goes back only with its folder, in a whole restore. Resolves where the file went.
+ * folder goes back only with its folder, in a whole restore. Resolves where the file went, and the names keep gave the
+ * database it replaced.
  */
-export async function restoreFile(options: { root: string; name: string; file: string; unitState: (unit: string) => Promise<string> }): Promise<string> {
+export async function restoreFile(options: { root: string; name: string; file: string; unitState: (unit: string) => Promise<string> }): Promise<{ path: string; kept: string[] }> {
   await stopped([unitNames.control], options.unitState);
   const { dir, manifest } = await verified(options.root, options.name);
   const entry = manifest.entries.find((e) => e.name === options.file);
@@ -596,15 +629,19 @@ export async function restoreFile(options: { root: string; name: string; file: s
   if (folder !== undefined) throw new Error(`${options.file} is in ${folder.name}, which goes back only whole, in a restore of the backup`);
   await replaceable(entry);
   const partial = stagedPath(entry);
+  let kept: string[];
   try {
     await writeStagedEntry(dir, partial, entry, "wx");
+    kept = await keep([entry]);
   } catch (err) {
     await rm(partial, { force: true }).catch(() => {});
     throw err;
   }
   await replace(entry, partial);
-  return entry.path;
+  return { path: entry.path, kept };
 }
+
+const keptLine = (kept: string[]) => `kept the files it replaced as ${kept.join(", ")}`;
 
 async function systemctlState(unit: string): Promise<string> {
   // is-active exits nonzero for every state but active, and prints the state either way.
@@ -633,12 +670,15 @@ async function host(args: string[]) {
       console.log(JSON.stringify({ ...facts, ...ageMs === undefined ? {} : { ageSeconds: Math.round(ageMs / 1000) } }));
       process.exitCode = result.verified ? 0 : 1;
     } else if (file !== undefined) {
-      console.log(`restored ${await restoreFile({ root: backupRoot, name: argument!, file, unitState: systemctlState })}`);
+      const { path, kept } = await restoreFile({ root: backupRoot, name: argument!, file, unitState: systemctlState });
+      console.log(`restored ${path}`);
+      if (kept.length > 0) console.log(keptLine(kept));
     } else {
-      const { manifest, untouched } = await restore({ root: backupRoot, name: argument!, unitState: systemctlState });
+      const { manifest, kept, untouched } = await restore({ root: backupRoot, name: argument!, unitState: systemctlState });
       const whole = manifest.folders ?? [];
       for (const entry of manifest.entries) if (!whole.some((f) => entry.name.startsWith(`${f.name}/`))) console.log(`restored ${entry.path}`);
       for (const folder of whole) console.log(folder.dir === null ? `removed ${folder.path}, which the backup did not have` : `restored ${folder.path} as the backup holds it`);
+      if (kept.length > 0) console.log(keptLine(kept));
       for (const path of untouched) console.log(`left ${path} as it is: this backup was taken before backups held it, so it cannot tell an empty folder from one never copied`);
       console.log(`Start the control plane with sudo systemctl start ${unitNames.control}, then sudo systemctl start ${unitNames.deployerTimer} ${unitNames.deployerPath} ${unitNames.backupTimer}`);
     }
