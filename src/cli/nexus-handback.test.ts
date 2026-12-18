@@ -120,7 +120,8 @@ test("a handback lands the pylon's branch, commit, index and working tree in a c
   assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n", "the laptop's ignored node_modules is as it was");
   assert.equal(existsSync(join(h.ends.laptop.repo, "debug.log")), false, "the pylon's ignored file stays there");
   assert.equal(h.status(), "archived");
-  assert.deepEqual(h.kinds(), ["interrupt-worker", "exec"], "the fence stopped the worker, and nothing reopened it");
+  // The begin before the end, which reads the control plane's time, pushes the stop on again.
+  assert.deepEqual(h.kinds(), ["interrupt-worker", "exec", "interrupt-worker", "exec"], "the fence stopped the worker, and nothing reopened it");
   assert.equal(await h.ends.laptop.git("for-each-ref", "--format=%(refname)", `refs/nexus/handback/${h.thread.id}/`), ["ended", "head", "index", "worktree"].map((ref) => `refs/nexus/handback/${h.thread.id}/${ref}`).join("\n"), "the landing ref is gone, and the handback is marked ended");
 
   const again = await h.handback();
@@ -642,14 +643,16 @@ test("a branch that shares its name with a tag in the pylon lands as that branch
   assert.match(again.stdout, new RegExp(`^${h.thread.id}'s work was in ${host}:${h.ends.laptop.repo} already: branch ${branch} at`));
 });
 
-test("an end recorded as sent does not vouch for an archive made after the fence it held lifted", async (t) => {
+test("an end recorded as sent does not vouch for an archive made more than a minute after it was sent", async (t) => {
   let ahead = 0;
   const h = await handbackSetup(t, () => Date.now() + ahead);
-  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/ending " });
+  // Killed once the end archived the thread, before the archive is recorded here.
+  const killed = await h.handback([], { before: "^update-ref refs/[^ ]+/ended " });
   assert.equal(killed.code, null, killed.stderr);
-  assert.equal((await h.s.spawned(["handback", "--cancel", h.thread.id], {}, h.ends.laptop.repo)).code, 0);
-  // The worker went on for longer than a fence, and then the thread was archived by hand.
-  ahead = fenceMs + 60_000;
+  assert.equal(h.status(), "archived");
+  // Brought back, the thread goes on, and two minutes later it is archived by hand, well inside the fence the dead run held.
+  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+  ahead = 120_000;
   assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
   const refused = await h.handback();
   assert.equal(refused.code, 64, refused.stderr);

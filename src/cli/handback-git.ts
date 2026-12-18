@@ -354,8 +354,9 @@ export async function endedOf(top: string, thread: string): Promise<{ head: stri
 }
 
 /**
- * The end a handback of `thread` sent from here, recorded before it was sent: the commit it landed, and when the fence
- * it held was set and lifts, on the control plane's clock. Null when none is waiting to be recorded as ended.
+ * The end a handback of `thread` sent from here, recorded before it was sent: the commit it landed, when the fence it
+ * held was set, and a short while after the end was sent, on the control plane's clock, past which an archive is not
+ * that end's. Null when none is waiting to be recorded as ended.
  */
 export async function endingOf(top: string, thread: string): Promise<{ head: string; from: number; until: number } | null> {
   const ending = await recorded(top, refsOf(thread).ending) as { head?: unknown; from?: unknown; until?: unknown } | null | undefined;

@@ -108,8 +108,22 @@ function holding(api: Api, thread: string, first: HandbackFence) {
       clearTimeout(timer);
       await asking;
     },
+    /**
+     * Renews the fence once more, once the lease is stopped, and answers the control plane's time then, which is when
+     * the fence it set lifts, less its length.
+     */
+    async now(): Promise<number> {
+      await lapsed();
+      const fence = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin" } });
+      if (!fence.stopped) throw new CliError("failed", `the worker of ${thread} runs its session again, so it may have changed the work since it was copied`);
+      until = fence.until;
+      return fence.until - fenceMs;
+    },
   };
 }
+
+/** How long after a handback sends its end an archive may still be that end's, as a rerun after a crash tells it. */
+const endSentMs = 60_000;
 
 const short = (commit: string) => commit.slice(0, 12);
 
@@ -165,9 +179,9 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         let ended = await endedOf(top, thread);
         const begun = await landingOf(top, thread);
         const ending = await endingOf(top, thread);
-        // A run that died after it sent its end, before it recorded the archive: an archive made while the fence it held
-        // stood is its end's, as nothing else could change the work then but a person's cancel. One fence holds one end,
-        // so an ended archive in the same window means the record is spent.
+        // A run that died after it sent its end, before it recorded the archive: an archive made from its fence's set to a
+        // minute after the end was sent is its end's, as nothing else could change the work then but a person's cancel or
+        // unarchive within that minute. One fence holds one end, so an ended archive in the same window means it is spent.
         const within = (at: number | undefined) => ending !== null && at !== undefined && ending.from <= at && at <= ending.until;
         if ((ended === null || ended.archivedAt !== t.archivedAt) && within(t.archivedAt) && !within(ended?.archivedAt)) {
           ended = { head: ending!.head, archivedAt: t.archivedAt! };
@@ -247,14 +261,17 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           // Stopped first, so no ask starts after the check.
           await lease.stop();
           await lease.held();
+          if (!kept) {
+            // Recorded before the end is sent, so a rerun after a crash knows the archive it finds by when it was made.
+            const at = await lease.now();
+            await record(top, refsOf(thread).ending, { head: snap.git.head, from: fenced.until - fenceMs, until: at + endSentMs }, scratch);
+          }
         } catch (err) {
           await lease.stop();
           throw await lifted(api, top, thread, dir, err);
         }
 
         const to = { host: thisHost(), path: dir };
-        // Recorded before it is sent, so a rerun after a crash knows the archive it finds by the fence this run held.
-        if (!kept) await record(top, refsOf(thread).ending, { head: snap.git.head, from: fenced.until - fenceMs, until: lease.until() }, scratch);
         await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to } }).catch((err: unknown) => {
           const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
           const until = new Date(lease.until()).toLocaleString();
