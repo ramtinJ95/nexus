@@ -88,7 +88,7 @@ const secondReviewSchema = z.union([
 export const projectEditSchema = projectSchema.omit({ id: true, repoUrl: true, preSetup: true })
   .extend({
     resources: resourcesSchema.partial(), autoReview: z.union([z.strictObject({ mode: z.enum(["review", "land", "yolo"]) }), z.strictObject({ land: z.boolean() })]).nullable(), pipeline: z.strictObject({ autoStart: z.boolean() }).nullable(),
-    standingRules: rulesText.nullable(), secondReview: secondReviewSchema.nullable(),
+    standingRules: rulesText.nullable(), secondReview: secondReviewSchema.nullable(), reviewRounds: projectSchema.shape.reviewRounds.unwrap().nullable(),
   }).partial();
 
 /** A pipeline item: what its queued thread starts with, after the items whose threads must merge first. */

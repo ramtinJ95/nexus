@@ -79,6 +79,7 @@ test("config show reads a control plane from before harnesses carried a conversa
   const shown = await inProcess(["config", "show"], { ...env, NEXUS_URL: `http://127.0.0.1:${await listening(t, server)}` });
   assert.equal(shown.code, 0, shown.stderr);
   assert.match(shown.stdout, /^ {2}claude-code +Claude Code +default *$/m);
+  assert.doesNotMatch(shown.stdout, /Review rounds/, "a control plane older than 0.110.0 names no round limit");
 });
 
 test("a control plane newer than the CLI gets a terminal one line to pull the checkout and install again, and doctor and connect print both versions", async (t) => {

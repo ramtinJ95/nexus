@@ -144,7 +144,7 @@ export const pullRequestToDeployed: Journey = {
       points: [
         "Each finding has a priority from P0 to P3. The review is approved exactly when no finding from P0 to P2 is open. P3 findings are notes.",
         "The builder answers each finding as fixed, which takes a push, or as rejected, with a reason.",
-        "The reviewer looks again for up to five rounds. After that the review goes to you."
+        "The reviewer looks again for up to five rounds, or the project's limit for a review that started on its own. After that the review goes to you."
       ],
       facts: [
         { label: "A finding's priority", value: "P0 to P3" },

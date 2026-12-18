@@ -38,7 +38,7 @@ export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" 
 
   return [
     on(routes.edit, adminPolicy("edit a project"), async ({ project: id }, r) => {
-      const { autoReview, pipeline, standingRules, secondReview, ...patch } = parse(projectEditSchema, await r.body());
+      const { autoReview, pipeline, standingRules, secondReview, reviewRounds, ...patch } = parse(projectEditSchema, await r.body());
       // A CLI older than modes sends `land`.
       const mode: AutoReviewMode | null | undefined = autoReview == null ? autoReview : "mode" in autoReview ? autoReview.mode : autoReview.land ? "land" : "review";
       if (mode === "land" || mode === "yolo") lands(r);
@@ -47,7 +47,7 @@ export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" 
       const reviewer = patch.roles?.reviewer;
       const refused = reviewer === undefined || !("agent" in reviewer) || reviewer.agent === "nexus" ? null : notWorker(reviewer.agent, registry.harnesses);
       if (refused !== null) throw new Refusal("invalid", `the reviewer seat cannot run: ${refused}`);
-      const project = registry.projects.editProject(id as ProjectId, ({ autoReview: kept, pipeline: running, standingRules: standing, secondReview: second, ...previous }) => {
+      const project = registry.projects.editProject(id as ProjectId, ({ autoReview: kept, pipeline: running, standingRules: standing, secondReview: second, reviewRounds: limit, ...previous }) => {
         if (previous.removed !== undefined) throw new Refusal("conflict", `project ${id} is removed; its history is read-only`);
         const updated: Project = parse(projectSchema, { ...previous, ...patch, resources: { ...previous.resources, ...patch.resources } });
         refuseUnknownNode(updated);
@@ -56,7 +56,9 @@ export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" 
         const items = pipeline === undefined ? running : pipeline;
         const rules = standingRules === undefined ? standing : editedRules(standing, standingRules);
         const reviewers = secondReview === undefined ? second : secondReview;
-        return { ...updated, ...review == null ? {} : { autoReview: review }, ...items === undefined ? {} : { pipeline: items }, ...rules == null ? {} : { standingRules: rules }, ...reviewers == null ? {} : { secondReview: reviewers } };
+        // Null drops the limit, so the project's reviews that start on their own get the default again.
+        const rounds = reviewRounds === undefined ? limit : reviewRounds;
+        return { ...updated, ...review == null ? {} : { autoReview: review }, ...items === undefined ? {} : { pipeline: items }, ...rules == null ? {} : { standingRules: rules }, ...reviewers == null ? {} : { secondReview: reviewers }, ...rounds == null ? {} : { reviewRounds: rounds } };
       });
       if (pipeline !== undefined) void features.pipeline?.poll();
       if (project === undefined) throw new Refusal("missing", `no project ${id}`);

@@ -7,6 +7,7 @@ import { workerDriverFor } from "../worker-driver.ts";
 import { configRoutes as routes, type ConfigPin, type ConfigSeat, type HarnessView } from "../../contract/config.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
+import { maxRounds } from "../../contract/reviews-parse.ts";
 
 /** What the view reads of control.json beyond the registry: the pins image builds merge and the Nexus agent's model. */
 export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string }
@@ -53,6 +54,7 @@ export function configRoutes(kit: Pick<ApiKit, "registry" | "policy">, facts: Co
         roles: [seat("builder", resolved.builder), seat("reviewer", resolved.reviewer), seat("secondReviewer", resolved.secondReviewer)],
         pins,
         harnesses: harnessRows,
+        reviewRounds: project?.reviewRounds === undefined ? { value: maxRounds, source: "default" as const } : { value: project.reviewRounds, source: "project" as const },
       });
     }),
     on(routes.harnesses, anyAllowed, () => ok(definitions)),

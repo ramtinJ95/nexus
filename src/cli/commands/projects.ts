@@ -39,10 +39,10 @@ const autoReviewText = (project: Project) => {
   const { mode } = setting;
   return `${mode === "yolo" ? `auto review and land, waiving holds, for ${setting.enabledBy}` : mode === "land" ? `auto review and land, for ${setting.enabledBy}` : `auto review, set by ${setting.enabledBy}`}${rounds}`;
 };
-/** The API refuses a number outside 1 to maxRounds. */
+/** `default` drops the limit. The API refuses a number outside 1 to maxRounds. */
 function reviewRoundsOf(v: Parameters<typeof str>[0]) {
   const rounds = str(v, "review-rounds");
-  return rounds === undefined ? {} : { reviewRounds: int(rounds, "--review-rounds", 0) };
+  return rounds === undefined ? {} : { reviewRounds: rounds === "default" ? null : int(rounds, "--review-rounds", 0) };
 }
 
 const defaultClaudeModelLabel = defaultClaudeModel.replace(
@@ -158,7 +158,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "    [--clear-hosts] [--clear-logins] [--clear-secrets] [--git-name NAME --git-email EMAIL | --clear-git-identity]",
       "    [--template-input PATH]... [--clear-template-inputs]   repository files, such as package-lock.json, that key the project's templates with .nexus/setup",
       "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer",
-      "    [--review-rounds N]   the most rounds a PR's reviews spend before one that starts on its own needs your word; unset, the most any review gets",
+      "    [--review-rounds N|default]   the most rounds a PR's reviews spend before one that starts on its own needs your word; default, the most any review gets",
       "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own",
       `    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on ${defaultClaudeModelLabel} unless a seat names another model`,
       "    [--reviewer-agent nexus|AGENT[:MODEL]|other-family|default]   who reviews the project's PRs: any harness whose worker can run, such as claude-code; default takes the install's seat",
@@ -224,7 +224,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
     help: [
       "  nexus project add <id> (<repo-url> | --scratch) [--node N|auto] [--branch B] [--cpus n] [--memory GiB] [--disk GiB]",
       `                    [--allow-host HOST]... [--login ${loginChoices}]... [--secret NAME:HOST[,HOST]...]... [--rules-file PATH|-]`,
-      "                    [--auto-review off|review|land|yolo] [--review-rounds N]",
+      "                    [--auto-review off|review|land|yolo] [--review-rounds N|default]",
     ],
     args: [1, 2],
     options: {
@@ -240,12 +240,14 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       const secrets = strs(v, "secret").map(secretGrantOf);
       const rulesFile = str(v, "rules-file");
       const auto = autoReviewOf(v);
+      // A new project has no limit to drop, so default sends none.
+      const rounds = reviewRoundsOf(v).reviewRounds;
       const [branch, node] = [str(v, "branch"), str(v, "node")];
       const added = await request(api, projectRoutes.add, { body: {
         id: id!, repoUrl, ...branch === undefined ? {} : { defaultBranch: branch }, ...node === undefined ? {} : { defaultNode: node }, ...resources === undefined ? {} : { resources },
         // The API refuses a login it does not know.
         allowedHosts: strs(v, "allow-host"), secrets, logins: strs(v, "login") as HarnessLogin[],
-        ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) }, ...reviewRoundsOf(v),
+        ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) }, ...rounds == null ? {} : { reviewRounds: rounds },
       } });
       // Only an edit records who turned auto review on, so a new project's add cannot name someone else.
       let p = added;

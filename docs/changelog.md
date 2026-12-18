@@ -4,7 +4,7 @@ What each version of the API contract and the Mac `nexus` CLI changed, newest fi
 
 ## 0.110.0
 
-Adds optional `reviewRounds` to `Project`, the most rounds a pull request's reviews spend before a review that starts on its own needs the person's word: a whole number from 1 to 5, set by `POST /v1/projects` and `PATCH /v1/projects/<id>` and by `nexus project add` and `project edit` with `--review-rounds N`. Absent, such a review gets the 5 any review gets, as before. A review the person starts with `nexus review` is unchanged. A control plane older than 0.110.0 refuses the field with 400, as it refuses any field it does not know.
+Adds optional `reviewRounds` to `Project`, the most rounds a pull request's reviews spend before a review that starts on its own needs the person's word: a whole number from 1 to 5, set by `POST /v1/projects` and `PATCH /v1/projects/<id>`, where null drops it, and by `nexus project add` and `project edit` with `--review-rounds N`, where `default` drops it. Absent, such a review gets the 5 any review gets, as before. `GET /v1/config` answers `reviewRounds`, `{ value, source }`, the project's limit with `?project=` or else the default, and `nexus config show` prints it on its last line, unless the control plane is older and omits it. A review the person starts with `nexus review` is unchanged. A control plane older than 0.110.0 refuses the field with 400, as it refuses any field it does not know.
 
 ## 0.109.0
 
