@@ -156,7 +156,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `start ... --after THREAD[,THREAD...]` | One `POST /v1/threads` with `"after": string[]`, and `"message"` and `"requestId"` as for any start, which answers 201 | `QueuedThread`, the thread that was queued |
 | `start ... --watch [--interval MS]` | The start, then the watch of [Waiting for the reply](#waiting-for-the-reply). It needs `--message`, `--message-file`, `--claude` or `--claude-file`, and cannot go with `--after` | `Thread` as one compact line, then the watch stream. The exit code is the watch's |
 | `handoff [--harness H] [--session ID] [--agent A] [--project P] [--message M \| --message-file PATH\|-] [--title T] [--model ID] [--node N\|auto] [--new]` | `GET /v1/harnesses`, and without `--project` `GET /v1/projects`, as above. Then one `POST /v1/threads` with `"handoff"`, `GET /v1/threads/<thread>`, `GET /v1/threads/<thread>/seed`, a WebSocket, and `GET /v1/threads/<thread>` until the session has started, as [Handing work off](#handing-work-off) describes | `{ "thread": Thread, "from", "branch", "head", "base", "ahead", "session": { "harness", "id", "bytes" } \| null, "seeded": "now" \| "before", "worker" }`, where `session` is null for a handoff of the checkout alone and `worker` is the worker's state |
-| `handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--message M] [--cancel]` | `GET /v1/threads/<thread>`, `GET /v1/projects`, `GET /v1/harnesses`, then `POST /v1/threads/<thread>/handback` with `{"phase":"begin"}` until `stopped`, `GET /v1/threads/<thread>/exec` for the snapshot, for `git fetch` and for the copy of a Claude Code transcript, and `{"phase":"end"}`, or `{"phase":"cancel"}` with `--keep` or on a failure before the landing. With `--cancel`, the cancel alone. [docs/explorations/handback.md](explorations/handback.md) has the steps | `{ "thread", "from", "to": { "host", "path" }, "branch", "head", "dropped", "landed": "now" \| "before", "kept", "conversation": { "session", "file", "resume" } \| null }`, `{ "thread", "landed": "before", "head", "conversation" }` for a thread handed back already, and `HandbackFence` with `--cancel` |
+| `handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--message M] [--cancel]` | `GET /v1/threads/<thread>`, `GET /v1/projects`, `GET /v1/harnesses`, then `POST /v1/threads/<thread>/handback` with `{"phase":"begin"}` until `stopped`, `GET /v1/threads/<thread>/exec` for the snapshot, for `git fetch` and for the copy of a Claude Code transcript, and `{"phase":"end"}`, or `{"phase":"cancel"}` with `--keep` or on a failure before the landing. With `--cancel`, the cancel alone. as [Handing work back](#handing-work-back) describes | `{ "thread", "from", "to": { "host", "path" }, "branch", "head", "dropped", "landed": "now" \| "before", "kept", "conversation": { "session", "file", "resume" } \| null }`, `{ "thread", "landed": "before", "head", "conversation" }` for a thread handed back already, and `HandbackFence` with `--cancel` |
 | `start-queued <thread>` | `POST /v1/threads/<thread>/start` with no body, which answers 201 | `Thread`, the thread that was started |
 | `items [--project P] [--all]` | `GET /v1/items?cancelled=false[&project=P]`, or `GET /v1/items[?project=P]` with `--all` | `PipelineItem[]`, in the order they were added. Cancelled items are left out unless `--all` is given |
 | `item add [--project P] [--title T] (--message M \| --message-file PATH\|- [--agent ID] \| --claude PROMPT \| --claude-file PATH\|-) [--model ID] [--after ITEM[,ITEM...]] [--node N\|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB]` | Without `--project`, `GET /v1/projects` first, as above. Then `POST /v1/items` with the fields of a start, its brief as `"message"` or `"claude"`, with a message its `"agent"`, `--agent`'s ID or else `"default"`, and `"after": string[]`, which answers 201 | `PipelineItem`, the item that was added |
@@ -2152,6 +2152,118 @@ The command is safe to run again. The start's request ID is `handoff:` and a has
 The turns the conversation had before are context, not the thread's activity. `nexus conversation`, the dashboard and the watch stream start with one notice, `This thread continues the <label> session from <host>:<path>`, where `<label>` is the harness's, or `This thread continues work from <host>:<path> in a new <label> session` for the checkout alone, and show what the session does in the pylon after it. The control plane's reader of Claude Code's transcript starts after the bytes the seed wrote, so the earlier prompts are not the person's messages to this thread, and its usage reader of Claude Code's transcript and of Pi's session file starts there too, so the earlier model calls are not in `nexus usage`. `nexus show` prints `handoff: continues work handed off from <host>:<path>`, from `worker.handoff`, and while the worker is `seeding`, that it waits for the handoff.
 
 After a handoff the work continues in the thread. Changes made in the checkout afterward are not in it, so stop working there, or hand off again to a new thread.
+
+## Handing work back
+
+`nexus handback <thread>`, run in a checkout of the thread's project on this machine, moves the thread's work from its pylon to that checkout and archives the thread. It is the reverse of `nexus handoff`. Only a thread whose worker is Claude Code can be handed back. The control plane refuses a Codex, Pi, Antigravity or control.json worker, since the ACP bridge's cancel does not stop the prompts it queued. The Claude Code conversation comes too, and resumes here with `claude --resume`.
+
+```sh
+nexus handback th-0123456789ab
+```
+
+What it carries is one pylon worktree's git state and the worker's conversation:
+
+- The worktree's branch at the same commit, with the commits that were never pushed.
+- The index, so what is staged there is staged here.
+- The working tree: unstaged changes, deletions, and untracked files that are not ignored.
+- The worker's Claude Code transcript, byte for byte up to its last whole line.
+
+It leaves in the pylon ignored files such as `node_modules`, build output and `.env` files, untracked links that point outside the worktree, the pylon's other worktrees, submodule working trees, Claude Code's `tool-results` and `subagents` folders, the pylon's services, ports and previews, and background processes. The command lists the links it left on stderr, after `Left in the pylon, as links that point outside its worktree:`. The resumed session's first prompt says what came and what stayed.
+
+| Flag | What it does |
+|---|---|
+| `--path P` | The pylon worktree the work is in, when the pylon has several and the command cannot tell which |
+| `--worktree DIR` | Lands in `DIR` instead of this checkout. `DIR` is a folder that does not exist or is empty, which becomes a new worktree of this repository, or a worktree of it already |
+| `--branch NAME` | Lands on branch `NAME` instead of the pylon worktree's branch |
+| `--keep` | Copies the work and leaves the thread running. Its worker resumes in the pylon with its own copy of the conversation |
+| `--message M` | What the resumed session is told after the note that it moved. Without it, `Continue where you left off.` |
+| `--cancel` | Lifts the fence a handback left, as [Running it again](#running-it-again) describes. It takes no other flag |
+
+### Where it lands
+
+Without `--worktree`, the work lands in the checkout the command runs in. A handback overwrites only a checkout with nothing new in it, which is one of these:
+
+- A clean checkout, whose index and working tree match `HEAD`. An untracked file that is not ignored is a change, and an ignored file is not.
+- The checkout the thread was handed off from, in the state it was handed off in, as `worker.handoff.git` records.
+- A checkout in the state an earlier handback of the same thread landed.
+
+`HEAD` must be on a branch. The landing switches the checkout to the thread's branch. A branch that does not exist here is made at the thread's commit, and a branch whose tip is in the history of the thread's commit moves to it. Ignored files stay, unless the thread's work writes one of their paths, which is refused.
+
+### What it does
+
+1. It checks this machine, and refuses before it touches the thread. [Refusals](#refusals) lists them.
+2. It fences the worker with `POST /v1/threads/<thread>/handback` and `{"phase":"begin"}`. The worker's state becomes `handing-back`, and every send to it is refused with 409 and code `handing-back`, whether from the person, the inbox, a resume, a pull request's watch or a review. The pylon does not pause, a wake does not bring the session back, and a death is not resumed. The begin wakes a paused pylon. Then it settles each message on its way to the session, interrupts the turn, closes the session's terminal, and kills each process the session started. The command asks again until the answer says `stopped`, for up to 5 minutes. The fence lifts 30 minutes after the last begin, and the command renews it while the work moves. `nexus show` prints `handing back: until <time>, it takes no message, and nothing brings its session back`, and the dashboard's thread page says the same.
+3. It runs a snapshot script in the pylon over [the exec route](#the-exec-route). The script picks the worktree: the one `--path` names, the only one, or of several the one that differs from origin by changed files or unpushed commits. It writes the index and the working tree as trees, as a handoff does, in commits with a fixed author and date, so the same state gives the same commits. It measures the transcript to its last line break and hashes those bytes.
+4. It copies the transcript to `<store>/projects/<slug of the landing folder>/<id>.jsonl` through a `.part` file, which it renames once its size and SHA-256 match the pylon's. `<store>` is `CLAUDE_CONFIG_DIR`, or `~/.claude` when that is unset. `<id>` is a UUID made from the thread and the pylon session, so a rerun finds the same file, and a thread that a handoff started never writes over the session it came from.
+5. It runs `git fetch` with this CLI's own `exec` as git's ssh command, into `refs/nexus/handback/<thread>/head`, `index` and `worktree`. No checkout changes before this step ends.
+6. It lands the work. First it writes `refs/nexus/handback/<thread>/landing`, which records the folder, the branch and the state. Then it runs `git checkout --force -B <branch> <head>`, `git read-tree --reset -u <worktree tree>`, `git clean -fdq`, which keeps every path the folder ignored, and `git read-tree <index tree>`. In a new folder it runs `git worktree add --detach` first.
+7. It ends the handback with `{"phase":"end"}`, which archives the thread and records the notice `Handed back to <host>:<path>`. With `--keep` it sends `{"phase":"cancel"}` instead, and the worker resumes in the pylon. Then it deletes the `landing` ref.
+8. It resumes the conversation. When stdin and stdout are a terminal, `--json` is not given, and no agent's `markEnv` variable is set, it runs `claude --resume <id> "<first prompt>"` in the landing folder and exits with its exit code. Otherwise it prints `cd <folder> && claude --resume <id> <first prompt>`, which `--json` gives as `conversation.resume`. The first prompt names the thread, the pylon path the work came from, which does not exist here, the landing folder, and what came and what stayed, then the text of `--message`.
+
+When the pylon has no transcript of the worker's session, the work lands without its conversation, and the command prints `conversation not carried: <why>` on stderr.
+
+### Refusals
+
+Each refusal says what to do. A refusal before the fence touches nothing. A refusal or failure after the fence lifts it again, and the worker resumes, unless the landing had begun. Then the fence stays, and a rerun finishes the landing.
+
+| Refusal | Exit code | What to do |
+|---|---|---|
+| Not in a git checkout, or a merge, rebase, cherry-pick, revert or bisect is in progress | 64 | Run it in a checkout, or finish or end the operation |
+| No `origin`, or an `origin` that is not the repository of the thread's project | 64 | Run it in a checkout of that repository |
+| The thread is deleted, or has no worker | 64 | None. It has no work to hand back |
+| The thread is archived, and no handback from this repository archived it | 64 | Run `nexus unarchive <thread>`, then hand it back |
+| `HEAD` is detached in the landing checkout, or it has no commit | 64 | Switch to a branch there, or give `--worktree DIR` |
+| The landing checkout has changes of its own | 64 | Commit or stash them, or give `--worktree DIR` |
+| `--worktree DIR` is not empty and is not a worktree of this repository | 64 | Name a new folder |
+| A landing of this thread began in another folder, or on another branch, and did not finish | 64 | Run it in that folder, without `--branch`, as the refusal says |
+| The worker is not Claude Code | 5 | No handback carries it yet |
+| The worker waits for its handoff's seed, has not launched, or has no session | 5 | Wait until its session has started |
+| The pylon has several worktrees, and none or more than one differs from origin | 1 | Give `--path P` with one of the worktrees the refusal lists |
+| The pylon worktree has a detached `HEAD`, no commit, an operation in progress, or unmerged paths | 1 | Fix it in the pylon, as with `nexus attach <thread>`, then hand back again |
+| A submodule of the pylon worktree has changes or is at another commit, or an untracked folder there is a repository | 1 | Commit, push and record the submodule, or reset it. Move the repository out, or ignore it |
+| The branch is checked out in another worktree here, or its tip here is not in the history of the thread's commit | 64 | Give `--branch NAME` |
+| The thread's work writes a path that the landing checkout ignores and has | 64 | Move the path aside, or give `--worktree DIR` |
+| The transcript's place here holds a conversation that is not the start of the thread's, as one resumed here after a `--keep` handback does | 64 | Move it aside |
+| Files appeared or changed in the landing folder since a landing began there | 64 | Move them aside, then run it again |
+
+### Running it again
+
+Each step reads what is there and does only what is left, so a rerun converges:
+
+- A run that failed before its landing began lifted the fence, and a rerun starts over. The same pylon state gives the same commits, so the fetch brings nothing new, and a transcript already in place with the same hash is kept.
+- A run that was killed, or failed after its landing began, leaves the fence up until its 30 minutes pass. A rerun renews it and finishes the landing in the same folder and on the same branch. When the thread changed since, as after the fence lifted and the worker ran, the rerun is refused. Look the folder over, delete the ref with `git update-ref -d refs/nexus/handback/<thread>/landing`, and run it again.
+- A run records its end in `refs/nexus/handback/<thread>/end` before it sends it. A rerun on the thread that end archived prints `Thread <thread> was handed back already`, changes nothing, and offers the resume again while the transcript is in place. Its `--json` is `{ "thread", "landed": "before", "head", "conversation" }`.
+- After `--keep`, the thread goes on. A later handback lands its newer state over the checkout the earlier one landed, and replaces the transcript when it holds only the start of the thread's.
+- A landing folder that already holds the thread's state on its branch is left as it is, and `--json` says `"landed": "before"`.
+
+`nexus handback --cancel <thread>` sends `{"phase":"cancel"}`, which lifts the fence, and the worker resumes in the pylon. When a landing of the thread in this checkout did not finish, it says so, and a rerun finishes that landing while the thread is unchanged. Its `--json` is `HandbackFence`.
+
+The refs under `refs/nexus/handback/<thread>/` stay after the handback.
+
+### The handback route
+
+`POST /v1/threads/<thread>/handback` admits only the thread's owner. A `begin` sets or renews the fence, and answers `stopped: false` until nothing of the session is left. A begin that names `fence` renews only that fence, and is refused once it lifted. An `end` names the fence and the checkout the work landed in, and archives the thread with the fence's ID in `Thread.handback`, so a caller that lost the answer can tell its own archive. A `cancel` lifts the fence, or only the fence it names. A begin on an archived or deleted thread, or on a worker it cannot fence, is a 409, and so is an end of a fence that lifted.
+
+<!-- types: src/contract/handback.ts HandbackFence HandbackRequest -->
+```ts
+// src/contract/handback.ts
+/**
+ * The route's answer. `stopped` is true once a begin found nothing of the worker's session left in the running pylon:
+ * no message still on its way to it, no terminal running it, and no process it started. `until` is when the fence
+ * lifts, or, for an end or a cancel, when it was lifted. `fence` is the ID of the fence a begin set or renewed, which a
+ * renewal keeps and the end names, and null in an end's or a cancel's answer.
+ */
+interface HandbackFence { thread: ThreadId; stopped: boolean; until: number; fence: string | null }
+/**
+ * `begin` sets or renews the fence and pushes the stop of the session on, so a caller asks again until it is stopped;
+ * one that names `fence` only renews that fence, and is refused once it lifted.
+ * `end` archives the thread once its work landed in the checkout `to` names, while `fence` still holds, and the archive
+ * keeps the fence's ID, so a caller that lost the answer knows the archive is its end's (`Thread.handback`). An end of a
+ * fence that lifted is refused. `cancel` lifts the fence, and the session comes back; one that names `fence` lifts only
+ * that fence, so a handback whose fence was replaced leaves the one that replaced it.
+ */
+type HandbackRequest = { phase: "begin" | "cancel"; fence?: string } | { phase: "end"; to: Handoff["from"]; fence: string };
+```
 
 ## Questions
 

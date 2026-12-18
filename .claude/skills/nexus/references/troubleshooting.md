@@ -18,6 +18,7 @@
 | `attention: parked` | `nexus show <thread>` | Run `nexus retry <thread>` to restart parked harness tasks. |
 | `attention: boot-held` | `nexus show <thread>` (says why the planner holds the boot) and `nexus nodes` | The planner has held the pylon's boot or wake for a while, such as for memory its node is short of. Nexus boots it once the hold ends; archive the thread to stop it waiting, or free the room it waits for. |
 | `send` fails with `code: "moved"` | `nexus show <thread>` | Retry `nexus send <thread> ...`; Nexus resumes the tracked Claude session in a fresh terminal. |
+| `send` exits 5 with `code: "handing-back"` | `nexus show <thread>` (prints `handing back: until <time>`) | A handback is moving the thread's work. Let it finish. If no handback runs any more, `nexus handback --cancel <thread>` lifts the fence and the worker resumes; the fence also lifts 30 minutes after its last renewal. |
 
 ## Claude Worker Specifics
 
