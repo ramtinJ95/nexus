@@ -33,7 +33,7 @@ const firstLine = (text: string) => text.trim().split("\n").find((l) => l.trim()
 export const limitText = (t: Pick<Thread, "usageLimit">, now: number) => usageLimitText(t.usageLimit ?? { resetsAt: null }, now);
 
 export const stoppedShort = `Its turn ended without a pull request after ${spelled(maxNudges)} nudges`;
-export const parkedText = (tasks: number) => `${counted(tasks, "task")} hit the restart limit and hold the run`;
+export const parkedText = "A task hit the restart limit, which ended the run";
 export const dialogWaits = (t: Pick<Thread, "sessionWaitingMessage">) => `${t.sessionWaitingMessage ?? "A dialog waits for input"}, in the pylon's terminal`;
 export const plannerGaveUp = (failed: string) => `The planner gave up on its pylon: ${firstLine(failed)}`;
 /** Why a failed thread failed: the planner gave up on its pylon, or its worker failed. */
@@ -238,7 +238,7 @@ const needRows: { [K in NeedKind]: K extends StoppedKind ? Required<NeedRow<K>> 
     why: (n) => firstLine(heldSaid(n.d)),
     fix: (n) => ({ body: `${heldSaid(n.d)}. Nexus boots it once that ends, or archive it to stop it waiting.`, action: button("archive", "Archive") }),
   },
-  parked: { label: "Stuck on the restart limit", why: (n) => parkedText(n.d.agent?.parkedTasks ?? 0), fix: (n) => ({ body: `${parkedText(n.d.agent?.parkedTasks ?? 0)}.`, action: button("retry", "Retry") }) },
+  parked: { label: "Stuck on the restart limit", why: () => parkedText, fix: () => ({ body: `${parkedText}.`, action: button("retry", "Retry") }) },
   failed: {
     label: "Failed",
     why: (n, _now, known) => failedText(n.d, known),

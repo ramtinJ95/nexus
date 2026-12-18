@@ -3,7 +3,7 @@
  * conversation's creating commit and never changed, so the environment factory can find the pylon from the
  * conversation alone.
  */
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, type ConversationId, type DocumentReader, type Tx } from "@earendil-works/pi-durable";
 import type { PylonId } from "../../foundation/ids.ts";
 

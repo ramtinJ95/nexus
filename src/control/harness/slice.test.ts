@@ -31,6 +31,7 @@ import { openHarnessHost, type HarnessHost } from "./host.ts";
 import { pylonEnvs, type PylonLocator } from "./pylon-env.ts";
 import { scriptedModel, scriptedModels, type ChildArgs } from "./test-fixture.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
+import { sliceCommits, sliceRepo, sliceRepoStep } from "../../checks/slice/slice-repo.ts";
 
 const run = randomUUID().slice(0, 8);
 const labels = { "nexus.test": `harness-${run}` };
@@ -61,8 +62,12 @@ before(async () => {
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(build, "pi-env"));
   await writeFile(join(build, "Dockerfile"), [
     "FROM debian:bookworm-slim",
+    // What the pylon boot policy (src/backends/pylon-boot.ts) needs of an image, as images/pylon/Dockerfile provides it.
+    "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 && rm -rf /var/lib/apt/lists/*",
+    "RUN useradd --create-home --uid 1000 --shell /bin/bash user && install -d -o user -g user /home/user/workspace",
+    sliceRepoStep,
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
-    `RUN chmod 0755 /usr/local/libexec/nexus/pi-env && mkdir -p ${checkoutDir}`,
+    "RUN chmod 0755 /usr/local/libexec/nexus/pi-env",
   ].join("\n") + "\n");
   await docker(["build", "--quiet", "--label", testLabel, "--tag", tag, build]);
 
@@ -85,7 +90,7 @@ before(async () => {
     pylonId, image, source: { kind: "fresh", preSetup: null },
     resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
     network: { allowedHosts: [], secrets: [] },
-    repo: { kind: "clone", url: "git@example.com:harness.git", checkout: { branch: "main", commit: "0000000" } },
+    repo: { kind: "clone", url: sliceRepo, checkout: { branch: "main", commit: sliceCommits[1] } },
     dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" },
   }, { previews: [], overlay: [] }, AbortSignal.timeout(90_000));
 });

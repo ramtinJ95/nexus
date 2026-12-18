@@ -497,9 +497,13 @@ test("a Claude worker's page names no reply watermark until the transcript holds
   await writeFile(s.transcript, fixture.slice(0, 30).join(""));
   const projects = dirname(dirname(s.transcript));
   let held: Promise<void> = Promise.resolve();
+  let reading = 0;
   s.probePipes(async (argv) => {
+    reading++;
     await held;
-    return processStream(argv[0]!, argv.slice(1).map((arg) => arg === claudeProjects ? projects : arg), () => {});
+    const pipe = processStream(argv[0]!, argv.slice(1).map((arg) => arg === claudeProjects ? projects : arg), () => {});
+    void pipe.done.finally(() => reading--);
+    return pipe;
   });
   const stream = s.events(`/threads/${s.thread.id}/stream`);
   t.after(() => stream.close());
@@ -522,7 +526,8 @@ test("a Claude worker's page names no reply watermark until the transcript holds
   await s.call("GET", `/v1/threads/${s.thread.id}/conversation`);
 
   const read = Promise.withResolvers<void>();
-  held = read.promise;
+  // A read that passed the hold before it was set would still see the reply, so the hold waits for none to run.
+  await until("no read is running", () => reading === 0 && Boolean(held = read.promise));
   await appendFile(s.transcript, fixture.slice(30, 43).join(""));
   report("session.turn-ended");
   const working = shows;

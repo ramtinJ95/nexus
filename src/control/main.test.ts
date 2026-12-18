@@ -30,7 +30,7 @@ const probeExample = await readFile(new URL("../../deploy/probe.example.json", i
 
 test("the shipped example config parses", () => {
   const config = parseConfig(example);
-  assert.deepEqual(config.harness.model, { provider: "openai", modelId: "gpt-6-astra" });
+  assert.deepEqual(config.harness.model, { provider: "openai", modelId: "gpt-6.3-astra" });
   assert.deepEqual(config.harness.model, defaultHarnessModel, "the example names the harness model a new control.json does");
   assert.deepEqual(config.dotfiles, { repo: "https://github.com/example/dotfiles.git", ref: "main" });
 });

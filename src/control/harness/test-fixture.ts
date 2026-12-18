@@ -56,7 +56,8 @@ export function scriptedModels(options: { seen?(request: ScriptedRequest): void;
   return Object.assign(createModels(), {
     getModel: (provider: string, id: string) => provider === model.provider && id === model.id ? model : undefined,
     streamSimple: (_model: unknown, input: { messages: Message[] }, request?: { signal?: AbortSignal }) => {
-      const last = input.messages.at(-1);
+      // pi-durable sends prompt and tool changes as system messages, which may follow the message the model answers.
+      const last = input.messages.findLast((m) => m.role !== "system");
       if (last === undefined) throw new Error("the scripted model got no messages");
       options.seen?.({ tools: getCurrentTools(input.messages).map((t) => t.name), last: text(last) });
       const command = last.role === "user" ? /^bash: ([\s\S]*)$/.exec(text(last))?.[1] : undefined;

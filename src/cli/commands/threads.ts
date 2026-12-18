@@ -362,7 +362,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     },
   },
   abort: action("Aborted the run of", (api, thread) => request(api, routes.abort, { thread })),
-  retry: action("Retried the parked tasks of", (api, thread) => request(api, routes.retry, { thread })),
+  retry: action("Continued the parked run of", (api, thread) => request(api, routes.retry, { thread })),
   "retry-pylon": action("Retried the pylon of", (api, thread) => request(api, routes.retryPylon, { thread })),
   wake: {
     help: actionHelp,
