@@ -655,3 +655,17 @@ test("an end recorded as sent does not vouch for an archive made after the fence
   assert.equal(refused.code, 64, refused.stderr);
   assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it`));
 });
+
+test("an end recorded as sent is spent once its archive is recorded, and vouches for no later archive in its fence's time", async (t) => {
+  const h = await handbackSetup(t);
+  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/ended " });
+  assert.equal(killed.code, null, killed.stderr);
+  assert.equal(h.status(), "archived");
+  assert.notEqual(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/ending`), "", "the record of the sent end is left");
+  // Brought back and archived by hand at once, well inside the fence the dead run held.
+  assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
+  assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it`));
+});

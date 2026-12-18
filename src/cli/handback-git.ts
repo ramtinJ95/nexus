@@ -355,11 +355,11 @@ export async function endedOf(top: string, thread: string): Promise<{ head: stri
 
 /**
  * The end a handback of `thread` sent from here, recorded before it was sent: the commit it landed, and when the fence
- * it held lifts, on the control plane's clock. Null when none is waiting to be recorded as ended.
+ * it held was set and lifts, on the control plane's clock. Null when none is waiting to be recorded as ended.
  */
-export async function endingOf(top: string, thread: string): Promise<{ head: string; until: number } | null> {
-  const ending = await recorded(top, refsOf(thread).ending) as { head?: unknown; until?: unknown } | null | undefined;
-  return ending != null && typeof ending.head === "string" && typeof ending.until === "number" ? { head: ending.head, until: ending.until } : null;
+export async function endingOf(top: string, thread: string): Promise<{ head: string; from: number; until: number } | null> {
+  const ending = await recorded(top, refsOf(thread).ending) as { head?: unknown; from?: unknown; until?: unknown } | null | undefined;
+  return ending != null && typeof ending.head === "string" && typeof ending.from === "number" && typeof ending.until === "number" ? { head: ending.head, from: ending.from, until: ending.until } : null;
 }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */

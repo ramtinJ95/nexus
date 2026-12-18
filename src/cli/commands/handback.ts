@@ -166,9 +166,11 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         const begun = await landingOf(top, thread);
         const ending = await endingOf(top, thread);
         // A run that died after it sent its end, before it recorded the archive: an archive made while the fence it held
-        // stood is its end's, as nothing else could change the work then but a person's cancel.
-        if ((ended === null || ended.archivedAt !== t.archivedAt) && ending !== null && t.archivedAt !== undefined && t.archivedAt <= ending.until) {
-          ended = { head: ending.head, archivedAt: t.archivedAt };
+        // stood is its end's, as nothing else could change the work then but a person's cancel. One fence holds one end,
+        // so an ended archive in the same window means the record is spent.
+        const within = (at: number | undefined) => ending !== null && at !== undefined && ending.from <= at && at <= ending.until;
+        if ((ended === null || ended.archivedAt !== t.archivedAt) && within(t.archivedAt) && !within(ended?.archivedAt)) {
+          ended = { head: ending!.head, archivedAt: t.archivedAt! };
           const scratch = await mkdtemp(join(tmpdir(), "nexus-handback-"));
           await record(top, refsOf(thread).ended, ended, scratch).finally(() => rm(scratch, { recursive: true, force: true }));
           await git(top, ["update-ref", "-d", refsOf(thread).ending]);
@@ -176,7 +178,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         if (ended === null || ended.archivedAt !== t.archivedAt) {
           throw new UsageError(`thread ${thread} is archived, and no handback here recorded archiving it${begun === null ? "" : `. A landing of it began in ${begun.dir}, which holds part of it or all`}. \`nexus unarchive ${thread}\` brings it back, and then nexus handback ${begun === null ? "can" : "finishes the landing"}${begun === null ? "" : `, or \`git update-ref -d ${refsOf(thread).landing}\` keeps ${begun.dir} as it is`}`);
         }
-        // A run that died after it recorded its end left the ref.
+        // A run that died after it recorded its end left these.
+        await git(top, ["update-ref", "-d", refsOf(thread).ending]);
         if (begun !== null) await git(top, ["update-ref", "-d", refsOf(thread).landing]);
         return { json: { thread, landed: "before", head: ended.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(ended.head)}, so nothing was done.` };
       }
@@ -215,12 +218,12 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           throw await lifted(api, top, thread, dir, err);
         });
         const lease = holding(api, thread, fenced);
-        // An end recorded as sent by an earlier run is not this run's.
-        await git(top, ["update-ref", "-d", refsOf(thread).ending]);
         let snap: HandbackSnapshot;
         let branch: string;
         let landed: "now" | "before" = "now";
         try {
+          // An end recorded as sent by an earlier run is not this run's.
+          await git(top, ["update-ref", "-d", refsOf(thread).ending]);
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
           await lease.held();
@@ -251,7 +254,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
 
         const to = { host: thisHost(), path: dir };
         // Recorded before it is sent, so a rerun after a crash knows the archive it finds by the fence this run held.
-        if (!kept) await record(top, refsOf(thread).ending, { head: snap.git.head, until: lease.until() }, scratch);
+        if (!kept) await record(top, refsOf(thread).ending, { head: snap.git.head, from: fenced.until - fenceMs, until: lease.until() }, scratch);
         await request(api, handbackRoutes.handback, { thread, body: kept ? { phase: "cancel" } : { phase: "end", to } }).catch((err: unknown) => {
           const failure = err instanceof CliError ? err : new CliError("failed", (err as Error).message);
           const until = new Date(lease.until()).toLocaleString();
