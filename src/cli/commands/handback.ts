@@ -2,25 +2,28 @@
  * `nexus handback <thread>`: moves a thread's work from its pylon to a checkout here, the reverse of `nexus handoff`.
  * It refuses what it can here before the thread is touched, fences the thread's worker (contract/handback.ts) so
  * nothing changes the work while it moves, runs the snapshot in the pylon over the exec route, fetches what it wrote
- * with git over this CLI's own exec, lands it, and archives the thread. The conversation stays in the pylon for now.
+ * with git over this CLI's own exec, copies a Claude Code worker's conversation, lands the work, archives the thread,
+ * and resumes the conversation here (handback-session.ts).
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { execPath } from "../../contract/attach.ts";
 import { fenceMs, handbackRoutes, type HandbackFence, type HandbackSnapshot } from "../../contract/handback.ts";
 import { projectRoutes } from "../../contract/projects.ts";
+import { configRoutes } from "../../contract/config.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { handbackSnapshotSchema } from "../../contract/threads-parse.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { request, type Api } from "../client.ts";
-import { str, type Command, type Io, type Values } from "../command.ts";
+import { str, type Command, type Io, type Result, type Values } from "../command.ts";
 import { settings } from "../config.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { pipe } from "../exec.ts";
 import { git, gitOr, settledTop, thisHost } from "../handoff-git.ts";
 import { endOf, fetchedOf, fetchSnapshot, ignoredIn, land, landingOf, objectsIn, occupied, realDir, record, refsOf, refuseNewWork, sameState, snapshotLine, snapshotScript, stateOf, untrackedIn } from "../handback-git.ts";
+import { carriedHarness, defaultMessage, notCarriedWhy, firstPrompt, launch, launchesHere, placeConversation, pylonTranscript, resumeCommand, resumeId, transcriptHere, type Resume } from "../handback-session.ts";
 import { origin, repoKey } from "../refs.ts";
 import { pollUntil, waitPollMs } from "../wait.ts";
 
@@ -35,9 +38,9 @@ async function execCommand(v: Values, env: Io["env"]): Promise<string> {
 }
 
 /** Runs the snapshot in the thread's pylon, and answers the line it printed. */
-async function snapshotIn(connect: (path: string) => Promise<import("ws").WebSocket>, thread: string, path: string | null): Promise<HandbackSnapshot> {
+async function snapshotIn(connect: (path: string) => Promise<import("ws").WebSocket>, thread: string, path: string | null, transcript: string | null): Promise<HandbackSnapshot> {
   const printed: Buffer[] = [];
-  const ws = await connect(execPath(thread, snapshotLine(thread, path)));
+  const ws = await connect(execPath(thread, snapshotLine(thread, path, transcript)));
   const code = await pipe(ws, `the snapshot in the pylon of ${thread}`, Readable.from([Buffer.from(snapshotScript)]), new Writable({ write(chunk: Buffer, _encoding, done) { printed.push(chunk); done(); } }));
   const said = Buffer.concat(printed).toString("utf8").trimEnd();
   if (code !== 0) throw new CliError("failed", `the snapshot in the pylon of ${thread} exited ${code}, so nothing was copied${said === "" ? "" : `:\n${said}`}`);
@@ -121,22 +124,24 @@ const short = (commit: string) => commit.slice(0, 12);
 export const handbackCommands: Readonly<Record<string, Command>> = {
   handback: {
     help: [
-      "  nexus handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep]",
+      "  nexus handback <thread> [--path P] [--worktree DIR] [--branch NAME] [--keep] [--message M]",
       "    moves a thread's work back to this checkout: its branch with its unpushed commits, what is staged and unstaged, and the untracked files that are not ignored",
       "    the checkout must be clean, or as it was when it handed the work off; --worktree DIR lands in a new worktree instead",
       "    it fences the thread's worker while the work moves, then archives the thread; --keep leaves the thread running and its worker resumes",
       "    --path P names the pylon worktree the work is in when it has several; --branch NAME lands on another branch",
-      "    run again, it finishes a handback that stopped halfway. The conversation stays in the pylon",
+      "    a Claude Code worker's conversation comes too, and resumes here in claude, told M after a note that it moved, or to continue",
+      "    at a terminal, it runs that claude; otherwise, or inside an agent, it prints the command. Other agents' conversations stay in the pylon",
+      "    run again, it finishes a handback that stopped halfway, and offers the resume again once the thread is archived",
       "  nexus handback --cancel <thread>",
       "    lifts the fence a handback that died left, and the thread's worker resumes",
     ],
     thread: true,
     args: [1, 1],
-    options: { path: { type: "string" }, worktree: { type: "string" }, branch: { type: "string" }, keep: { type: "boolean" }, cancel: { type: "boolean" } },
+    options: { path: { type: "string" }, worktree: { type: "string" }, branch: { type: "string" }, keep: { type: "boolean" }, message: { type: "string" }, cancel: { type: "boolean" } },
     async run(api, [id], v, _follow, { io, connect }) {
       const thread = id!;
       if (v.cancel === true) {
-        if (v.path !== undefined || v.worktree !== undefined || v.branch !== undefined || v.keep !== undefined) throw new UsageError("--cancel lifts a fence and copies nothing, so it takes no other flag");
+        if (v.path !== undefined || v.worktree !== undefined || v.branch !== undefined || v.keep !== undefined || v.message !== undefined) throw new UsageError("--cancel lifts a fence and copies nothing, so it takes no other flag");
         const lifted = await request(api, handbackRoutes.handback, { thread, body: { phase: "cancel" } });
         const top = await gitOr((io.cwd ?? process.cwd)(), ["rev-parse", "--show-toplevel"], null);
         const begun = top === null || top === "" ? null : await landingOf(top, thread);
@@ -148,6 +153,7 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       const cwd = (io.cwd ?? process.cwd)();
       const branchGiven = str(v, "branch");
       const kept = v.keep === true;
+      const message = str(v, "message") ?? defaultMessage;
       // Every refusal this machine can make comes before the thread is touched.
       const top = await settledTop(cwd, "handback");
       // check-ref-format expands a shorthand such as @{-1}, which would name another branch than the one checked.
@@ -162,6 +168,24 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       if (project?.repoUrl == null || keyOf(remote) !== keyOf(project.repoUrl)) {
         throw new UsageError(`${top}'s origin, ${remote}, is not the repository of ${t.project}, thread ${thread}'s project${project?.repoUrl == null ? "" : `, ${project.repoUrl}`}. Run nexus handback in a checkout of it`);
       }
+      const known = await request(api, configRoutes.harnesses, {});
+      const claude = known.find((h) => h.id === carriedHarness && h.conversation !== null);
+      if (claude === undefined) throw new CliError("failed", `the control plane names no ${carriedHarness} harness with a conversation, so this nexus cannot tell where Claude Code keeps conversations here`);
+      /**
+       * The result, with the resume offered when a conversation was placed: run here at a terminal, so its output comes
+       * first, or printed as a command.
+       */
+      const offered = async (json: object, lines: readonly string[], resume: Resume | null, goesOn: boolean): Promise<Result | number> => {
+        if (resume === null) return { json: { ...json, conversation: null }, text: lines.join("\n") };
+        const prompt = firstPrompt(thread, thisHost(), resume, goesOn, message);
+        const command = resumeCommand(resume.dir, resume.id, prompt);
+        const file = transcriptHere(io.env, claude, resume.dir, resume.id);
+        if (launchesHere(io, v.json === true, known)) {
+          io.stdout.write(`${lines.join("\n")}\nResuming its conversation here: claude --resume ${resume.id}\n`);
+          return await launch(io, resume.dir, resume.id, prompt);
+        }
+        return { json: { ...json, conversation: { session: resume.id, file, resume: command } }, text: [...lines, `Its conversation is in ${file}. Resume it with:`, command].join("\n") };
+      };
       const fetched = await fetchedOf(top, thread);
       if (t.status === "deleted") throw new UsageError(`thread ${thread} is deleted, and its pylon's disk with it, so it has no work to hand back`);
       if (t.status === "archived") {
@@ -174,10 +198,17 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         }
         // A run that died after it sent its end left it.
         if (begun !== null) await git(top, ["update-ref", "-d", refsOf(thread).landing]);
-        return { json: { thread, landed: "before", head: end.head }, text: `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(end.head)}, so nothing was done.` };
+        const done = `Thread ${thread} was handed back already: ${refsOf(thread).root} holds its work, at ${short(end.head)}, so nothing was done.`;
+        // Placed before the end was recorded, so it is gone only if someone here moved it.
+        const file = end.resume === null ? null : transcriptHere(io.env, claude, end.resume.dir, end.resume.id);
+        const there = file !== null && await stat(file).then(() => true, () => false);
+        return await offered({ thread, landed: "before", head: end.head }, file === null || there ? [done] : [done, `Its conversation is no longer in ${file}, so there is none to resume.`], there ? end.resume : null, false);
       }
       const worker = shown.worker;
       if (worker === undefined) throw new UsageError(`thread ${thread} has no worker, so it has no work to hand back`);
+      const label = known.find((h) => h.id === worker.harness)?.label ?? worker.harness;
+      let notCarried = notCarriedWhy(worker, label);
+      const session = notCarried === null ? worker.session : null;
       const given = str(v, "worktree");
       const dir = given === undefined ? top : await realDir(resolve(cwd, given));
       // A landing that did not finish is finished where it began, on its branch, and nowhere else.
@@ -215,12 +246,22 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         let snap: HandbackSnapshot;
         let branch: string;
         let landed: "now" | "before" = "now";
+        /** The ID of the conversation placed here, and what its resume is told once the work landed. */
+        let placed: string | null = null;
+        let resume: Resume | null = null;
         // An end recorded here stands for a landing that finished, so none is left while the checkout moves.
         const unrecordEnd = () => git(top, ["update-ref", "-d", refsOf(thread).end]);
         try {
-          snap = await snapshotIn(connect, thread, str(v, "path") ?? null);
+          snap = await snapshotIn(connect, thread, str(v, "path") ?? null, session === null ? null : pylonTranscript(session));
           await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
           await lease.held();
+          // Copied before the landing, so a failure leaves the folder as it was, and while the fence holds the pylon up.
+          if (session !== null && snap.conversation === null) notCarried = `the pylon has no transcript of ${label} session ${session}`;
+          if (session !== null && snap.conversation !== null) {
+            placed = resumeId(thread, session);
+            await placeConversation(connect, thread, snap.conversation, transcriptHere(io.env, claude, dir, placed));
+            await lease.held();
+          }
           if (begun !== null) {
             if (!sameState(begun.git, snap.git)) {
               throw new UsageError(`a handback of ${thread} began landing another state of the thread in ${dir}, and the thread has changed since, as after its fence was lifted. ${dir} holds part of that landing: look it over, then delete ${refsOf(thread).landing} with git update-ref -d, and run nexus handback again`);
@@ -245,7 +286,8 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
           await lease.held();
           // Recorded before the end is sent, so a rerun after a crash knows the archive it finds by the fence's ID it
           // keeps. A rerun renews the fence a dead run held, so its ID, and the dead run's end, are this run's too.
-          if (!kept) await record(top, refsOf(thread).end, { fence: fenced.fence, head: snap.git.head }, scratch);
+          if (placed !== null) resume = { id: placed, dir, from: snap.path, branch, dropped: snap.dropped };
+          if (!kept) await record(top, refsOf(thread).end, { fence: fenced.fence, head: snap.git.head, resume }, scratch);
         } catch (err) {
           await lease.stop();
           throw await lifted(api, top, thread, dir, fenced.fence, err);
@@ -262,14 +304,11 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         // Last, once the thread is archived or goes on: until then a rerun finishes the landing as it began.
         await git(top, ["update-ref", "-d", refsOf(thread).landing]);
         if (snap.dropped.length > 0) io.stderr.write(`Left in the pylon, as links that point outside its worktree: ${snap.dropped.join(", ")}\n`);
-        return {
-          json: { thread, from: snap.path, to, branch, head: snap.git.head, dropped: snap.dropped, landed, kept },
-          text: [
-            `${landed === "now" ? `Handed back ${thread} to` : `${thread}'s work was in`} ${to.host}:${dir}${landed === "now" ? "" : " already"}: branch ${branch} at ${short(snap.git.head)}, with what is staged, unstaged and untracked in the pylon's ${snap.path}`,
-            kept ? `Thread ${thread} goes on, since --keep, and its worker resumes.` : `Thread ${thread} is archived, so the work continues here.`,
-            "The conversation stays in the pylon: this nexus does not carry it back yet.",
-          ].join("\n"),
-        };
+        if (notCarried !== null) io.stderr.write(`conversation not carried: ${notCarried}\n`);
+        return await offered({ thread, from: snap.path, to, branch, head: snap.git.head, dropped: snap.dropped, landed, kept }, [
+          `${landed === "now" ? `Handed back ${thread} to` : `${thread}'s work was in`} ${to.host}:${dir}${landed === "now" ? "" : " already"}: branch ${branch} at ${short(snap.git.head)}, with what is staged, unstaged and untracked in the pylon's ${snap.path}`,
+          kept ? `Thread ${thread} goes on, since --keep, and its worker resumes.` : `Thread ${thread} is archived, so the work continues here.`,
+        ], resume, kept);
       } finally {
         await rm(scratch, { recursive: true, force: true });
       }

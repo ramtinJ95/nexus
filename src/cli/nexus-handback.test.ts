@@ -10,26 +10,36 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { fenceMs } from "../contract/handback.ts";
 import type { Thread } from "../contract/threads.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { workerHandback } from "../control/handback.ts";
-import { observeRunning, setup, project } from "../test-support/cli-kit.ts";
+import { cli, observeRunning, setup, project, type Run } from "../test-support/cli-kit.ts";
 import { gitIn, handbackEnds, onThisPylon } from "../test-support/handoff-kit.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { workerAt } from "../test-support/registry-kit.ts";
 import { git as gitAt } from "./handoff-git.ts";
+import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
+import { claudeProjectSlug } from "../contract/handoff.ts";
+import { resumeId } from "./handback-session.ts";
 
 const run = promisify(execFile);
 const host = hostname().replace(/[^A-Za-z0-9._-]/g, "-");
 const realGit = (await run("sh", ["-c", "command -v git"])).stdout.trim();
 
+/** Writes `text` to `file`, with the folders around it. */
+async function put(file: string, text: string): Promise<string> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, text);
+  return file;
+}
+
 /** A thread whose Claude worker runs in a pylon whose checkout is `ends.pylon`, and a laptop checkout to hand it back to. */
-/** Where a run is killed: before or after the CLI's git call whose words match, or as its snapshot reaches the pylon. */
-type Crash = { before?: string; after?: string; snapshot?: true };
+/** Where a run is killed: before or after the CLI's git call whose words match, or as its snapshot or the copy of its conversation reaches the pylon. */
+type Crash = { before?: string; after?: string; snapshot?: true; copy?: true };
 
 async function handbackSetup(t: TestContext, clock?: () => number) {
   const s = await setup(t, clock === undefined ? {} : { clock });
@@ -56,6 +66,8 @@ async function handbackSetup(t: TestContext, clock?: () => number) {
   ].join("\n"));
   await chmod(join(shims, "git"), 0o755);
   let crashAtSnapshot = false;
+  let crashAtCopy = false;
+  let copying = (line: string) => line;
   let snapshotting = async () => {};
   let fetching = async () => {};
   const execs: string[] = [];
@@ -64,11 +76,11 @@ async function handbackSetup(t: TestContext, clock?: () => number) {
     execs.push(line);
     if (line.startsWith("script=$(cat)")) await snapshotting();
     if (line.includes("git-upload-pack")) await fetching();
-    if (crashAtSnapshot && line.startsWith("script=$(cat)")) {
-      crashAtSnapshot = false;
+    if ((crashAtSnapshot && line.startsWith("script=$(cat)")) || (crashAtCopy && line.startsWith("head -c "))) {
+      crashAtSnapshot = crashAtCopy = false;
       process.kill(Number(await readFile(pidFile, "utf8")), "SIGKILL");
     }
-    return processStream("sh", ["-c", onThisPylon(line, ends.pylon.root)], () => {});
+    return processStream("sh", ["-c", onThisPylon(line.startsWith("head -c ") ? copying(line) : line, ends.pylon.root)], () => {});
   });
   s.probeAnswers(async (command: PylonCommand): Promise<CommandResult> => {
     switch (command.kind) {
@@ -85,9 +97,16 @@ async function handbackSetup(t: TestContext, clock?: () => number) {
     onSnapshot(then: () => Promise<void>) { snapshotting = then; },
     /** Runs `then` as each fetch reaches the pylon, before it runs. */
     onFetch(then: () => Promise<void>) { fetching = then; },
+    /** Runs what `change` makes of each copy of a conversation, as the pylon would. */
+    onCopy(change: (line: string) => string) { copying = change; },
+    /** Writes the transcript of the worker's pylon session `session`, s1 unless given. */
+    transcript: (text: string, session = "s1") => put(join(ends.pylon.root, ".claude/projects", claudeProjectSlug(checkoutDir), `${session}.jsonl`), text),
+    /** Where a handback of the thread puts the conversation of its pylon session `session` here, for the folder `dir`. */
+    placed: (dir: string, session = "s1", id: string = thread.id) => join(s.home, ".claude/projects", claudeProjectSlug(dir), `${resumeId(id, session)}.jsonl`),
     /** `nexus handback` in `cwd`, the laptop checkout unless given, killed where `crash` says. */
     handback: (args: readonly string[] = [], crash: Crash = {}, cwd = ends.laptop.repo, id: string = thread.id) => {
       crashAtSnapshot = crash.snapshot === true;
+      crashAtCopy = crash.copy === true;
       return s.spawned(["handback", id, ...args], {
         PATH: `${shims}:${process.env.PATH}`, ...crash.before === undefined ? {} : { CRASH_BEFORE: crash.before }, ...crash.after === undefined ? {} : { CRASH_AFTER: crash.after },
       }, cwd);
@@ -115,8 +134,9 @@ test("a handback lands the pylon's branch, commit, index and working tree in a c
   const done = await h.handback(["--json"]);
   assert.equal(done.code, 0, done.stderr);
   const out = JSON.parse(done.stdout);
-  assert.deepEqual(out, { thread: h.thread.id, from: h.ends.pylon.repo, to: { host, path: h.ends.laptop.repo }, branch: "feature", head: pylon.head, dropped: ["node_modules"], landed: "now", kept: false });
+  assert.deepEqual(out, { thread: h.thread.id, from: h.ends.pylon.repo, to: { host, path: h.ends.laptop.repo }, branch: "feature", head: pylon.head, dropped: ["node_modules"], landed: "now", kept: false, conversation: null });
   assert.match(done.stderr, /Left in the pylon, as links that point outside its worktree: node_modules/);
+  assert.match(done.stderr, /^conversation not carried: the pylon has no transcript of Claude Code session s1$/m);
   assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
   assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n", "the laptop's ignored node_modules is as it was");
   assert.equal(existsSync(join(h.ends.laptop.repo, "debug.log")), false, "the pylon's ignored file stays there");
@@ -124,7 +144,7 @@ test("a handback lands the pylon's branch, commit, index and working tree in a c
   assert.deepEqual(h.kinds(), ["interrupt-worker", "exec"], "the fence stopped the worker, and nothing reopened it");
   assert.equal(await h.ends.laptop.git("for-each-ref", "--format=%(refname)", `refs/nexus/handback/${h.thread.id}/`), ["end", "head", "index", "worktree"].map((ref) => `refs/nexus/handback/${h.thread.id}/${ref}`).join("\n"), "the landing ref is gone, and the end sent is recorded");
   const end = JSON.parse(await h.ends.laptop.git("cat-file", "blob", `refs/nexus/handback/${h.thread.id}/end`));
-  assert.deepEqual(end, { fence: h.s.registry.threads.thread(h.thread.id)!.handback, head: pylon.head }, "the archive keeps the fence's ID the end recorded here named");
+  assert.deepEqual(end, { fence: h.s.registry.threads.thread(h.thread.id)!.handback, head: pylon.head, resume: null }, "the archive keeps the fence's ID the end recorded here named");
 
   const again = await h.handback();
   assert.equal(again.code, 0, again.stderr);
@@ -353,6 +373,7 @@ test("--worktree lands in a new worktree and leaves the checkout it runs in alon
 test("a handback killed after any step is finished by the next run, which lands the same state", async (t) => {
   const crashes: [string, Crash][] = [
     ["the fence", { snapshot: true }], ["the snapshot", { before: "^fetch " }], ["the fetch", { after: "^fetch " }],
+    ["the start of the copy of the conversation", { copy: true }],
     ["the landing ref", { after: "^update-ref refs/[^ ]+/landing " }], ["the checkout", { after: "^checkout --quiet --force -B" }], ["the working tree", { after: "^read-tree --reset -u" }],
     ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }],
     ["the record of the end it sends", { after: "^update-ref refs/[^ ]+/end " }], ["the end", { before: "^update-ref -d refs/[^ ]+/landing$" }],
@@ -361,6 +382,7 @@ test("a handback killed after any step is finished by the next run, which lands 
   for (const [step, crash] of crashes) {
     await t.test(`killed after ${step}`, async (t) => {
       const h = await handbackSetup(t);
+      await h.transcript('{"n":1}\n');
       const pylon = await factsOf(h.ends.pylon.repo);
       const killed = await h.handback([], crash);
       assert.equal(killed.code, null, `the run was killed: ${killed.stderr}`);
@@ -371,6 +393,8 @@ test("a handback killed after any step is finished by the next run, which lands 
       assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n");
       assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "");
       assert.equal(h.status(), "archived");
+      assert.equal(await readFile(h.placed(h.ends.laptop.repo), "utf8"), '{"n":1}\n');
+      assert.equal(existsSync(`${h.placed(h.ends.laptop.repo)}.part`), false);
       assert.equal((await h.handback()).code, 0, "a run after it says it was handed back already");
     });
   }
@@ -782,4 +806,155 @@ test("an archive made by hand after a handback's end is not that end's, however 
   const refused = await h.handback();
   assert.equal(refused.code, 64, refused.stderr);
   assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${h.ends.laptop.repo}`));
+});
+
+/** `nexus handback` in a process of its own whose stdin and stdout claim a terminal, as a person's shell gives them. */
+function atTerminal(h: Awaited<ReturnType<typeof handbackSetup>>, args: readonly string[], env: Record<string, string>): Promise<Run> {
+  const tty = 'data:text/javascript,for (const s of [process.stdin, process.stdout]) Object.defineProperty(s, "isTTY", { value: true })';
+  return new Promise((resolve) => {
+    execFile(process.execPath, ["--import", tty, cli, "handback", h.thread.id, ...args], { env: h.s.env(env), cwd: h.ends.laptop.repo }, (err, stdout, stderr) => {
+      resolve({ code: err === null ? 0 : (err as { code: number }).code, stdout, stderr });
+    });
+  });
+}
+
+/** A `claude` on the PATH that records its arguments and the folder it ran in, and exits 7. */
+async function fakeClaude(t: TestContext) {
+  const dir = await tempDir("nexus-handback-claude-", t);
+  await writeFile(join(dir, "claude"), `#!/bin/sh\npwd -P > ${join(dir, "cwd")}\nprintf '%s\\0' "$@" > ${join(dir, "argv")}\nexit 7\n`);
+  await chmod(join(dir, "claude"), 0o755);
+  return {
+    PATH: `${dir}:${process.env.PATH}`,
+    ran: async () => existsSync(join(dir, "argv")) ? { cwd: (await readFile(join(dir, "cwd"), "utf8")).trim(), argv: (await readFile(join(dir, "argv"), "utf8")).split("\0").slice(0, -1) } : null,
+  };
+}
+
+/** The first prompt a printed resume command carries, as the shell would read it. */
+const promptOf = (command: string) => /claude --resume [0-9a-f-]{36} '((?:[^']|'\\'')*)'$/.exec(command)![1]!.replaceAll(`'\\''`, "'");
+
+test("a handback copies a Claude worker's transcript to its last line break under an ID of the thread and its pylon session, and prints the resume, which a rerun offers again", async (t) => {
+  const h = await handbackSetup(t);
+  await h.transcript('{"type":"user","text":"remember zorblatt"}\n{"type":"assistant","text":"zorblatt it is"}\n{"type":"assi');
+  const done = await h.handback(["--json"]);
+  assert.equal(done.code, 0, done.stderr);
+  const file = h.placed(h.ends.laptop.repo);
+  const id = resumeId(h.thread.id, "s1");
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "Claude Code takes it as a session ID");
+  assert.equal(await readFile(file, "utf8"), '{"type":"user","text":"remember zorblatt"}\n{"type":"assistant","text":"zorblatt it is"}\n', "the line the agent was writing stays behind");
+  assert.equal(existsSync(`${file}.part`), false);
+  const out = JSON.parse(done.stdout);
+  assert.deepEqual(out.conversation, { session: id, file, resume: out.conversation.resume });
+  assert.ok((out.conversation.resume as string).startsWith(`cd '${h.ends.laptop.repo}' && claude --resume ${id} '`));
+  const prompt = promptOf(out.conversation.resume);
+  assert.match(prompt, new RegExp(`^This conversation was handed back from Nexus thread ${h.thread.id} with \`nexus handback\`\\. It ran in a Nexus pylon, in ${h.ends.pylon.repo}, and now runs on ${host} in ${h.ends.laptop.repo}\\.\n${h.ends.pylon.repo} and the pylon's other paths do not exist here\\.`));
+  assert.match(prompt, /What came along: branch feature at the same commit/);
+  assert.match(prompt, /What stayed in the pylon: the links node_modules, which point outside the worktree, ignored files/);
+  assert.match(prompt, /is archived, so the work continues here alone\.\n\nContinue where you left off\.$/);
+  const copies = h.execs.filter((line) => line.startsWith("head -c "));
+  // The snapshot ran here, with the pylon's home at the fake pylon's root, so it measured the transcript there.
+  assert.deepEqual(copies, [`head -c ${Buffer.byteLength(await readFile(file))} '${h.ends.pylon.root}/.claude/projects/${claudeProjectSlug(checkoutDir)}/s1.jsonl'`]);
+
+  // Archived, a rerun moves nothing and offers the same resume, told what --message says.
+  const again = await h.handback(["--message", "Say the word you were told to remember."]);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, new RegExp(`^Thread ${h.thread.id} was handed back already: .*\nIts conversation is in ${file}\\. Resume it with:\ncd '${h.ends.laptop.repo}' && claude --resume ${id} '`));
+  assert.match(promptOf(again.stdout.trimEnd()), /\n\nSay the word you were told to remember\.$/);
+  assert.equal(h.execs.filter((line) => line.startsWith("head -c ")).length, 1, "nothing was copied again");
+
+  await rm(file);
+  const gone = await h.handback();
+  assert.equal(gone.code, 0, gone.stderr);
+  assert.match(gone.stdout.trimEnd(), new RegExp(`Its conversation is no longer in ${file}, so there is none to resume\\.$`));
+});
+
+test("a copy whose size or hash is not the pylon's is refused before the landing, and the rerun copies it again", async (t) => {
+  const h = await handbackSetup(t);
+  await h.transcript('{"n":1}\n{"n":2}\n');
+  const file = h.placed(h.ends.laptop.repo);
+  const before = await factsOf(h.ends.laptop.repo);
+  for (const [what, change] of [["a changed byte", (line: string) => `${line} | tr 1 9`], ["a short copy", (line: string) => `${line} | head -c 5`]] as const) {
+    h.onCopy(change);
+    const bad = await h.handback();
+    assert.equal(bad.code, 1, `${what}: ${bad.stderr}`);
+    assert.match(bad.stderr, /the copy of .*s1\.jsonl from the pylon of th-[0-9a-f]+ is \d+ bytes with SHA-256 [0-9a-f]{64}, and the pylon measured 16 bytes with SHA-256 [0-9a-f]{64}, so the conversation was not placed\. Run nexus handback again\.\nThe fence of th-[0-9a-f]+ is lifted, and its worker goes on\./);
+    assert.equal(existsSync(file), false, what);
+    assert.equal(existsSync(`${file}.part`), false, what);
+    assert.deepEqual(await factsOf(h.ends.laptop.repo), before, "nothing landed");
+    assert.equal(h.status(), "active");
+  }
+  h.onCopy((line) => line);
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(await readFile(file, "utf8"), '{"n":1}\n{"n":2}\n');
+});
+
+test("with --keep the conversation is copied and its resume offered; a rerun keeps a copy in place, replaces one the pylon's grew from, and refuses one changed here", async (t) => {
+  const h = await handbackSetup(t);
+  const dir = join(h.ends.root, "landed");
+  const file = h.placed(dir);
+  await h.transcript('{"n":1}\n');
+  const kept = await h.handback(["--worktree", dir, "--keep"]);
+  assert.equal(kept.code, 0, kept.stderr);
+  assert.equal(await readFile(file, "utf8"), '{"n":1}\n');
+  assert.match(promptOf(kept.stdout.trimEnd()), /goes on in Nexus with its own copy of this conversation/);
+  const copies = () => h.execs.filter((line) => line.startsWith("head -c ")).length;
+
+  const same = await h.handback(["--worktree", dir, "--keep"]);
+  assert.equal(same.code, 0, same.stderr);
+  assert.equal(copies(), 1, "the copy in place with the right hash is kept");
+
+  await h.transcript('{"n":1}\n{"n":2}\n');
+  const grown = await h.handback(["--worktree", dir, "--keep"]);
+  assert.equal(grown.code, 0, grown.stderr);
+  assert.equal(await readFile(file, "utf8"), '{"n":1}\n{"n":2}\n');
+
+  // Resumed here, the copy has a turn the pylon's has not, which a handback does not overwrite.
+  await writeFile(file, '{"n":1}\n{"n":2}\n{"here":3}\n');
+  await h.transcript('{"n":1}\n{"n":2}\n{"there":3}\n');
+  const changed = await h.handback(["--worktree", dir, "--keep"]);
+  assert.equal(changed.code, 64, changed.stderr);
+  assert.match(changed.stderr, new RegExp(`${file} holds a conversation that is not the start of the thread's, as one resumed here after an earlier handback does, and placing the thread's would overwrite it\\. Move it aside, then run nexus handback again`));
+  assert.equal(await readFile(file, "utf8"), '{"n":1}\n{"n":2}\n{"here":3}\n');
+  assert.equal(existsSync(`${file}.part`), false);
+});
+
+test("a handback back to the checkout a Claude session was handed off from leaves that session's file alone", async (t) => {
+  const h = await handbackSetup(t);
+  // Even a pylon session under the laptop's own session ID resumes here under another.
+  const original = await put(join(h.s.home, ".claude/projects", claudeProjectSlug(h.ends.laptop.repo), "s1.jsonl"), '{"laptop":1}\n');
+  await h.transcript('{"laptop":1}\n{"pylon":2}\n');
+  const done = await h.handback();
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(await readFile(original, "utf8"), '{"laptop":1}\n');
+  assert.notEqual(h.placed(h.ends.laptop.repo), original);
+  assert.equal(await readFile(h.placed(h.ends.laptop.repo), "utf8"), '{"laptop":1}\n{"pylon":2}\n');
+});
+
+test("at a terminal the resume runs claude in the landing folder; inside an agent or with --json it is printed", async (t) => {
+  const h = await handbackSetup(t);
+  await h.transcript('{"n":1}\n');
+  const claude = await fakeClaude(t);
+  const inAgent = await atTerminal(h, ["--keep"], { PATH: claude.PATH, CLAUDECODE: "1" });
+  assert.equal(inAgent.code, 0, inAgent.stderr);
+  assert.match(inAgent.stdout, /Resume it with:\ncd '.*' && claude --resume /);
+  assert.equal(await claude.ran(), null, "Claude Code's mark is set, so the command is printed");
+  const json = await atTerminal(h, ["--keep", "--json"], { PATH: claude.PATH });
+  assert.equal(json.code, 0, json.stderr);
+  assert.equal(await claude.ran(), null, "--json prints");
+
+  const launched = await atTerminal(h, ["--message", "What word?"], { PATH: claude.PATH });
+  assert.equal(launched.code, 7, `the CLI exits as claude did: ${launched.stderr}`);
+  assert.match(launched.stdout, new RegExp(`Thread ${h.thread.id} is archived, so the work continues here\\.\nResuming its conversation here: claude --resume ${resumeId(h.thread.id, "s1")}\n$`));
+  const ran = (await claude.ran())!;
+  assert.equal(ran.cwd, h.ends.laptop.repo);
+  assert.deepEqual(ran.argv.slice(0, 2), ["--resume", resumeId(h.thread.id, "s1")]);
+  assert.match(ran.argv[2]!, new RegExp(`^This conversation was handed back from Nexus thread ${h.thread.id}[^]*\n\nWhat word\\?$`));
+  assert.equal(ran.argv.length, 3);
+});
+
+test("--message goes with no --cancel", async (t) => {
+  const h = await handbackSetup(t);
+  const r = await h.handback(["--cancel", "--message", "go"]);
+  assert.equal(r.code, 64, r.stderr);
+  assert.match(r.stderr, /--cancel lifts a fence and copies nothing, so it takes no other flag/);
 });
