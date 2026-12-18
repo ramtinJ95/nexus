@@ -41,7 +41,7 @@ export const handbackRoutes = {
  * the working tree with its untracked files that are not ignored. `dropped` lists the untracked links that point
  * outside the worktree, which stay behind. `scratch` is the repository in the pylon whose `refs/handback/head`,
  * `refs/handback/index` and `refs/handback/worktree` hold them, for `git fetch` over the exec route. `conversation` is
- * the worker's transcript, which no handback carries yet, so it is null.
+ * a Claude Code worker's transcript, and null for any other worker or one with no transcript yet.
  */
 export interface HandbackSnapshot {
   path: string;
@@ -49,5 +49,8 @@ export interface HandbackSnapshot {
   git: Handoff["git"];
   dropped: string[];
   scratch: string;
-  conversation: null;
+  conversation: HandbackConversation | null;
 }
+
+/** A transcript in the pylon as the snapshot measured it: its first `bytes`, up to its last line break, whose SHA-256 is `sha256`. */
+export interface HandbackConversation { file: string; bytes: number; sha256: string }

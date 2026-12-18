@@ -44,7 +44,11 @@ export const handbackSnapshotSchema = z.strictObject({
   git: handoffSchema.shape.git,
   dropped: z.array(z.string()),
   scratch: z.string().regex(/^\/tmp\/nexus-handback-[^/]+\/x\.git$/, "expected the snapshot's repository under /tmp"),
-  conversation: z.null(),
+  conversation: z.strictObject({
+    file: z.string().regex(/^\/[^\x00]*$/, "expected an absolute path"),
+    bytes: z.int().positive(),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/, "expected a SHA-256 in hex"),
+  }).nullable(),
 }) satisfies z.ZodType<HandbackSnapshot>;
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });

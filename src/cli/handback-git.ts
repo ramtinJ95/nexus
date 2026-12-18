@@ -14,6 +14,7 @@ import type { Handoff } from "../contract/handoff.ts";
 import { shellQuote } from "../foundation/shell.ts";
 import { CliError, UsageError } from "./errors.ts";
 import { git, gitOr, treesOf, unfinished } from "./handoff-git.ts";
+import type { Resume } from "./handback-session.ts";
 
 const run = promisify(execFile);
 
@@ -21,15 +22,16 @@ const run = promisify(execFile);
 const refusedSnapshot = 66;
 
 /**
- * The snapshot, a POSIX shell script run in the pylon with the thread, the worktree `--path` names or nothing, and the
- * pylon's checkout. It refuses what a handback cannot carry, picks the worktree the work is in, writes its trees to a
- * repository of its own under /tmp that borrows the checkout's objects, and prints one `HandbackSnapshot` line. The
- * commits that hold the trees have a fixed author, committer and date, so the same state gives the same commits.
+ * The snapshot, a POSIX shell script run in the pylon with the thread, the worktree `--path` names or nothing, the
+ * pylon's checkout, and the worker's transcript or nothing. It refuses what a handback cannot carry, picks the worktree
+ * the work is in, writes its trees to a repository of its own under /tmp that borrows the checkout's objects, measures
+ * the transcript to its last line break and hashes those bytes, and prints one `HandbackSnapshot` line. The commits
+ * that hold the trees have a fixed author, committer and date, so the same state gives the same commits.
  */
 export const snapshotScript = `exec 2>&1
 set -eu
 umask 077
-thread=$1 want=$2 repo=$3
+thread=$1 want=$2 repo=$3 transcript=$4
 refuse() { echo "nexus handback: $1"; exit ${refusedSnapshot}; }
 command -v jq > /dev/null || refuse "the pylon has no jq to print the snapshot with"
 scratch=/tmp/nexus-handback-$thread
@@ -109,16 +111,28 @@ unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 git --git-dir="$x" update-ref refs/handback/head "$head"
 git --git-dir="$x" update-ref refs/handback/index "$icommit"
 git --git-dir="$x" update-ref refs/handback/worktree "$wcommit"
-jq -cn --arg path "$chosen" --arg branch "$branch" --arg head "$head" --arg index "$itree" --arg worktree "$wtree" --arg scratch "$x" --rawfile dropped "$scratch/dropped" \\
-  '{path: $path, branch: $branch, git: {head: $head, index: $index, worktree: $worktree}, dropped: ($dropped | split("\\u0000") | map(select(. != ""))), scratch: $scratch, conversation: null}'
+conversation=null
+if [ -n "$transcript" ] && [ -f "$transcript" ]; then
+  size=$(wc -c < "$transcript")
+  # Up to the last line break, since the agent may have been cut off in the middle of a line.
+  if [ "$size" -eq 0 ] || [ "$(head -c "$size" "$transcript" | tail -c 1 | od -An -tx1 | tr -d ' \\n')" = 0a ]; then bytes=$size
+  else bytes=$((size - $(head -c "$size" "$transcript" | tail -n 1 | wc -c)))
+  fi
+  if [ "$bytes" -gt 0 ]; then
+    sum=$(head -c "$bytes" "$transcript" | sha256sum | cut -d ' ' -f 1)
+    conversation=$(jq -cn --arg file "$transcript" --argjson bytes "$bytes" --arg sha256 "$sum" '{file: $file, bytes: $bytes, sha256: $sha256}')
+  fi
+fi
+jq -cn --arg path "$chosen" --arg branch "$branch" --arg head "$head" --arg index "$itree" --arg worktree "$wtree" --arg scratch "$x" --rawfile dropped "$scratch/dropped" --argjson conversation "$conversation" \\
+  '{path: $path, branch: $branch, git: {head: $head, index: $index, worktree: $worktree}, dropped: ($dropped | split("\\u0000") | map(select(. != ""))), scratch: $scratch, conversation: $conversation}'
 `;
 
 /**
  * The exec line that runs the snapshot, which comes on its stdin, since a line is a URL's query and the script would
- * outgrow one. `path` is what `--path` gave, or null.
+ * outgrow one. `path` is what `--path` gave, or null, and `transcript` the worker's transcript in the pylon, or null.
  */
-export const snapshotLine = (thread: string, path: string | null): string =>
-  `script=$(cat) && exec sh -c "$script" nexus-handback ${shellQuote(thread)} ${shellQuote(path ?? "")} ${shellQuote(checkoutDir)}`;
+export const snapshotLine = (thread: string, path: string | null, transcript: string | null): string =>
+  `script=$(cat) && exec sh -c "$script" nexus-handback ${[thread, path ?? "", checkoutDir, transcript ?? ""].map(shellQuote).join(" ")}`;
 
 /** Where a handback of `thread` keeps what it fetched, and `landing` while it lands. */
 export const refsOf = (thread: string) => {
@@ -346,12 +360,20 @@ async function recorded(top: string, ref: string): Promise<unknown> {
 
 /**
  * The last end a handback of `thread` sent from here, recorded before it was sent: the ID of the fence it ended, which
- * the archive that end made keeps (`Thread.handback`), and the commit it landed. Null when none did.
+ * the archive that end made keeps (`Thread.handback`), the commit it landed, and the conversation it placed, which a
+ * rerun resumes, or null. Null when none did.
  */
-export async function endOf(top: string, thread: string): Promise<{ fence: string; head: string } | null> {
-  const end = await recorded(top, refsOf(thread).end) as { fence?: unknown; head?: unknown } | null | undefined;
-  return end != null && typeof end.fence === "string" && typeof end.head === "string" ? { fence: end.fence, head: end.head } : null;
+export async function endOf(top: string, thread: string): Promise<End | null> {
+  const end = await recorded(top, refsOf(thread).end) as { fence?: unknown; head?: unknown; resume?: Partial<Record<keyof Resume, unknown>> | null } | null | undefined;
+  if (end == null || typeof end.fence !== "string" || typeof end.head !== "string") return null;
+  const r = end.resume;
+  const resume = r != null && typeof r.id === "string" && typeof r.dir === "string" && typeof r.from === "string" && typeof r.branch === "string"
+    && Array.isArray(r.dropped) && r.dropped.every((path) => typeof path === "string") ? { id: r.id, dir: r.dir, from: r.from, branch: r.branch, dropped: r.dropped as string[] } : null;
+  return { fence: end.fence, head: end.head, resume };
 }
+
+/** What the `end` ref records. */
+export interface End { fence: string; head: string; resume: Resume | null }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */
 export async function landingOf(top: string, thread: string): Promise<Landing | null> {
