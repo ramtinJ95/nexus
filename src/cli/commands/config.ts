@@ -20,6 +20,7 @@ function configText(view: ConfigView): string {
     table(["  Pin", "Value", "Source"], view.pins.map((p) => [`  ${p.name}`, p.value, p.source])),
     "Harnesses",
     table(["  Harness", "Label", "Source", "Conversation"], view.harnesses.map((h) => [`  ${h.id}`, h.label, h.source, conversationText(h)])),
+    ...view.reviewRounds === undefined ? [] : [`Review rounds before one that starts on its own needs your word: ${view.reviewRounds.value}, from the ${view.reviewRounds.source}`],
   ].join("\n");
 }
 

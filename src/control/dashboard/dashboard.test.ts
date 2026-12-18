@@ -952,6 +952,13 @@ test("each project in the overview shows its auto-review setting, and a deployer
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { autoReview: { mode: "yolo" } })).status, 403, "and the route refuses it whatever the page shows");
 });
 
+test("a project's round limit for reviews that start on their own shows beside its auto-review setting, and an unset one shows nothing", async (t) => {
+  const s = await seeded(t, landingOptions());
+  assert.doesNotMatch(sectionOf((await s.call("GET", "/")).text, "project-acme"), /rounds a pull request/);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { autoReview: { mode: "review" }, reviewRounds: 3 })).status, 200);
+  assert.match(sectionOf((await s.call("GET", "/")).text, "project-acme"), /<span class="auto-review"[^]*>at most 3 rounds a pull request<\/span><\/span>/);
+});
+
 test("an archived builder's open pull request that no review will start for has a Needs you card that unarchives it", async (t) => {
   const s = await seeded(t, landingOptions());
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { autoReview: { land: true } })).status, 200);

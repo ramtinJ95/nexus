@@ -197,6 +197,7 @@ test("--help or -h after a command prints its lines of nexus --help and exits 0 
     + "    [--clear-hosts] [--clear-logins] [--clear-secrets] [--git-name NAME --git-email EMAIL | --clear-git-identity]\n"
     + "    [--template-input PATH]... [--clear-template-inputs]   repository files, such as package-lock.json, that key the project's templates with .nexus/setup\n"
     + "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer\n"
+    + "    [--review-rounds N|default]   the most rounds a PR's reviews spend before one that starts on its own needs your word; default, the most any review gets\n"
     + "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own\n"
     + "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on Claude Opus 5.5 unless a seat names another model\n"
     + "    [--reviewer-agent nexus|AGENT[:MODEL]|other-family|default]   who reviews the project's PRs: any harness whose worker can run, such as claude-code; default takes the install's seat\n"

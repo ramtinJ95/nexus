@@ -166,6 +166,31 @@ test("project edit turns reviews of its own on and off, and projects shows who t
   assert.match(refused.stderr, /^nexus: Added project phoned, but its auto review was not set: .*only deployers may.*\. Set it with nexus project edit phoned --auto-review/m);
 });
 
+test("project add and edit cap the rounds of reviews that start on their own at 1 to 5, an edit that does not name it keeps it, and project show says it", async (t) => {
+  const s = await setup(t);
+  const added = await s.nexus(["project", "add", "capped", "--scratch", "--node", node, "--review-rounds", "4"]);
+  assert.equal(added.stdout, `Added scratch project capped on ${node}, auto review off, at most 4 rounds a pull request\n`);
+  for (const [bad, why] of [["0", />=1\n.*reviewRounds/], ["6", /<=5\n.*reviewRounds/], ["three", /--review-rounds takes a whole number, got three/]] as const) {
+    const refused = await s.nexus(["project", "edit", "capped", "--review-rounds", bad]);
+    assert.equal(refused.code, 64, bad);
+    assert.match(refused.stderr, why, bad);
+  }
+  assert.equal((await s.nexus(["project", "add", "uncapped", "--scratch", "--node", node, "--review-rounds", "6"])).code, 64);
+  assert.doesNotMatch((await s.nexus(["projects"])).stdout, /^uncapped /m, "an add with a limit past 5 adds nothing");
+  const edited = await s.nexus(["project", "edit", "capped", "--auto-review", "review", "--review-rounds", "3"]);
+  assert.equal(edited.stdout, `Updated project capped, auto review, set by ${laptop}, at most 3 rounds a pull request, pipeline off. Existing threads keep their boot settings and grants; start a new thread to apply them.\n`);
+  assert.equal((await s.json(["project", "edit", "capped", "--node", node])).reviewRounds, 3, "an edit that does not name it keeps it");
+  assert.match((await s.nexus(["project", "show", "capped"])).stdout, new RegExp(`^auto review, set by ${laptop}, at most 3 rounds a pull request, pipeline off$`, "m"));
+  assert.equal((await s.json(["project", "show", "capped"])).reviewRounds, 3);
+  assert.match((await s.nexus(["config", "show", "--project", "capped"])).stdout, /^Review rounds before one that starts on its own needs your word: 3, from the project$/m);
+  assert.match((await s.nexus(["config", "show"])).stdout, /^Review rounds before one that starts on its own needs your word: 5, from the default$/m);
+  const dropped = await s.nexus(["project", "edit", "capped", "--review-rounds", "default"]);
+  assert.match(dropped.stdout, new RegExp(`^Updated project capped, auto review, set by ${laptop}, pipeline off\\. `));
+  assert.equal((await s.json(["project", "show", "capped"])).reviewRounds, undefined);
+  assert.match((await s.nexus(["config", "show", "--project", "capped"])).stdout, /: 5, from the default$/m);
+  assert.equal((await s.json(["project", "add", "plain", "--scratch", "--node", node, "--review-rounds", "default"])).reviewRounds, undefined, "a new project has no limit to drop");
+});
+
 test("project edit sets which pull requests get an independent second reviewer on Claude Opus 5.5, and project show says it", async (t) => {
   const s = await setup(t);
   await s.nexus(["project", "add", "second", "--scratch", "--node", node]);

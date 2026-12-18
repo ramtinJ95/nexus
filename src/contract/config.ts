@@ -18,8 +18,16 @@ export interface ConfigPin { name: string; value: string; source: ConfigSource }
 /** A harness and where its definition came from. `conversation` is null for one whose conversation no handoff can carry. */
 export interface ConfigHarness { id: string; label: string; source: ConfigSource; conversation: HarnessConversation | null }
 
-/** What `GET /v1/config` answers: names, values and where each came from, never a secret or a file's content. */
-export interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pins: readonly ConfigPin[]; harnesses: readonly ConfigHarness[] }
+/**
+ * The most rounds a pull request's reviews spend before a review that starts on its own needs the person's word: the
+ * project's `reviewRounds`, or else the default, which every review the person starts gets too.
+ */
+export interface ConfigReviewRounds { value: number; source: "default" | "project" }
+/**
+ * What `GET /v1/config` answers: names, values and where each came from, never a secret or a file's content. A control
+ * plane older than 0.110.0 omits `reviewRounds`.
+ */
+export interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pins: readonly ConfigPin[]; harnesses: readonly ConfigHarness[]; reviewRounds?: ConfigReviewRounds }
 
 /**
  * A harness's definition as `GET /v1/harnesses` answers it: whether it can be a thread's worker, the variable that names
