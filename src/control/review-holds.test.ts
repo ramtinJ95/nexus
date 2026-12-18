@@ -437,6 +437,29 @@ test("each kind of hold says whether nexus land takes the review and whether a h
   }
 });
 
+test("a failed check the builder never answered holds until a pushed fix gets its own round, which then lands", async (t) => {
+  const f = fixture(t);
+  f.check = { kind: "done", passed: false, output: "1 test failed" };
+  const loop = await approved(f, null);
+  await silent(f, f.builder);
+  assert.equal(f.review().phase.kind, "needs-person");
+  const late = answers(f.review(), [{ id: "CHECK", action: "fixed", reason: "Fixed the test." }]);
+  assert.ok(holdsAt(f.review(), { pr: f.snapshot }).some((h) => h.code === "unanswered"), "a finding no later round judged holds");
+
+  f.check = { kind: "done", passed: true, output: "ok" };
+  pushed(f, head2);
+  await loop.poll();
+  f.reply(f.builder, late);
+  await loop.poll();
+  assert.equal(f.review().rounds[0]!.answers, null, "the builder's answer after the round moved on is not read");
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "approved");
+  loop.land(f.builder, "nLAPTOP");
+  await loop.poll();
+  assert.deepEqual(f.merges, [head2]);
+});
+
 test("a hold stored before causes reads back as rounds that ran out when it has the label, and unrecorded otherwise", async (t) => {
   const f = fixture(t);
   await holds[0]!.hold(f);
