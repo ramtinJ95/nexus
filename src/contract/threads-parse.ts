@@ -34,7 +34,7 @@ export const handoffSchema = z.strictObject({
 export const handbackSchema = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("begin") }),
   z.strictObject({ phase: z.literal("cancel") }),
-  z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from, id: z.string().min(1).max(64) }),
+  z.strictObject({ phase: z.literal("end"), to: handoffSchema.shape.from, fence: z.string().min(1).max(64) }),
 ]) satisfies z.ZodType<HandbackRequest>;
 
 /** The line a handback's snapshot prints in the pylon (contract/handback.ts), which the CLI's git commands are given. */

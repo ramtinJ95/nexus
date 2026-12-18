@@ -262,11 +262,11 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
 
   /**
    * Ends the handback of the thread's worker: lifts the fence with `notice` and archives the thread, with `handback`,
-   * the handback's ID, in the archive. Answers false, changing nothing, for a worker not handing back.
+   * the fence's ID, in the archive. Answers false, changing nothing, for a worker not fenced by that fence.
    */
   function handBack(id: ThreadId, notice: NonNullable<Parameters<typeof workerStore.liftFence>[1]>, handback: string): boolean {
     return transaction(() => {
-      if (!workerStore.liftFence(id, notice)) return false;
+      if (workerStore.worker(id)?.handback?.fence !== handback || !workerStore.liftFence(id, notice)) return false;
       setThreadStatus(id, "archived");
       sql("UPDATE thread_archives SET handback = ? WHERE thread = ?").run(handback, id);
       return true;

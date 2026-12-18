@@ -345,12 +345,12 @@ async function recorded(top: string, ref: string): Promise<unknown> {
 }
 
 /**
- * The ends the last landing of `thread` here sent, each recorded before it was sent: the IDs of the handbacks that sent
- * them, one of which the archive an end made keeps (`Thread.handback`), and the commit they landed. Null when none did.
+ * The last end a handback of `thread` sent from here, recorded before it was sent: the ID of the fence it ended, which
+ * the archive that end made keeps (`Thread.handback`), and the commit it landed. Null when none did.
  */
-export async function endOf(top: string, thread: string): Promise<{ ids: string[]; head: string } | null> {
-  const end = await recorded(top, refsOf(thread).end) as { ids?: unknown; head?: unknown } | null | undefined;
-  return end != null && Array.isArray(end.ids) && end.ids.every((id) => typeof id === "string") && typeof end.head === "string" ? { ids: end.ids as string[], head: end.head } : null;
+export async function endOf(top: string, thread: string): Promise<{ fence: string; head: string } | null> {
+  const end = await recorded(top, refsOf(thread).end) as { fence?: unknown; head?: unknown } | null | undefined;
+  return end != null && typeof end.fence === "string" && typeof end.head === "string" ? { fence: end.fence, head: end.head } : null;
 }
 
 /** The landing of `thread` in progress in the repository at `top`, or null when none is. */

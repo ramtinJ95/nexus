@@ -230,7 +230,7 @@ test("show says until when a worker handing back is fenced, and what the fence k
   const until = Date.UTC(2026, 11, 17, 9, 30);
   assert.ok(s.registry.threads.fenceWorker(thread.id, until));
   const detail = await s.json(["show", thread.id]);
-  assert.deepEqual([detail.worker.state, detail.worker.handback], ["handing-back", { until }]);
+  assert.deepEqual([detail.worker.state, detail.worker.handback], ["handing-back", { until, fence: s.registry.threads.worker(thread.id)!.handback!.fence }]);
   const text = (await s.nexus(["show", thread.id])).stdout;
   assert.ok(text.split("\n").some((line) => line.trim().startsWith("handing back: until ") && line.endsWith(`, ${fenceText}`)), text);
 });

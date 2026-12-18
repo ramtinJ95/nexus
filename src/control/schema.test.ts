@@ -135,7 +135,7 @@ test("the arc's first migration gives every thread that came before it the opera
 });
 
 /** A registry's worker tables as they were before the arc's worker migration, which an arc wound back applies again. */
-const workerTablesBefore = `ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
+const workerTablesBefore = `ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_fence; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
   ALTER TABLE worker_entries RENAME TO claude_entries; ALTER TABLE worker_messages RENAME TO claude_messages; ALTER TABLE worker_senders RENAME TO claude_senders;
   DROP INDEX workers_starting; CREATE INDEX claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';`;
 
@@ -185,7 +185,7 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
   t.after(() => raw.close());
   const renamed = { claude_workers: "workers", claude_transcripts: "worker_transcripts", claude_entries: "worker_entries", claude_messages: "worker_messages", claude_senders: "worker_senders" };
   // The columns later migrations of the arc add, which no worker from before has.
-  const added = (table: string) => table === "workers" ? { handoff: null, handback_until: null } : {};
+  const added = (table: string) => table === "workers" ? { handoff: null, handback_until: null, handback_fence: null } : {};
   for (const [from, to] of Object.entries(renamed)) {
     assert.deepEqual(raw.prepare(`SELECT * FROM ${to} ORDER BY 1, 2`).all().map((row) => ({ ...row })), old[from]!.map((row) => ({ ...row, ...added(to) })), `${from} is ${to}, with its rows`);
   }
@@ -209,7 +209,7 @@ test("the arc's handoff migration gives every worker from before it no handoff, 
 
   const handoff = arcMigrations.findIndex((sql) => sql.includes("ADD COLUMN handoff"));
   const db = new DatabaseSync(path);
-  db.exec(`BEGIN; ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; UPDATE arc_schema SET version = ${handoff}; COMMIT`);
+  db.exec(`BEGIN; ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_fence; ALTER TABLE workers DROP COLUMN handback_until; ALTER TABLE workers DROP COLUMN handoff; UPDATE arc_schema SET version = ${handoff}; COMMIT`);
   const before = new DatabaseSync(":memory:");
   migrate(before, { main: migrations, arc: arcMigrations.slice(0, handoff) });
   const objects = (d: DatabaseSync) => d.prepare("SELECT type, name, tbl_name, replace(sql, '\"', '') AS sql FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name").all();
@@ -228,7 +228,32 @@ test("the arc's handoff migration gives every worker from before it no handoff, 
   after.close();
   const raw = new DatabaseSync(path);
   t.after(() => raw.close());
-  assert.deepEqual(rows(raw), old.map((row) => ({ ...row, handoff: null, handback_until: null })));
+  assert.deepEqual(rows(raw), old.map((row) => ({ ...row, handoff: null, handback_until: null, handback_fence: null })));
+});
+
+test("the arc's handback fence migration gives a fence set before it an ID, and no other worker or archive one", async (t) => {
+  const path = join(await tempDir("nexus-schema-fence-", t), "registry.db");
+  const seeded = seedRegistry(openRegistry(path));
+  const fenced = addThread(seeded, { workerPrompt: "fix it" });
+  const started = addThread(seeded, { workerPrompt: "review it" });
+  for (const { id } of [fenced, started]) {
+    seeded.threads.moveWorker(id, { to: "starting", session: "s1" });
+    seeded.threads.moveWorker(id, { to: "started" });
+  }
+  seeded.threads.fenceWorker(fenced.id, 5_000);
+  seeded.threads.setThreadStatus(started.id, "archived");
+  seeded.close();
+
+  const migration = arcMigrations.findIndex((sql) => sql.includes("ADD COLUMN handback_fence"));
+  assert.equal(migration, arcMigrations.length - 1, "the rewind below undoes it and nothing after it");
+  const db = new DatabaseSync(path);
+  db.exec(`BEGIN; ALTER TABLE thread_archives DROP COLUMN handback; ALTER TABLE workers DROP COLUMN handback_fence; UPDATE arc_schema SET version = ${migration}; COMMIT`);
+  db.close();
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  assert.match(after.threads.worker(fenced.id)!.handback?.fence ?? "", /^[0-9a-f]{32}$/);
+  assert.equal(after.threads.worker(started.id)!.handback, undefined);
+  assert.equal(after.threads.thread(started.id)!.handback, undefined);
 });
 
 test("the arc's owner migration sums each day's usage by the owner of each call's thread, and a call no longer recorded under the operator", async (t) => {

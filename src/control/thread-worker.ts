@@ -5,6 +5,7 @@
  */
 import { inlinePromptChars, promptFile, promptPointer } from "../protocol/commands.ts";
 import { claudeLaunchesDir, claudeTurn } from "../../images/pylon/nexus-contract.ts";
+import { randomUUID } from "node:crypto";
 import type { ThreadId } from "../foundation/ids.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
@@ -54,12 +55,13 @@ export type WorkerMove = { to: "pending" } | { to: "starting"; session: string }
 /**
  * A worker thread's worker. `session` is the session its launch opened, null until the launch names
  * one. `handoff` is what a handoff's start gave it, with the session its launch will open, and absent for any other.
- * A worker handing back has a session, and `handback` says until when its fence holds.
+ * A worker handing back has a session, and `handback` says until when its fence holds and the fence's ID, which a
+ * renewal keeps and the handback's end names.
  */
 export type ThreadWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null; handoff?: WorkerHandoff } & (
   | { state: "seeding" | "pending" | "starting" | "started"; message?: undefined; handback?: undefined }
   | { state: "stalled" | "failed"; message: string; handback?: undefined }
-  | { state: "handing-back"; session: string; message?: undefined; handback: { until: number } });
+  | { state: "handing-back"; session: string; message?: undefined; handback: { until: number; fence: string } });
 
 /** The states a handback's fence takes a worker from: one whose launch answered, or one fenced already, which the fence renews. */
 const fenceable = ["started", "stalled", "failed", "handing-back"] as const satisfies readonly WorkerState[];
@@ -120,16 +122,16 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
   db.hold(holding);
 
   function worker(thread: ThreadId): ThreadWorker | undefined {
-    const row = sql("SELECT harness, prompt, state, message, model, session, handoff, handback_until FROM workers WHERE thread = ?").get(thread);
+    const row = sql("SELECT harness, prompt, state, message, model, session, handoff, handback_until, handback_fence FROM workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
   /** The worker of each of `threads` that is one, in one read. */
-  const workersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff, handback_until FROM workers
+  const workersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff, handback_until, handback_fence FROM workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ThreadWorker {
     const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null, ...row.handoff === null ? {} : { handoff: JSON.parse(row.handoff as string) as WorkerHandoff } };
     const state = row.state as WorkerState;
-    if (state === "handing-back") return { ...worker, state, session: row.session as string, handback: { until: row.handback_until as number } };
+    if (state === "handing-back") return { ...worker, state, session: row.session as string, handback: { until: row.handback_until as number, fence: row.handback_fence as string } };
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
   }
   /** The thread's worker as one fence or lift changed it, with its thread's reconcile and attention. */
@@ -303,13 +305,14 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
       });
     },
     /**
-     * Fences the worker for a handback until `until`, or renews its fence. Answers false, changing nothing, for a worker
-     * with no session or one whose launch has not answered.
+     * Fences the worker for a handback until `until`, with a new ID, or renews its fence, which keeps its ID. Answers
+     * false, changing nothing, for a worker with no session or one whose launch has not answered.
      */
     fenceWorker(thread: ThreadId, until: number): boolean {
       return transaction(() => {
-        const changed = sql(`UPDATE workers SET state = 'handing-back', message = NULL, handback_until = ?
-          WHERE thread = ? AND session IS NOT NULL AND state IN (SELECT value FROM json_each(?))`).run(until, thread, JSON.stringify(fenceable)).changes === 1;
+        const changed = sql(`UPDATE workers SET state = 'handing-back', message = NULL, handback_until = ?,
+          handback_fence = CASE WHEN state = 'handing-back' THEN handback_fence ELSE ? END
+          WHERE thread = ? AND session IS NOT NULL AND state IN (SELECT value FROM json_each(?))`).run(until, randomUUID(), thread, JSON.stringify(fenceable)).changes === 1;
         if (changed) fenceChanged(thread);
         return changed;
       });
@@ -320,7 +323,7 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
      */
     liftFence(thread: ThreadId, notice?: Extract<WorkerEntry, { kind: "notice" }>): boolean {
       return transaction(() => {
-        if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back'").run(thread).changes !== 1) return false;
+        if (sql("UPDATE workers SET state = 'started', handback_until = NULL, handback_fence = NULL WHERE thread = ? AND state = 'handing-back'").run(thread).changes !== 1) return false;
         if (notice !== undefined) sql("INSERT INTO worker_entries (thread, seq, entry) SELECT ?, coalesce(max(seq) + 1, 0), ? FROM worker_entries WHERE thread = ?").run(thread, JSON.stringify(notice), thread);
         fenceChanged(thread);
         return true;
@@ -330,7 +333,7 @@ export function threadWorkerStore(db: Db, on: WorkerThread) {
     fencesEndedBy: (now: number): ThreadId[] => sql("SELECT thread FROM workers WHERE state = 'handing-back' AND handback_until <= ? ORDER BY thread").all(now).map((r) => r.thread as ThreadId),
     /** Lifts the thread's fence, as liftFence does, if it ended by `now`. Answers false, changing nothing, for any other. */
     liftEndedFence: (thread: ThreadId, now: number): boolean => transaction(() => {
-      if (sql("UPDATE workers SET state = 'started', handback_until = NULL WHERE thread = ? AND state = 'handing-back' AND handback_until <= ?").run(thread, now).changes !== 1) return false;
+      if (sql("UPDATE workers SET state = 'started', handback_until = NULL, handback_fence = NULL WHERE thread = ? AND state = 'handing-back' AND handback_until <= ?").run(thread, now).changes !== 1) return false;
       fenceChanged(thread);
       return true;
     }),

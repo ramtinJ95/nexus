@@ -471,7 +471,10 @@ export const arcMigrations: Migrations = [
   // When a handback's fence of the worker lifts (contract/handback.ts), set while its state is `handing-back` and null
   // otherwise. One-way: a control plane from before cannot read a worker that hands back.
   `ALTER TABLE workers ADD COLUMN handback_until INTEGER;`,
-  // The ID of the handback whose end made the archive (contract/handback.ts), and null for every other archive.
-  // One-way: a control plane from before refuses a registry ahead of it.
-  `ALTER TABLE thread_archives ADD COLUMN handback TEXT;`,
+  // The ID of a handback's fence (contract/handback.ts), set while the worker's state is `handing-back` and null
+  // otherwise, and the ID of the fence whose end made an archive, null for every other archive. A fence set before has
+  // one from here on. One-way: a control plane from before refuses a registry ahead of it.
+  `ALTER TABLE workers ADD COLUMN handback_fence TEXT;
+   UPDATE workers SET handback_fence = lower(hex(randomblob(16))) WHERE state = 'handing-back';
+   ALTER TABLE thread_archives ADD COLUMN handback TEXT;`,
 ];
