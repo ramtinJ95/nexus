@@ -3,8 +3,9 @@ name: nexus
 description: >-
   Operate Nexus threads and pylons via the Mac `nexus` CLI, Herdr (`hc`/`herdr-app`),
   or the webview dashboard. Use when inspecting, attaching to, starting, steering,
-  reviewing, or troubleshooting Nexus work, or when asked to move or hand off the
-  work in the current checkout to Nexus.
+  reviewing, or troubleshooting Nexus work, when asked to move or hand off the
+  work in the current checkout to Nexus, or when asked to bring a thread's work
+  back to this machine.
 ---
 
 # Nexus
@@ -54,6 +55,21 @@ nexus handoff --message "<what to do next, in the user's words>"   # from anywhe
 3. **Then stop working locally.** The conversation continues in the thread's pylon with your history, so do not edit, commit, or run anything more for the task in this checkout. Report the thread ID, `nexus watch <thread>`, and what was not carried (ignored files such as `node_modules` and `.env`, stashes, other branches, the local environment), then end your turn.
 
 Only Claude Code, Codex, Antigravity and Pi sessions move with their conversation, and a Codex session only when Codex's interactive terminal made it, not `codex exec`. From another harness, say so and offer `nexus handoff --agent <agent> --message "<brief>"`, which moves the checkout alone to a new worker that starts on the brief.
+
+## Bringing a Thread's Work Back: `nexus handback`
+
+When the user asks to bring a thread's work back to this machine ("bring this thread back to my laptop", "hand it back", "continue it here"):
+
+```sh
+nexus handback <thread>   # in a checkout of the thread's project; allow 10 minutes
+```
+
+1. **Check first, silently.** `nexus show <thread>` names the worker. Only a Claude Code worker's thread can be handed back. Another agent's worker is refused with exit 5, and a thread with no worker with exit 64. The checkout must have nothing new in it: clean, the one the thread was handed off from, unchanged, or as the last handback of the thread left it. Otherwise add `--worktree <new folder>` rather than commit or stash the user's changes.
+   _Done when you know the thread ID and the folder the work lands in._
+2. **Run it once, from your own Bash tool.** It stops the thread's worker, brings back the branch with its unpushed commits, staged and unstaged changes, untracked files that are not ignored, and the Claude Code conversation, lands them, and archives the thread. Add `--keep` only when the user wants the thread to go on, and `--message "<next step>"` when the user named one.
+   _Done when it exits 0 and prints `Handed back <thread> to <host>:<path>`, or says the work was there or handed back already._
+3. **If it fails**, read the message, which says what to do: exit 64 names a fix here (`--worktree DIR`, `--branch NAME`, a path to move aside), and exit 1 from the pylon's snapshot names a fix there, or `--path P` when no single pylon worktree differs from origin. If it was cut off, run the same command again: it finishes where it stopped. If the user gives up, `nexus handback --cancel <thread>` lets the worker go on.
+4. **Hand the resume to the user.** Inside an agent it prints `cd <folder> && claude --resume <id> '<prompt>'` instead of starting Claude Code. Give the user that command to run in a terminal. When it printed `conversation not carried: <why>` instead, only the checkout came, so report that. Say what stayed in the pylon: ignored files such as `node_modules` and `.env`, untracked links that point outside the worktree, services, previews and processes. Do not resume that conversation yourself or go on with its task in this session.
 
 ## Inspecting & Attaching to Threads
 

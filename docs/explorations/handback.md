@@ -1,6 +1,6 @@
 # Handback: moving a thread's work from Nexus back to a laptop
 
-B1, the fence, landed in #968. B2, `nexus handback` for the checkout alone, landed in #975. B3, the Claude Code conversation and its resume, is in progress in the pull request that changes this line (branch `feat/handback-conversation`).
+B1, the fence, landed in #968. B2, `nexus handback` for the checkout alone, landed in #975. B3, the Claude Code conversation and its resume, landed in #978. B4, the docs, landed in the pull request that changes this line (branch `docs/handback`). Where the code differs from this plan, [Handing work back](../cli.md#handing-work-back) describes what shipped. One difference is that the control plane refuses a handback of any worker but Claude Code's, where step 5 planned to carry the checkout alone.
 
 Written on 2026-12-17 against Nexus at `89adb036`, then revised the same day after an interrogation by three adversaries. Nothing here is built. Labels: **read** is from the code at that commit. **Measured** is a probe run on 2026-12-17 against the live control plane (nexus 0.108.0) and thread `th-2eb3e24fb059`, or a local git repro. **Inferred** is neither.
 
