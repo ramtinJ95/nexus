@@ -55,7 +55,7 @@ async function snapshotIn(connect: (path: string) => Promise<import("ws").WebSoc
 
 /**
  * Sets the fence, and asks again until the worker's session is stopped. `set` is told the fence's ID once the first
- * begin answers it. A later begin that answers another fence found this one lifted, so it fails.
+ * begin answers it, and each later begin names it, so one after a cancel is refused instead of setting another.
  */
 function fence(api: Api, io: Io, thread: string, set: (fence: string) => void): Promise<HandbackFence & { fence: string }> {
   let last: HandbackFence | undefined;
@@ -65,20 +65,19 @@ function fence(api: Api, io: Io, thread: string, set: (fence: string) => void): 
     timedOut: () => new CliError("failed", `the worker of thread ${thread} had not stopped ${stopWaitMs / 1000} s after the handback began, so nothing was copied`),
     shown: { to: io.stderr, state: () => last && `Waiting for the worker of ${thread} to stop`, stopped: () => `Stopped waiting. The worker of ${thread} stays fenced until ${new Date(last?.until ?? Date.now()).toLocaleTimeString()}, or until \`nexus handback --cancel ${thread}\`` },
   }, async () => {
-    const answer = last = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin" } });
+    const answer = last = await request(api, handbackRoutes.handback, { thread, body: first === undefined ? { phase: "begin" } : { phase: "begin", fence: first } });
     if (answer.fence === null) throw new CliError("failed", `the control plane answered the handback's begin of ${thread} with no fence, so nothing was copied`);
     if (first === undefined) set(first = answer.fence);
-    if (answer.fence !== first) throw new CliError("failed", `the handback fence of ${thread} was lifted while its worker stopped, and another was set, so nothing was copied`);
     return answer.stopped ? { ...answer, fence: answer.fence } : undefined;
   });
 }
 
 /**
  * Keeps the fence up while the work moves: it asks again a third of the way to the fence's end, which is on the control
- * plane's clock, so at least each second and at most each third of a fence whichever way this clock is off. Before each
- * ask it checks that the fence still holds, since a begin after a cancel, or after the fence's end passed, would set a
- * new one over a worker that ran meanwhile. `held` throws once the fence lifted or an ask failed; `stop` asks no more,
- * and waits for an ask under way, so none lands after an end or a cancel.
+ * plane's clock, so at least each second and at most each third of a fence whichever way this clock is off. Each ask
+ * names the fence, so one after a cancel, or after the fence's end passed, is refused instead of setting a new fence over
+ * a worker that ran meanwhile. `held` throws once the fence lifted or an ask failed; `stop` asks no more, and waits for
+ * an ask under way, so none lands after an end or a cancel.
  */
 function holding(api: Api, thread: string, first: HandbackFence & { fence: string }) {
   let failed: Error | null = null;
@@ -94,9 +93,7 @@ function holding(api: Api, thread: string, first: HandbackFence & { fence: strin
   };
   const renew = () => {
     asking = (async () => {
-      await lapsed();
-      const fence = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin" } });
-      if (fence.fence !== first.fence) throw new Error("its fence was lifted and set again");
+      const fence = await request(api, handbackRoutes.handback, { thread, body: { phase: "begin", fence: first.fence } });
       if (!fence.stopped) throw new Error("its worker's session runs again");
       until = fence.until;
       later(fence.until);

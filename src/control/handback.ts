@@ -131,14 +131,18 @@ export function workerHandback({ registry, probes, wake, log }: {
   };
 
   return {
-    /** Sets or renews the fence of the thread's worker, which the person's waiting on it keeps up, and pushes the stop of its session on. */
-    begin: (t: Thread): Promise<HandbackFence> => queue.run(t.id, async () => {
+    /**
+     * Sets or renews the fence of the thread's worker, which the person's waiting on it keeps up, and pushes the stop of
+     * its session on. Given `fence`, it only renews that fence, and refuses once it lifted.
+     */
+    begin: (t: Thread, fence?: string): Promise<HandbackFence> => queue.run(t.id, async () => {
       // A begin that waited behind an end finds its thread archived.
       const status = registry.threads.thread(t.id)?.status;
       if (status === undefined || !isOpenStatus(status)) throw new Refusal("conflict", `thread ${t.id} is ${status ?? "gone"}, so its work cannot be handed back`);
       const worker = registry.threads.worker(t.id);
       const driver = worker === undefined ? undefined : threadWorkerDriver(registry, t, worker.harness);
       if (driver?.kind === "acp") throw new Refusal("conflict", `thread ${t.id}'s ${driver.shortName} worker runs behind the ACP bridge, whose cancel does not stop the prompts it queued, so a handback cannot stop it yet`);
+      if (fence !== undefined && worker?.handback?.fence !== fence) throw new Refusal("conflict", `the handback fence of thread ${t.id}'s worker this begin renews was lifted, so it sets no other`);
       const until = registry.now() + fenceMs;
       if (!registry.threads.fenceWorker(t.id, until)) throw new Refusal("conflict", unfenceable(t, registry.threads.worker(t.id)!));
       registry.threads.recordActivity(t.id, { human: registry.now() });

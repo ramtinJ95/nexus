@@ -446,32 +446,37 @@ test("a landing that died is finished only where it began, on the branch it bega
   assert.deepEqual(await factsOf(dir), await factsOf(h.ends.pylon.repo));
 });
 
-test("a run whose fence was replaced while its worker stopped copies nothing, and leaves the fence that replaced it", async (t) => {
-  const h = await handbackSetup(t);
-  const handbacks = workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail });
-  let replaced: string | null = null;
+/** Answers the sweeps of the begins as `first` has the first, and the rest as having killed nothing. */
+function sweeping(h: Awaited<ReturnType<typeof handbackSetup>>, first: () => string) {
   let sweeps = 0;
   h.s.probeAnswers(async (command: PylonCommand): Promise<CommandResult> => {
     if (command.kind === "interrupt-worker") return { kind: "interrupt-worker", outcome: "interrupted" };
     if (command.kind !== "exec") return assert.fail(`unexpected ${command.kind}`);
-    if (sweeps++ === 0) {
-      // The first sweep kills a process, so the first begin is not stopped, and another run replaces the fence behind it.
+    return { kind: "exec", exitCode: 0, output: sweeps++ === 0 ? first() : "0\n", truncated: false };
+  });
+}
+
+for (const replaced of [false, true]) {
+  test(`a run whose fence was lifted while its worker stopped copies nothing, and sets no fence${replaced ? ", and leaves the one another run set" : ""}`, async (t) => {
+    const h = await handbackSetup(t);
+    const handbacks = workerHandback({ registry: h.s.registry, probes: new Map(), wake() {}, log: assert.fail });
+    let other: string | null = null;
+    // The first sweep kills a process, so the first begin is not stopped, and a cancel lands behind it.
+    sweeping(h, () => {
       setImmediate(async () => {
         const thread = h.s.registry.threads.thread(h.thread.id)!;
         await handbacks.cancel(thread);
-        replaced = (await handbacks.begin(thread)).fence;
+        if (replaced) other = (await handbacks.begin(thread)).fence;
       });
-      return { kind: "exec", exitCode: 0, output: "1\n", truncated: false };
-    }
-    return { kind: "exec", exitCode: 0, output: "0\n", truncated: false };
+      return "1\n";
+    });
+    const r = await h.handback();
+    assert.notEqual(r.code, 0, r.stderr);
+    assert.match(r.stderr, new RegExp(`the handback fence of thread ${h.thread.id}'s worker this begin renews was lifted, so it sets no other`));
+    assert.deepEqual([h.worker().state, h.worker().handback?.fence ?? null], replaced ? ["handing-back", other] : ["started", null]);
+    assert.deepEqual(h.execs, [], "nothing ran in the pylon");
   });
-  const r = await h.handback();
-  assert.notEqual(r.code, 0, r.stderr);
-  assert.match(r.stderr, new RegExp(`the handback fence of ${h.thread.id} was lifted while its worker stopped, and another was set, so nothing was copied`));
-  assert.notEqual(replaced, null);
-  assert.deepEqual([h.worker().state, h.worker().handback?.fence], ["handing-back", replaced], "the other run's fence holds");
-  assert.deepEqual(h.execs, [], "nothing ran in the pylon");
-});
+}
 
 test("a run whose fence was replaced while the work moved stops, and leaves the fence that replaced it", async (t) => {
   const h = await handbackSetup(t);
@@ -644,14 +649,14 @@ test("the fence is renewed while the work moves, past the end it had, and a fenc
   assert.ok(h.kinds().filter((kind) => kind === "open-session").length === 0, "the fence never lifted, so the worker's session never came back");
 
   const other = await handbackSetup(t, () => Date.now() - fenceMs + 3_000);
-  // A cancel from another terminal while the work moves: the next renewal sees the fence lifted, and sets none.
+  // A cancel from another terminal while the work moves: the next renewal names the fence, which lifted, so it sets none.
   other.onFetch(async () => {
     assert.equal((await other.s.spawned(["handback", "--cancel", other.thread.id], {}, other.ends.laptop.repo)).code, 0);
     await new Promise((done) => setTimeout(done, 3_000));
   });
   const refused = await other.handback();
   assert.equal(refused.code, 1, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`the handback fence of ${other.thread.id} no longer holds, so its worker may have changed the work since it was copied: its fence was lifted, by a cancel or as its end passed`));
+  assert.match(refused.stderr, new RegExp(`the handback fence of ${other.thread.id} no longer holds, so its worker may have changed the work since it was copied: the handback fence of thread ${other.thread.id}'s worker this begin renews was lifted, so it sets no other`));
   assert.equal(other.worker().state, "started", "no renewal fenced the worker again");
   assert.equal(await other.ends.laptop.git("symbolic-ref", "--short", "HEAD"), "main", "nothing landed");
   assert.equal(await other.ends.laptop.git("for-each-ref", `refs/nexus/handback/${other.thread.id}/landing`), "");
