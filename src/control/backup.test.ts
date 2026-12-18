@@ -299,8 +299,10 @@ test("restore on a stopped control plane puts back the backed-up state with its 
   const live = new DatabaseSync(m.paths.db);
   live.exec("PRAGMA wal_autocheckpoint = 0");
   live.prepare("DELETE FROM projects WHERE id = 'before'").run();
-  const stale = await readFile(`${m.paths.db}-wal`);
+  const [unchecked, stale] = [await readFile(m.paths.db), await readFile(`${m.paths.db}-wal`)];
   live.close();
+  // The deletion is in the WAL alone, as a crash before a checkpoint leaves it.
+  await writeFile(m.paths.db, unchecked);
   await writeFile(`${m.paths.db}-wal`, stale);
   await writeFile(m.paths.credentials, '{"deviceId":"later","credentials":{}}\n');
   await chmod(join(m.etc, "secrets.env"), 0o644);
@@ -316,8 +318,9 @@ test("restore on a stopped control plane puts back the backed-up state with its 
   const db = kept.find((k) => /\/registry\.db\.replaced-[^/]*Z$/.test(k))!;
   assert.deepEqual(kept.filter((k) => !k.includes("/harness.sqlite.replaced-")), [db, `${db}-wal`], "only databases are kept, each with what SQLite kept beside it");
   assert.deepEqual(await readFile(`${db}-wal`), stale);
-  const replaced = new DatabaseSync(db);
-  assert.equal((replaced.prepare("SELECT count(*) AS n FROM projects WHERE id IN ('before', 'after')").get() as { n: number }).n, 1, "the registry it replaced opens with its WAL: after, without before");
+  const replaced = openRegistry(db);
+  assert.ok(replaced.projects.project("after" as ProjectId));
+  assert.equal(replaced.projects.project("before" as ProjectId), undefined, "the registry it replaced opens with the deletion only its WAL held");
   replaced.close();
   assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"d","credentials":{"openai":{}}}\n');
   assert.equal(await mode(m.paths.credentials), 0o600);
@@ -601,8 +604,9 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   const live = new DatabaseSync(m.paths.storage);
   live.exec("PRAGMA wal_autocheckpoint = 0");
   live.exec(`UPDATE durable_schema SET version = ${harnessSchema + 1}`);
-  const stale = await readFile(`${m.paths.storage}-wal`);
+  const [unchecked, stale] = [await readFile(m.paths.storage), await readFile(`${m.paths.storage}-wal`)];
   live.close();
+  await writeFile(m.paths.storage, unchecked);
   await writeFile(`${m.paths.storage}-wal`, stale);
   await writeFile(`${m.paths.storage}-shm`, "stale");
   await chmod(m.paths.storage, 0o600);
@@ -627,6 +631,9 @@ test("a restore of one file puts back harness.sqlite's bytes, mode and owner ove
   assert.deepEqual(await readFile(`${aside}-wal`), stale, "with the WAL that held the later migration");
   assert.equal(await readFile(`${aside}-shm`, "utf8"), "stale");
   assert.equal((await stat(aside)).mode & 0o7777, 0o600, "as private as it was");
+  const opened = new DatabaseSync(aside);
+  assert.equal((opened.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get() as { version: number }).version, harnessSchema + 1, "it opens with the migration only its WAL held");
+  opened.close();
   assert.equal(await readFile(m.paths.credentials, "utf8"), '{"deviceId":"later","credentials":{}}\n', "another file of the backup stays as it is");
   const registry = openRegistry(m.paths.db);
   assert.ok(registry.projects.project("after" as ProjectId), "the registry keeps what was recorded after the backup");
