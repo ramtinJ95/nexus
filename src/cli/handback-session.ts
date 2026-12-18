@@ -65,20 +65,30 @@ async function digestOf(file: string, limit?: number): Promise<{ bytes: number; 
 /**
  * Puts the transcript the snapshot measured at `file`, through `<file>.part`, which is renamed only once its size and
  * SHA-256 are the pylon's. A `file` that already holds it is kept. One that holds the start of it, as an earlier
- * handback with --keep placed, is replaced. One that holds anything else, as a conversation resumed here since, is
- * refused, and nothing here changes.
+ * handback with --keep placed, is replaced. One that holds anything else as the copy ends, as a conversation resumed
+ * here does, is refused, and nothing here changes.
  */
 export async function placeConversation(connect: (path: string) => Promise<WebSocket>, thread: string, conversation: HandbackConversation, file: string): Promise<void> {
-  const had = await digestOf(file).catch((err: NodeJS.ErrnoException) => {
+  const at = () => digestOf(file).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return null;
     throw err;
   });
+  const had = await at();
   if (had !== null && had.bytes === conversation.bytes && had.sha256 === conversation.sha256) return;
   await mkdir(dirname(file), { recursive: true });
   const part = `${file}.part`;
   const out = createWriteStream(part);
+  let ws: WebSocket | undefined;
+  // A file that cannot be written ends the copy, which then fails with why.
+  let unwritten: Error | null = null;
+  out.on("error", (err) => {
+    unwritten = err;
+    ws?.terminate();
+  });
   try {
-    const code = await pipe(await connect(execPath(thread, `head -c ${conversation.bytes} ${shellQuote(conversation.file)}`)), `the copy of the conversation of ${thread}`, Readable.from([]), out);
+    ws = await connect(execPath(thread, `head -c ${conversation.bytes} ${shellQuote(conversation.file)}`));
+    if (unwritten !== null) ws.terminate();
+    const code = await pipe(ws, `the copy of the conversation of ${thread}`, Readable.from([]), out);
     out.end();
     await finished(out);
     if (code !== 0) throw new CliError("failed", `the copy of ${conversation.file} from the pylon of ${thread} exited ${code}, so the conversation was not placed. Run nexus handback again`);
@@ -86,14 +96,17 @@ export async function placeConversation(connect: (path: string) => Promise<WebSo
     if (got.bytes !== conversation.bytes || got.sha256 !== conversation.sha256) {
       throw new CliError("failed", `the copy of ${conversation.file} from the pylon of ${thread} is ${got.bytes} bytes with SHA-256 ${got.sha256}, and the pylon measured ${conversation.bytes} bytes with SHA-256 ${conversation.sha256}, so the conversation was not placed. Run nexus handback again`);
     }
-    if (had !== null && (had.bytes > conversation.bytes || (await digestOf(part, had.bytes)).sha256 !== had.sha256)) {
+    // Read again as the copy ends, since a session resumed here may have written to it meanwhile.
+    const now = await at();
+    if (now !== null && (now.bytes > conversation.bytes || (await digestOf(part, now.bytes)).sha256 !== now.sha256)) {
       throw new UsageError(`${file} holds a conversation that is not the start of the thread's, as one resumed here after an earlier handback does, and placing the thread's would overwrite it. Move it aside, then run nexus handback again`);
     }
     await rename(part, file);
   } catch (err) {
     out.destroy();
     await rm(part, { force: true });
-    throw err;
+    if (unwritten === null) throw err;
+    throw new CliError("failed", `the conversation could not be written to ${part}, so it was not placed: ${(unwritten as Error).message}`);
   }
 }
 

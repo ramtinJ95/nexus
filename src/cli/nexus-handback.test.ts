@@ -7,7 +7,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -957,4 +957,50 @@ test("--message goes with no --cancel", async (t) => {
   const r = await h.handback(["--cancel", "--message", "go"]);
   assert.equal(r.code, 64, r.stderr);
   assert.match(r.stderr, /--cancel lifts a fence and copies nothing, so it takes no other flag/);
+});
+
+test("a conversation that cannot be written here, or that a session here writes to while it copies, is refused before the landing, and the fence lifts", async (t) => {
+  const h = await handbackSetup(t);
+  await h.transcript('{"n":1}\n');
+  const file = h.placed(h.ends.laptop.repo);
+  const before = await factsOf(h.ends.laptop.repo);
+  await mkdir(dirname(file), { recursive: true });
+  await chmod(dirname(file), 0o555);
+  const unwritable = await h.handback();
+  await chmod(dirname(file), 0o755);
+  assert.equal(unwritable.code, 1, unwritable.stderr);
+  assert.match(unwritable.stderr, new RegExp(`the conversation could not be written to ${file}\\.part, so it was not placed: EACCES[^\n]*\nThe fence of th-[0-9a-f]+ is lifted, and its worker goes on\\.`));
+  assert.deepEqual(await factsOf(h.ends.laptop.repo), before, "nothing landed");
+  assert.equal(h.worker().state, "started");
+
+  const dir = join(h.ends.root, "landed");
+  const kept = h.placed(dir);
+  assert.equal((await h.handback(["--worktree", dir, "--keep"])).code, 0);
+  await h.transcript('{"n":1}\n{"n":2}\n');
+  // A session resumed here writes a turn while the thread's longer conversation is on its way.
+  h.onCopy((line) => {
+    appendFileSync(kept, '{"here":2}\n');
+    return line;
+  });
+  const raced = await h.handback(["--worktree", dir, "--keep"]);
+  assert.equal(raced.code, 64, raced.stderr);
+  assert.match(raced.stderr, /holds a conversation that is not the start of the thread's/);
+  assert.equal(await readFile(kept, "utf8"), '{"n":1}\n{"here":2}\n');
+});
+
+test("a copy that fails after a --keep landing leaves that landing known, so the rerun lands what the thread has since", async (t) => {
+  const h = await handbackSetup(t);
+  await h.transcript('{"n":1}\n');
+  assert.equal((await h.handback(["--keep"])).code, 0);
+  // The thread goes on: its work and its conversation change.
+  await writeFile(join(h.ends.pylon.repo, "untracked.txt"), "newer\n");
+  await h.transcript('{"n":1}\n{"n":2}\n');
+  h.onCopy((line) => `${line} | tr 1 9`);
+  const bad = await h.handback(["--keep"]);
+  assert.equal(bad.code, 1, bad.stderr);
+  h.onCopy((line) => line);
+  const done = await h.handback(["--keep"]);
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(await factsOf(h.ends.laptop.repo), await factsOf(h.ends.pylon.repo));
+  assert.equal(await readFile(h.placed(h.ends.laptop.repo), "utf8"), '{"n":1}\n{"n":2}\n');
 });

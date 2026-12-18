@@ -207,8 +207,6 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
       const worker = shown.worker;
       if (worker === undefined) throw new UsageError(`thread ${thread} has no worker, so it has no work to hand back`);
       const label = known.find((h) => h.id === worker.harness)?.label ?? worker.harness;
-      let notCarried = notCarriedWhy(worker, label);
-      const session = notCarried === null ? worker.session : null;
       const given = str(v, "worktree");
       const dir = given === undefined ? top : await realDir(resolve(cwd, given));
       // A landing that did not finish is finished where it began, on its branch, and nowhere else.
@@ -248,20 +246,25 @@ export const handbackCommands: Readonly<Record<string, Command>> = {
         let landed: "now" | "before" = "now";
         /** The ID of the conversation placed here, and what its resume is told once the work landed. */
         let placed: string | null = null;
+        let notCarried: string | null = null;
         let resume: Resume | null = null;
         // An end recorded here stands for a landing that finished, so none is left while the checkout moves.
         const unrecordEnd = () => git(top, ["update-ref", "-d", refsOf(thread).end]);
         try {
+          // The session as the fence stopped it, since a worker that was starting may have taken one since it was shown.
+          const stopped = (await request(api, threadRoutes.show, { thread })).worker!;
+          notCarried = notCarriedWhy(stopped, label);
+          const session = notCarried === null ? stopped.session : null;
           snap = await snapshotIn(connect, thread, str(v, "path") ?? null, session === null ? null : pylonTranscript(session));
-          await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
-          await lease.held();
-          // Copied before the landing, so a failure leaves the folder as it was, and while the fence holds the pylon up.
+          // Copied while the fence holds the pylon up, and before the fetch, so a failure leaves this repository's refs and
+          // the landing folder as they were, and a rerun after one that landed with --keep still knows that landing.
           if (session !== null && snap.conversation === null) notCarried = `the pylon has no transcript of ${label} session ${session}`;
           if (session !== null && snap.conversation !== null) {
             placed = resumeId(thread, session);
             await placeConversation(connect, thread, snap.conversation, transcriptHere(io.env, claude, dir, placed));
-            await lease.held();
           }
+          await fetchSnapshot(top, thread, snap, await execCommand(v, io.env));
+          await lease.held();
           if (begun !== null) {
             if (!sameState(begun.git, snap.git)) {
               throw new UsageError(`a handback of ${thread} began landing another state of the thread in ${dir}, and the thread has changed since, as after its fence was lifted. ${dir} holds part of that landing: look it over, then delete ${refsOf(thread).landing} with git update-ref -d, and run nexus handback again`);
