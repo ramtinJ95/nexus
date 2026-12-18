@@ -351,7 +351,8 @@ test("a handback killed after any step is finished by the next run, which lands 
   const crashes: [string, Crash][] = [
     ["the fence", { snapshot: true }], ["the snapshot", { before: "^fetch " }], ["the fetch", { after: "^fetch " }],
     ["the landing ref", { after: "^update-ref refs/[^ ]+/landing " }], ["the checkout", { after: "^checkout --quiet --force -B" }], ["the working tree", { after: "^read-tree --reset -u" }],
-    ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }], ["the end", { before: "^update-ref refs/[^ ]+/ended " }],
+    ["the clean", { after: "^clean -fdq" }], ["the index", { after: "^read-tree [0-9a-f]{40}$" }],
+    ["the record of the end it sends", { after: "^update-ref refs/[^ ]+/ending " }], ["the end", { before: "^update-ref refs/[^ ]+/ended " }],
     ["the ended mark", { before: "^update-ref -d refs/[^ ]+/landing$" }], ["the landing", { after: "^update-ref -d refs/[^ ]+/landing$" }],
   ];
   for (const [step, crash] of crashes) {
@@ -361,19 +362,14 @@ test("a handback killed after any step is finished by the next run, which lands 
       const killed = await h.handback([], crash);
       assert.equal(killed.code, null, `the run was killed: ${killed.stderr}`);
       if (h.status() !== "archived") assert.equal(h.worker().state, "handing-back", "a crash before the end leaves the fence up");
-      if (step === "the end") {
-        // Archived, with no end recorded here: nothing tells it from an archive by hand, so it is refused with the way out.
-        const refused = await h.handback();
-        assert.equal(refused.code, 64, refused.stderr);
-        assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it\\. A landing of it began in ${h.ends.laptop.repo}, which holds part of it or all\\. \`nexus unarchive ${h.thread.id}\` brings it back, and then nexus handback finishes the landing`));
-        assert.equal((await h.s.nexus(["unarchive", h.thread.id])).code, 0);
-      }
       const done = await h.handback();
       assert.equal(done.code, 0, done.stderr);
       assert.deepEqual(await factsOf(h.ends.laptop.repo), pylon);
       assert.equal(await readFile(join(h.ends.laptop.repo, "node_modules", "kept.txt"), "utf8"), "the laptop's own\n");
       assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/landing`), "");
+      assert.equal(await h.ends.laptop.git("for-each-ref", `refs/nexus/handback/${h.thread.id}/ending`), "");
       assert.equal(h.status(), "archived");
+      assert.equal((await h.handback()).code, 0, "a run after it says it was handed back already");
     });
   }
 });
@@ -586,17 +582,18 @@ test("a rerun after a crash finishes over ignored files whose folder the landing
 });
 
 test("the fence is renewed while the work moves, past the end it had, and a fence lifted meanwhile stops the landing and is not set again", async (t) => {
-  // The control plane's clock runs a fence short of this one, so each fence ends, as this clock sees it, 3 s after it is set or renewed.
-  const clock = () => Date.now() - fenceMs + 3_000;
+  // The control plane's clock runs a fence short of this one, so each fence ends, as this clock sees it, 10 s after it is
+  // set or renewed, and is renewed each 3 s or so: wide enough for a slow renewal on a loaded machine.
+  const clock = () => Date.now() - fenceMs + 10_000;
   const h = await handbackSetup(t, clock);
   let left = 0;
   h.onSnapshot(async () => {
-    await new Promise((done) => setTimeout(done, 6_000));
+    await new Promise((done) => setTimeout(done, 12_000));
     left = h.worker().handback!.until - Date.now();
   });
   const done = await h.handback();
   assert.equal(done.code, 0, done.stderr);
-  assert.ok(left > 0, `6 s into the move, the fence set to end 3 s after its begin had not ended, as this clock sees it: ${left} ms left`);
+  assert.ok(left > 0, `12 s into the move, the fence set to end 10 s after its begin had not ended, as this clock sees it: ${left} ms left`);
   assert.equal(h.status(), "archived");
   assert.deepEqual(await factsOf(h.ends.laptop.repo), await factsOf(h.ends.pylon.repo));
   assert.ok(h.kinds().filter((kind) => kind === "open-session").length === 0, "the fence never lifted, so the worker's session never came back");
@@ -609,7 +606,7 @@ test("the fence is renewed while the work moves, past the end it had, and a fenc
   });
   const refused = await other.handback();
   assert.equal(refused.code, 1, refused.stderr);
-  assert.match(refused.stderr, new RegExp(`the handback fence of ${other.thread.id} no longer holds, so its worker may have changed the work, and it is not landed: its fence was lifted, by a cancel or as its end passed`));
+  assert.match(refused.stderr, new RegExp(`the handback fence of ${other.thread.id} no longer holds, so its worker may have changed the work since it was copied: its fence was lifted, by a cancel or as its end passed`));
   assert.equal(other.worker().state, "started", "no renewal fenced the worker again");
   assert.equal(await other.ends.laptop.git("symbolic-ref", "--short", "HEAD"), "main", "nothing landed");
   assert.equal(await other.ends.laptop.git("for-each-ref", `refs/nexus/handback/${other.thread.id}/landing`), "");
@@ -643,4 +640,18 @@ test("a branch that shares its name with a tag in the pylon lands as that branch
   const again = await h.handback(["--keep"]);
   assert.equal(again.code, 0, again.stderr);
   assert.match(again.stdout, new RegExp(`^${h.thread.id}'s work was in ${host}:${h.ends.laptop.repo} already: branch ${branch} at`));
+});
+
+test("an end recorded as sent does not vouch for an archive made after the fence it held lifted", async (t) => {
+  let ahead = 0;
+  const h = await handbackSetup(t, () => Date.now() + ahead);
+  const killed = await h.handback([], { after: "^update-ref refs/[^ ]+/ending " });
+  assert.equal(killed.code, null, killed.stderr);
+  assert.equal((await h.s.spawned(["handback", "--cancel", h.thread.id], {}, h.ends.laptop.repo)).code, 0);
+  // The worker went on for longer than a fence, and then the thread was archived by hand.
+  ahead = fenceMs + 60_000;
+  assert.equal((await h.s.nexus(["archive", h.thread.id])).code, 0);
+  const refused = await h.handback();
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`thread ${h.thread.id} is archived, and no handback here recorded archiving it`));
 });
