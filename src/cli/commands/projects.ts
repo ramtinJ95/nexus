@@ -4,7 +4,7 @@ import { harnessIdPattern, harnessLogins, workerNames } from "../../protocol/har
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
-import { type Command, type Io, str, strs, resourcesOf, resourceOptions } from "../command.ts";
+import { type Command, type Io, int, str, strs, resourcesOf, resourceOptions } from "../command.ts";
 import { formatError, listText, table } from "../format.ts";
 import { defaultSecondReview, projectRoutes, type HarnessLogin, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 import type { ReviewerSeat } from "../../protocol/roles.ts";
@@ -34,10 +34,16 @@ const pipelines = { off: null, approve: { autoStart: false }, start: { autoStart
 const pipelineText = (p: Project) => p.pipeline == null ? "pipeline off" : p.pipeline.autoStart ? "pipeline starts items" : "pipeline waits for approval";
 const autoReviewText = (project: Project) => {
   const setting = project.autoReview;
-  if (setting == null) return "auto review off";
+  const rounds = project.reviewRounds === undefined ? "" : `, at most ${project.reviewRounds} rounds a pull request`;
+  if (setting == null) return `auto review off${rounds}`;
   const { mode } = setting;
-  return mode === "yolo" ? `auto review and land, waiving holds, for ${setting.enabledBy}` : mode === "land" ? `auto review and land, for ${setting.enabledBy}` : `auto review, set by ${setting.enabledBy}`;
+  return `${mode === "yolo" ? `auto review and land, waiving holds, for ${setting.enabledBy}` : mode === "land" ? `auto review and land, for ${setting.enabledBy}` : `auto review, set by ${setting.enabledBy}`}${rounds}`;
 };
+/** `default` drops the limit. The API refuses a number outside 1 to maxRounds. */
+function reviewRoundsOf(v: Parameters<typeof str>[0]) {
+  const rounds = str(v, "review-rounds");
+  return rounds === undefined ? {} : { reviewRounds: rounds === "default" ? null : int(rounds, "--review-rounds", 0) };
+}
 
 const defaultClaudeModelLabel = defaultClaudeModel.replace(
   /^([a-z]+)-([a-z]+)-(\d+)-(\d+)$/,
@@ -152,6 +158,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "    [--clear-hosts] [--clear-logins] [--clear-secrets] [--git-name NAME --git-email EMAIL | --clear-git-identity]",
       "    [--template-input PATH]... [--clear-template-inputs]   repository files, such as package-lock.json, that key the project's templates with .nexus/setup",
       "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer",
+      "    [--review-rounds N|default]   the most rounds a PR's reviews spend before one that starts on its own needs your word; default, the most any review gets",
       "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own",
       `    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on ${defaultClaudeModelLabel} unless a seat names another model`,
       "    [--reviewer-agent nexus|AGENT[:MODEL]|other-family|default]   who reviews the project's PRs: any harness whose worker can run, such as claude-code; default takes the install's seat",
@@ -165,7 +172,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "clear-hosts": { type: "boolean" }, "clear-logins": { type: "boolean" }, "clear-secrets": { type: "boolean" },
       "template-input": { type: "string", multiple: true }, "clear-template-inputs": { type: "boolean" },
       "git-name": { type: "string" }, "git-email": { type: "string" }, "clear-git-identity": { type: "boolean" },
-      "auto-review": { type: "string" }, pipeline: { type: "string" }, "rules-file": { type: "string" }, "clear-rules": { type: "boolean" },
+      "auto-review": { type: "string" }, "review-rounds": { type: "string" }, pipeline: { type: "string" }, "rules-file": { type: "string" }, "clear-rules": { type: "boolean" },
       "second-reviewer": { type: "string" }, "reviewer-agent": { type: "string" }, "second-reviewer-agent": { type: "string" },
     },
     async run(api, [id], v, _follow, { io }) {
@@ -185,6 +192,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       else if (name !== undefined) patch.gitIdentity = { name, email };
       const auto = autoReviewOf(v);
       if (auto !== undefined) patch.autoReview = auto;
+      Object.assign(patch, reviewRoundsOf(v));
       const items = str(v, "pipeline");
       if (items !== undefined) {
         if (!(items in pipelines)) throw new UsageError("--pipeline takes off, approve or start");
@@ -216,13 +224,13 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
     help: [
       "  nexus project add <id> (<repo-url> | --scratch) [--node N|auto] [--branch B] [--cpus n] [--memory GiB] [--disk GiB]",
       `                    [--allow-host HOST]... [--login ${loginChoices}]... [--secret NAME:HOST[,HOST]...]... [--rules-file PATH|-]`,
-      "                    [--auto-review off|review|land|yolo]",
+      "                    [--auto-review off|review|land|yolo] [--review-rounds N|default]",
     ],
     args: [1, 2],
     options: {
       node: { type: "string" }, branch: { type: "string" }, ...resourceOptions,
       "allow-host": { type: "string", multiple: true }, login: { type: "string", multiple: true }, secret: { type: "string", multiple: true },
-      scratch: { type: "boolean" }, "rules-file": { type: "string" }, "auto-review": { type: "string" },
+      scratch: { type: "boolean" }, "rules-file": { type: "string" }, "auto-review": { type: "string" }, "review-rounds": { type: "string" },
     },
     async run(api, [id, url], v, _follow, { io }) {
       // A forgotten URL must not quietly make a scratch project.
@@ -232,12 +240,14 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       const secrets = strs(v, "secret").map(secretGrantOf);
       const rulesFile = str(v, "rules-file");
       const auto = autoReviewOf(v);
+      // A new project has no limit to drop, so default sends none.
+      const rounds = reviewRoundsOf(v).reviewRounds;
       const [branch, node] = [str(v, "branch"), str(v, "node")];
       const added = await request(api, projectRoutes.add, { body: {
         id: id!, repoUrl, ...branch === undefined ? {} : { defaultBranch: branch }, ...node === undefined ? {} : { defaultNode: node }, ...resources === undefined ? {} : { resources },
         // The API refuses a login it does not know.
         allowedHosts: strs(v, "allow-host"), secrets, logins: strs(v, "login") as HarnessLogin[],
-        ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) },
+        ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) }, ...rounds == null ? {} : { reviewRounds: rounds },
       } });
       // Only an edit records who turned auto review on, so a new project's add cannot name someone else.
       let p = added;
@@ -250,7 +260,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
         }
       }
       const rules = p.standingRules == null ? "" : ", with standing rules";
-      const review = auto == null ? "" : `, ${autoReviewText(p)}`;
+      const review = auto == null && p.reviewRounds === undefined ? "" : `, ${autoReviewText(p)}`;
       const line = p.repoUrl === null ? `Added scratch project ${p.id} on ${p.defaultNode}${rules}${review}` : `Added project ${p.id} (${p.repoUrl}) on ${p.defaultNode}${rules}${review}`;
       return { json: p, text: `${line}${notesText(p)}` };
     },

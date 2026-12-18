@@ -52,6 +52,19 @@ test("a seat, pin or harness set in control.json shows control.json as its sourc
   assert.deepEqual((await s.call("GET", "/v1/config")).body.roles[1], reviewer, "without --project the project's seat does not apply");
 });
 
+test("config shows the round limit of reviews that start on their own: the default, or with --project the project's own until an edit drops it", async (t) => {
+  const s = await testApi(t);
+  await seedApi(s);
+  const fallback = { value: 5, source: "default" };
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.reviewRounds, fallback);
+  assert.deepEqual((await s.call("GET", "/v1/config?project=acme")).body.reviewRounds, fallback);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { reviewRounds: 3 })).status, 200);
+  assert.deepEqual((await s.call("GET", "/v1/config?project=acme")).body.reviewRounds, { value: 3, source: "project" });
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.reviewRounds, fallback, "without --project the project's limit does not apply");
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { reviewRounds: null })).status, 200);
+  assert.deepEqual((await s.call("GET", "/v1/config?project=acme")).body.reviewRounds, fallback);
+});
+
 test("config for a project that does not exist is a 404 that names it", async (t) => {
   const s = await testApi(t);
   assert.deepEqual(await s.call("GET", "/v1/config?project=nosuch"), { status: 404, body: { error: "no project nosuch", code: null, retryable: false } });

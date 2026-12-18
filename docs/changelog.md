@@ -2,6 +2,10 @@
 
 What each version of the API contract and the Mac `nexus` CLI changed, newest first. The top entry is the version in [`src/version.ts`](../src/version.ts), which `nexus --version` prints and the control plane reports. The CLI refuses a control plane older than `minControlVersion` in [`src/cli/config.ts`](../src/cli/config.ts), except in the commands [Version skew](cli.md#version-skew) names, so an entry says what an older control plane does only while that floor is below it, and raising the floor deletes those notes. [`src/docs.test.ts`](../src/docs.test.ts) checks both.
 
+## 0.110.0
+
+Adds optional `reviewRounds` to `Project`, the most rounds a pull request's reviews spend before a review that starts on its own needs the person's word: a whole number from 1 to 5, set by `POST /v1/projects` and `PATCH /v1/projects/<id>`, where null drops it, and by `nexus project add` and `project edit` with `--review-rounds N`, where `default` drops it. Absent, such a review gets the 5 any review gets, as before. `GET /v1/config` answers `reviewRounds`, `{ value, source }`, the project's limit with `?project=` or else the default, and `nexus config show` prints it on its last line, unless the control plane is older and omits it. A review the person starts with `nexus review` is unchanged. A control plane older than 0.110.0 refuses the field with 400, as it refuses any field it does not know.
+
 ## 0.109.0
 
 Adds `nexus login chatgpt-codex`, a one-person install's Codex login, for pylons' pi `openai-codex` provider and the Codex tools: `POST /v1/logins/chatgpt-codex/sign-in` answers `ChatgptSignIn`, and `PUT /v1/logins/chatgpt-codex/sign-in` with `{"url": string}`, the `http://localhost:1455/auth/callback` address the browser lands on, answers `Logins`. On a one-person install `GET /v1/logins` lists `chatgpt-codex` in `set`, and `DELETE /v1/logins/chatgpt-codex` signs it out. A shared install answers 409 to all three, and an older control plane 404 to the sign-in routes.
