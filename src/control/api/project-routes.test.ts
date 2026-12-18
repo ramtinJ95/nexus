@@ -377,17 +377,18 @@ test("grant comparison ignores order and duplicates but detects changed access",
   }
 });
 
-test("project add and edit refuse a grant of the ChatGPT token, which comes with the chatgpt login", async (t) => {
+test("project add and edit refuse a grant of the ChatGPT or Codex login's token, which come with the chatgpt login", async (t) => {
   const s = await withThread(t);
   const before = s.registry.projects.project(project.id as ProjectId);
-  const secrets = [{ name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] }];
-  const added = await s.call("POST", "/v1/projects", { ...project, id: "granted", secrets });
-  assert.equal(added.status, 400);
-  assert.match(added.body.error, /NEXUS_CHATGPT_TOKEN comes with the chatgpt login: add the login instead/);
-  assert.equal(s.registry.projects.project("granted" as ProjectId), undefined);
-  const edited = await s.call("PATCH", "/v1/projects/acme", { secrets });
-  assert.equal(edited.status, 400);
-  assert.deepEqual(s.registry.projects.project(project.id as ProjectId), before);
+  for (const secrets of [[{ name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] }], [{ name: "NEXUS_CHATGPT_CODEX_TOKEN", hosts: ["chatgpt.com"] }]]) {
+    const added = await s.call("POST", "/v1/projects", { ...project, id: "granted", secrets });
+    assert.equal(added.status, 400);
+    assert.match(added.body.error, /NEXUS_CHATGPT_TOKEN and NEXUS_CHATGPT_CODEX_TOKEN come with the chatgpt login: add the login instead/);
+    assert.equal(s.registry.projects.project("granted" as ProjectId), undefined);
+    const edited = await s.call("PATCH", "/v1/projects/acme", { secrets });
+    assert.equal(edited.status, 400);
+    assert.deepEqual(s.registry.projects.project(project.id as ProjectId), before);
+  }
 });
 
 test("a grant of the Antigravity token reaches only its own hosts, so the held Google token goes nowhere else", async (t) => {

@@ -9,6 +9,8 @@ export { isPersonLoginKind, loginNames, personLoginKinds, tokenKinds };
 export type { PersonLoginKind, TokenKind };
 /** Loopback redirect URL prefix OpenAI's Sign in with ChatGPT flow lands on. */
 export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";
+/** Loopback redirect URL prefix OpenAI's Codex sign-in, the install's Codex login, lands on. */
+export const codexRedirect = "http://localhost:1455/auth/callback";
 
 /** Why a login that is set no longer works, and since when. Only a sign-in again ends it. */
 export interface BrokenLogin { at: string; why: string }
@@ -37,6 +39,8 @@ export const loginRoutes = {
   remove: route<Logins>()("DELETE", "/v1/logins/{kind}"),
   startChatgpt: route<ChatgptSignIn>()("POST", "/v1/logins/chatgpt/sign-in"),
   finishChatgpt: route<Logins, { url: string }>()("PUT", "/v1/logins/chatgpt/sign-in"),
+  startCodex: route<ChatgptSignIn>()("POST", "/v1/logins/chatgpt-codex/sign-in"),
+  finishCodex: route<Logins, { url: string }>()("PUT", "/v1/logins/chatgpt-codex/sign-in"),
   startAntigravity: route<AntigravitySignIn>()("POST", "/v1/logins/antigravity/sign-in"),
   finishAntigravity: route<AntigravityLogin, { code: string }>()("PUT", "/v1/logins/antigravity/sign-in"),
   startGithub: route<GithubSignIn>()("POST", "/v1/logins/github/sign-in"),

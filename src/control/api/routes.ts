@@ -20,7 +20,7 @@ import { doctorRoutes } from "./doctor-routes.ts";
 import { handbackRoutes } from "./handback-routes.ts";
 import { imageRoutes } from "./image-routes.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
-import { loginRoutes } from "./login-routes.ts";
+import { loginRoutes, type CodexSignIns } from "./login-routes.ts";
 import { nodeRoutes } from "./node-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
 import { pipelineRoutes } from "./pipeline-routes.ts";
@@ -42,6 +42,7 @@ export interface FeatureRoutesOptions {
     setups: SetupStore;
     chatgpt?: ChatgptLogins;
     antigravity?: AntigravityLogins;
+    codex?: CodexSignIns;
     githubLogins?: GithubLogins;
     githubIdentity?: (token: string) => Promise<GitIdentity>;
   };
@@ -74,7 +75,7 @@ export function featureRoutes(kit: ApiKit, options: FeatureRoutesOptions, nodeHe
     ...imageRoutes(kit, features),
     ...doctorRoutes(kit, { features, health: services.health }),
     ...features.config === undefined ? [] : configRoutes(kit, features.config),
-    ...loginRoutes(kit, auth.logins, auth.githubIdentity ?? githubIdentity, auth.chatgpt, auth.githubLogins, auth.antigravity),
+    ...loginRoutes(kit, auth.logins, auth.githubIdentity ?? githubIdentity, auth.chatgpt, auth.githubLogins, auth.antigravity, auth.codex),
     ...ownRoutes(kit, people, auth.logins),
     ...setupRoutes(kit, people, auth.setups),
   ];

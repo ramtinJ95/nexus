@@ -197,7 +197,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const {
     registry: _r, people: _p, logins: _l, setups: _s, harness: _h, workers: _w2, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
     host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
-    whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
+    whois, allowed, joins, chatgpt, antigravity, codex, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride,
     prWatchEnabled, config,
   } = apiOptions;
@@ -258,6 +258,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       githubIdentity: githubIdentity ?? (async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` })),
       ...chatgpt === undefined ? {} : { chatgpt },
       ...antigravity === undefined ? {} : { antigravity },
+      ...codex === undefined ? {} : { codex },
       ...githubLogins === undefined ? {} : { githubLogins },
     },
     services: {
@@ -359,7 +360,7 @@ export function observeNode(s: Awaited<ReturnType<typeof testApi>>, name: string
   const capacity = testCapacity({ committedCpus: 4, memoryGiB: memory.total, committedMemoryGiB: memory.committed, diskFreeGiB: 200, committedDiskGiB: 60 });
   s.registry.threads.apply({ record: "node", node: at, state: "online", capacity });
   s.registry.threads.ingested(testObservation(at, {
-    observedAt: "2027-01-01T00:01:00Z", capacity, artifacts: [image.id], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: true }, ...over,
+    observedAt: "2027-01-01T00:01:00Z", capacity, artifacts: [image.id], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", "NEXUS_CHATGPT_CODEX_TOKEN"], gitSsh: true }, ...over,
   }), []);
 }
 

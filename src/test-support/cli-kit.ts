@@ -4,6 +4,7 @@
  * knows MagicDNS. A test runs the CLI in its own process with `main`, and as a child process only for what needs one:
  * an exit status, a closed pipe, a signal, a terminal, stdin or NODE_EXTRA_CA_CERTS.
  */
+import type { CodexSignIns } from "../control/api/login-routes.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -145,7 +146,7 @@ export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40)
 /** What `nexus deploy latest` resolves to in the CLI tests, by the release branch. Another branch has no release tag. */
 export const releaseTags: Readonly<Record<string, string>> = { main: "e".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string; clock?: () => number } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; codex?: CodexSignIns; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string; clock?: () => number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -173,6 +174,7 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.people === undefined ? {} : { people: setupOptions.people },
     ...setupOptions.logins === undefined ? {} : { logins: setupOptions.logins },
     ...setupOptions.githubLogins === undefined ? {} : { githubLogins: setupOptions.githubLogins },
+    ...setupOptions.codex === undefined ? {} : { codex: setupOptions.codex },
     ...setupOptions.harnesses === undefined ? {} : { harnesses: setupOptions.harnesses },
     ...setupOptions.controlRoles === undefined ? {} : { controlRoles: setupOptions.controlRoles },
     ...setupOptions.nexusAgentOff === undefined ? {} : { nexusAgentOff: setupOptions.nexusAgentOff },

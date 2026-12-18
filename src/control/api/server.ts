@@ -21,6 +21,7 @@ import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { version } from "../../version.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
+import type { CodexSignIns } from "./login-routes.ts";
 import { attachTiming, type AttachTiming } from "../attach.ts";
 import type { WorkerConversations } from "../worker-conversation.ts";
 import { asset, entry } from "../dashboard/assets.ts";
@@ -89,6 +90,8 @@ export interface ApiAuthOptions {
   chatgpt?: ChatgptLogins;
   /** A one-person install's Sign in with Google for Antigravity, when control.json names antigravityClientFile. */
   antigravity?: AntigravityLogins;
+  /** A one-person install's Codex login and its sign-in, for pylons' pi `openai-codex` provider and the Codex tools. */
+  codex?: CodexSignIns;
   /** A shared install's GitHub App device sign-ins, when control.json configures a GitHub App. */
   githubLogins?: GithubLogins;
   /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
