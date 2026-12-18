@@ -171,17 +171,20 @@ test("the policy's review conditions: another model, an approval with no P0 to P
   const review = testReview({
     builder: "th-b" as ThreadId, reviewer: "th-r" as ThreadId, pr: { repo: "acme/shop", number: 7, url: "", title: "", branch: "f" }, models: { builder: "m", reviewer: "m" },
     maxRounds: 3, phase: { kind: "checking", startedAt: 0, thread: null },
-    rounds: [{ ...round, verdict: { ...round.verdict, verdict: "changes", findings: [{ id: "F1", priority: "P2", summary: "s" }, { id: "F2", priority: "P2", summary: "s" }, { id: "N1", priority: "P3", summary: "s" }] }, answers: [{ id: "F1", action: "rejected", reason: " " }] }, round],
+    rounds: [round, { ...round, verdict: { ...round.verdict, verdict: "changes", findings: [{ id: "F1", priority: "P2", summary: "s" }, { id: "F2", priority: "P2", summary: "s" }, { id: "N1", priority: "P3", summary: "s" }] }, answers: [{ id: "F1", action: "rejected", reason: " " }] }],
   });
   const pr: PrSnapshot = { pr: testPr({ repo: "acme/shop", number: 7, title: "", url: "", checks: "pending", conflict: true }), detail: { head: head2, branch: "f", base: "main", body: "Not checked live: the cache under real traffic.", mergeCommit: null }, failures: [], comments: [] };
   assert.deepEqual(holdsAt(review, { pr }).map((h) => h.text), [
-    "The builder neither fixed nor rejected with a reason finding F1 of round 1.",
-    "The builder neither fixed nor rejected with a reason finding F2 of round 1.",
+    "The reviewer has not approved the latest commits.",
+    "The builder neither fixed nor rejected with a reason finding F1 of round 2.",
+    "The builder neither fixed nor rejected with a reason finding F2 of round 2.",
     `The pull request's head is ${head2}, not the approved ${head1}.`,
     "The branch conflicts with its base.",
     "The pull request's GitHub checks are pending.",
     "The reviewer ran the builder's own model, m.",
   ]);
+  const judgedAgain = { ...review, rounds: review.rounds.toReversed() };
+  assert.ok(!holdsAt(judgedAgain, { pr }).some((h) => h.code === "unanswered"), "a later round judged the findings of the round it followed");
 });
 
 test("the policy reads a live check: a failure holds, a pass needs no statement, and a change to .nexus/verify is the person's to waive", async (t) => {
@@ -435,6 +438,29 @@ test("each kind of hold says whether nexus land takes the review and whether a h
     assert.equal(f.review().rounds.length, r.rounds.length + (round ? 1 : 0), `${kind}: ${round ? "a new round" : "no round"} for the pushed head`);
     assert.equal(f.review().phase.kind, round ? "reviewing" : "needs-person", kind);
   }
+});
+
+test("a failed check the builder never answered holds until a pushed fix gets its own round, which then lands", async (t) => {
+  const f = fixture(t);
+  f.check = { kind: "done", passed: false, output: "1 test failed" };
+  const loop = await approved(f, null);
+  await silent(f, f.builder);
+  assert.equal(f.review().phase.kind, "needs-person");
+  const late = answers(f.review(), [{ id: "CHECK", action: "fixed", reason: "Fixed the test." }]);
+  assert.ok(holdsAt(f.review(), { pr: f.snapshot }).some((h) => h.code === "unanswered"), "a finding no later round judged holds");
+
+  f.check = { kind: "done", passed: true, output: "ok" };
+  pushed(f, head2);
+  await loop.poll();
+  f.reply(f.builder, late);
+  await loop.poll();
+  assert.equal(f.review().rounds[0]!.answers, null, "the builder's answer after the round moved on is not read");
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "approved");
+  loop.land(f.builder, "nLAPTOP");
+  await loop.poll();
+  assert.deepEqual(f.merges, [head2]);
 });
 
 test("a hold stored before causes reads back as rounds that ran out when it has the label, and unrecorded otherwise", async (t) => {

@@ -170,9 +170,14 @@ const conditions: readonly ((facts: { review: Review; pr: PrSnapshot }) => Hold[
     const open = findingsOf(round).filter(blocks);
     return open.length ? [hold("open-findings", `Findings P0 to P2 are open: ${open.map((f) => f.id).join(", ")}.`)] : [];
   },
-  ({ review }) => review.rounds.flatMap((round, i) => findingsOf(round).filter(blocks)
-    .filter((f) => !answered(f, round.answers ?? []))
-    .map((f) => hold("unanswered", `The builder neither fixed nor rejected with a reason finding ${f.id} of round ${i + 1}.`))),
+  // A round the review moved past was judged again by the next: the builder answered every finding before its fix went
+  // to the reviewers, or pushed while the review was held after an approval, and the next round reviews that head whole,
+  // or carries the approval of the same change and checks it again.
+  ({ review }) => {
+    const round = review.rounds.at(-1)!;
+    return findingsOf(round).filter(blocks).filter((f) => !answered(f, round.answers ?? []))
+      .map((f) => hold("unanswered", `The builder neither fixed nor rejected with a reason finding ${f.id} of round ${review.rounds.length}.`));
+  },
   ({ review }) => {
     const round = review.rounds.at(-1)!;
     if (round.check === null) return [hold("check-failed", `.nexus/check has not run at ${round.head}.`)];
